@@ -810,8 +810,8 @@ end;
 
 procedure TDrawEngineInterface_FMX.BeginDraw;
 begin
-  FCanvasSave := FCanvas.SaveState;
   FCanvas.BeginScene;
+  FCanvasSave := FCanvas.SaveState;
 end;
 
 procedure TDrawEngineInterface_FMX.EndDraw;
@@ -834,8 +834,11 @@ var
   r: TRectf;
 begin
   r := Rectf(0, 0, 10000, 10000);
-  FCanvas.Font.Size := Size;
-  FCanvas.MeasureText(r, Text, False, [], TTextAlign.Leading, TTextAlign.Leading);
+  try
+    FCanvas.Font.Size := Size;
+    FCanvas.MeasureText(r, Text, False, [], TTextAlign.Leading, TTextAlign.Leading);
+  except
+  end;
   Result[0] := r.Right;
   Result[1] := r.Bottom;
 end;

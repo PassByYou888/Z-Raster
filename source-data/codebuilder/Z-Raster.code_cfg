@@ -150,3 +150,12 @@ Include_Sub=False
 Dest=\source
 exclude=
 Exclude_Dir=
+[Rule_17]
+Index=16
+Enabled=True
+Directory=X:\Render\LCL_Opengl
+Filter=Z.DrawEngine.LCL.OpenGL.pas
+Include_Sub=False
+Dest=\source
+exclude=
+Exclude_Dir=

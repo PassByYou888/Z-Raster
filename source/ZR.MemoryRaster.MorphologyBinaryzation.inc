@@ -1,7 +1,3 @@
-{ ****************************************************************************** }
-{ * memory Rasterization Morphology Binary                                     * }
-{ ****************************************************************************** }
-
 procedure TMorphologyBinaryzationList.Clean;
 var
   i: Integer;
@@ -27,7 +23,7 @@ begin
   Result := FPixelSum;
 end;
 
-procedure TMorphologyBinaryzationLineHitAnalysis.Process(const vp: TMorphologyBinaryzationLineHitAnalysis_.PT_; const v: TBinaryzationValue);
+procedure TMorphologyBinaryzationLineHitAnalysis.Process(const vp: TMorphologyBinaryzationLineHitAnalysis.PT_; const v: TBinaryzationValue);
 begin
   if vp^ = FPixelValue then
       Inc(FPixelSum);
@@ -110,14 +106,12 @@ procedure TMorphologyBinaryzation.SetConvolutionSize(const Width_, Height_: Inte
 var
   w, h: Integer;
 begin
-  // Convolution Calibrate
   w := Width_;
   if (w < 0) then
       w := 0;
   h := Height_;
   if (h < 0) then
       h := 0;
-  // set size
   SetSize(w, h);
   FillValue(Value);
 end;
@@ -170,7 +164,6 @@ procedure TMorphologyBinaryzation.FillValueFromPolygon(Polygon: TV2L; InsideValu
         end;
   end;
 {$ENDIF Parallel}
-
 
 begin
 {$IFDEF Parallel}
@@ -672,7 +665,7 @@ var
               kX := 0;
               for aX := sX - kOffsetX to kW - kOffsetX + sX + kModX do
                 begin
-                  if (aY >= 0) and (aY < Height) and (aX >= 0) and (aX < Width) and (not Output[aX, aY]) and (Pixel[aX, aY] or ConvolutionKernel[kX, kY]) then
+                  if (aY >= 0) and (aY < Height) and (aX >= 0) and (aX < Width) and (not Output[aX, aY]) and ConvolutionKernel[kX, kY] then
                       Output[aX, aY] := True;
                   Inc(kX);
                 end;
@@ -697,7 +690,7 @@ var
                 kX := 0;
                 for aX := sX - kOffsetX to kW - kOffsetX + sX + kModX do
                   begin
-                    if (aY >= 0) and (aY < Height) and (aX >= 0) and (aX < Width) and (not Output[aX, aY]) and (Pixel[aX, aY] or ConvolutionKernel[kX, kY]) then
+                    if (aY >= 0) and (aY < Height) and (aX >= 0) and (aX < Width) and (not Output[aX, aY]) and ConvolutionKernel[kX, kY] then
                         Output[aX, aY] := True;
                     Inc(kX);
                   end;
@@ -706,7 +699,6 @@ var
           end;
   end;
 {$ENDIF Parallel}
-
 
 begin
   kH := ConvolutionKernel.Height;
@@ -737,7 +729,7 @@ begin
                 kX := 0;
                 for aX := sX - kOffsetX to kW - kOffsetX + sX + kModX do
                   begin
-                    if (aY >= 0) and (aY < Height) and (aX >= 0) and (aX < Width) and (not Output[aX, aY]) and (Pixel[aX, aY] or ConvolutionKernel[kX, kY]) then
+                    if (aY >= 0) and (aY < Height) and (aX >= 0) and (aX < Width) and (not Output[aX, aY]) and ConvolutionKernel[kX, kY] then
                         Output[aX, aY] := True;
                     Inc(kX);
                   end;
@@ -775,7 +767,7 @@ var
                     if ConvolutionKernel[kX, kY] then
                         ConvolutionState := ConvolutionState and Pixel[aX, aY];
                   end
-                else
+                else if ConvolutionKernel[kX, kY] then
                     ConvolutionState := False;
                 Inc(kX);
               end;
@@ -807,7 +799,7 @@ var
                       if ConvolutionKernel[kX, kY] then
                           ConvolutionState := ConvolutionState and Pixel[aX, aY];
                     end
-                  else
+                  else if ConvolutionKernel[kX, kY] then
                       ConvolutionState := False;
                   Inc(kX);
                 end;
@@ -817,7 +809,6 @@ var
         end;
   end;
 {$ENDIF Parallel}
-
 
 begin
   kH := ConvolutionKernel.Height;
@@ -854,7 +845,7 @@ begin
                       if ConvolutionKernel[kX, kY] then
                           ConvolutionState := ConvolutionState and Pixel[aX, aY];
                     end
-                  else
+                  else if ConvolutionKernel[kX, kY] then
                       ConvolutionState := False;
                   Inc(kX);
                 end;
@@ -905,15 +896,12 @@ begin
 
   while True do
     begin
-      // opening compute
       tmp1.Erosion(ConvolutionKernel, tmp2);
+      if tmp2.ValueSum(True) = 0 then
+          break;
       tmp2.Dilatation(ConvolutionKernel, tmp3);
       tmp3.XOR_(tmp1);
-      if CompareMemory(@tmp3.FBits^[0], @tmp1.FBits^[0], Width * Height * SizeOf(TBinaryzationValue)) then
-          break;
-      // combine
       tmpFinal.OR_(tmp3);
-      // erosion optimized
       tmp1.SwapData(tmp2);
     end;
 
@@ -1160,7 +1148,6 @@ var
 begin
   if Source.Width * Source.Height <> Width * Height then
       RaiseInfo('size must be equal %d * %d', [Width, Height]);
-
   for i := Width * Height - 1 downto 0 do
       FBits^[i] := FBits^[i] or Source.FBits^[i];
 end;
@@ -1171,7 +1158,6 @@ var
 begin
   if Source.Width * Source.Height <> Width * Height then
       RaiseInfo('size must be equal %d * %d', [Width, Height]);
-
   for i := Width * Height - 1 downto 0 do
       FBits^[i] := FBits^[i] and Source.FBits^[i];
 end;
@@ -1182,7 +1168,6 @@ var
 begin
   if Source.Width * Source.Height <> Width * Height then
       RaiseInfo('size must be equal %d * %d', [Width, Height]);
-
   for i := Width * Height - 1 downto 0 do
       FBits^[i] := FBits^[i] xor Source.FBits^[i];
 end;
@@ -1249,31 +1234,23 @@ begin
   ori[3, 3] := True;
   ori[3, 4] := True;
   ori[3, 5] := True;
-
   ori[4, 3] := True;
   ori[4, 4] := True;
   ori[4, 5] := True;
-
   ori[5, 3] := True;
   ori[5, 4] := True;
   ori[5, 5] := True;
-
   ori[6, 5] := True;
   ori[7, 3] := True;
   ori[7, 4] := True;
-
   ori[7, 5] := True;
-
   ori[8, 3] := True;
   ori[8, 4] := True;
   ori[8, 5] := True;
-
   ori[9, 2] := True;
-
   ori[9, 3] := True;
   ori[9, 4] := True;
   ori[9, 5] := True;
-
   ori[10, 3] := True;
   ori[10, 4] := True;
   ori[10, 5] := True;

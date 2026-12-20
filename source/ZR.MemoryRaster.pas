@@ -229,6 +229,7 @@ type
 
   { short define }
   TZR = TMZR;
+  TMRaster = TMZR;
   TMorphMath = TMorphomatics;
   TMMath = TMorphomatics;
   TMorphBin = TMorphologyBinaryzation;
@@ -1416,6 +1417,7 @@ type
     procedure DrawText(Text: TFontZRString; Dst: TMZR; X, Y: TGeoFloat; siz: TGeoFloat; TextColor: TRColor; var DrawCoordinate: TArrayV2R4); overload;
   end;
 
+  TFontRaster = TFontZR;
   TFontRasterPool_ = TCritical_String_Big_Hash_Pair_Pool<TFontZR>;
 
   TFontRasterPool = class(TFontRasterPool_)

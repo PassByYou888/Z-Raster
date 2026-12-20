@@ -1,8 +1,4 @@
-{ ****************************************************************************** }
-{ * geometry 2D library                                                        * }
-{ ****************************************************************************** }
-
-unit ZR.Geometry2D;
+﻿unit ZR.Geometry2D;
 
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
@@ -13,69 +9,87 @@ uses
 {$IFDEF FPC}
   ZR.FPC.GenericList,
 {$ENDIF FPC}
-  ZR.Core, Types, ZR.MemoryStream, ZR.PascalStrings, ZR.UPascalStrings;
+  ZR.Core, Types, ZR.MemoryStream, ZR.PascalStrings, ZR.UPascalStrings, ZR.Int128;
 
 {$REGION 'BaseType define'}
 
 
 type
+  { * TGeoFloat is the fundamental floating‑point type used throughout the library.
+    * Single precision is chosen for performance and memory efficiency. }
   TGeoFloat = Single;
-  TGeoFloatList = TGenericsList<TGeoFloat>;
+  TGeoFloatList = TGenericsList<TGeoFloat>; // Dynamic list of floating‑point values.
 
+  { * TGeoInt is the signed integer type for indices, counts, and dimensions. }
   TGeoInt = Integer;
+
+  { ----------------------------------------------------------------------------
+    TVec2 represents a 2D point or vector. It is an array of two TGeoFloat
+    values: index 0 = X, index 1 = Y.
+    Use MakeVec2, vec2, or direct array assignment to create one.
+    All vector arithmetic functions operate on this type.
+  }
   TVec2 = array [0 .. 1] of TGeoFloat;
   PVec2 = ^TVec2;
-  T2DPoint = TVec2;
+  T2DPoint = TVec2; // Alias for a 2D point.
   P2DPoint = PVec2;
   TPoint2 = T2DPoint;
-  TArrayVec2 = array of TVec2;
+  TArrayVec2 = array of TVec2; // Dynamic array of 2D vectors.
   PArrayVec2 = ^TArrayVec2;
   TVec2Array = TArrayVec2;
-
-  TMatrixVec2 = array of TArrayVec2;
-
+  TMatrixVec2 = array of TArrayVec2; // 2D matrix of vectors (rows of arrays).
   TArray2DPoint = TArrayVec2;
   PArray2DPoint = PArrayVec2;
   T2DPointArray = TArray2DPoint;
-
-  TArrayPVec2 = array of PVec2;
+  TArrayPVec2 = array of PVec2; // Array of pointers to TVec2.
   PArrayPVec2 = ^TArrayPVec2;
   TPVec2Array = TArrayPVec2;
 
+  { ----------------------------------------------------------------------------
+    TRectV2 defines an axis‑aligned rectangle using two opposite corners:
+    [0] = top‑left, [1] = bottom‑right. It is assumed that the rectangle is
+    normalised (Left <= Right, Top <= Bottom) for most operations, but many
+    functions will handle non‑normalised rects by calling FixRect internally.
+  }
   TRectV2 = array [0 .. 1] of TVec2;
   PRectV2 = ^TRectV2;
   TRect2 = TRectV2;
   TRect2D = TRectV2;
   TArrayRectV2 = array of TRectV2;
   TRectV2Array = TArrayRectV2;
-  TMatrix_RectV2 = array of TArrayRectV2;
-
+  TMatrix_RectV2 = array of TArrayRectV2; // 2D matrix of rectangles.
   TRectV2List = TGenericsList<TRectV2>;
 
+  { ----------------------------------------------------------------------------
+    TLineV2 represents a line segment defined by two endpoints.
+    [0] = start point, [1] = end point.
+  }
   TLineV2 = array [0 .. 1] of TVec2;
   PLineV2 = ^TLineV2;
   TLine2 = TLineV2;
   TLine2D = TLineV2;
-
   TArrayLineV2 = array of TLineV2;
   PArrayLineV2 = ^TArrayLineV2;
-
-  TLineV2_P = array [0 .. 1] of PVec2;
+  TLineV2_P = array [0 .. 1] of PVec2; // Line segment using pointers to vectors.
   PLineV2_P = ^TLineV2_P;
 
+  { ----------------------------------------------------------------------------
+    TTriangle defines a triangle with three vertices in counter‑clockwise or
+    clockwise order. Many algorithms assume convexity, but utilities exist
+    for classification and area calculation.
+  }
   TTriangle = array [0 .. 2] of TVec2;
   PTriangle = ^TTriangle;
-
   TTriangleArray = array of TTriangle;
   PTriangleArray = ^TTriangleArray;
 
   TGeoFloatArray = array of TGeoFloat;
   PGeoFloatArray = ^TGeoFloatArray;
-
   TArrayPoint = array of TPoint;
 
 {$IFDEF FPC}
 
+  // * Compatibility types for FPC – these mimic Delphi’s TPointf and TRectf.
   TPointf = record
     X: TGeoFloat;
     Y: TGeoFloat;
@@ -92,365 +106,420 @@ type
   PRectf = ^TRectf;
   TArrayPointf = array of TPointf;
 
-function Pointf(X, Y: TGeoFloat): TPointf;
-function Rectf(Left, Top, Right, Bottom: TGeoFloat): TRectf;
+function Pointf(X, Y: TGeoFloat): TPointf; // Construct a TPointf from X,Y.
+function Rectf(Left, Top, Right, Bottom: TGeoFloat): TRectf; // Construct a TRectf.
 {$ELSE FPC}
   TArrayPointf = array of TPointf;
 {$ENDIF FPC}
 {$ENDREGION 'BaseType define'}
 {$REGION 'Compute_Function'}
+  { ----------------------------------------------------------------------------
+    * Mathematical helpers
+  }
+function Compute_PI(Num: Integer): Double; // Approximate π using numerical integration.
+function FAbs(const V: Single): Single; overload; // Absolute value for Single.
+function FAbs(const V: Double): Double; overload; // Absolute value for Double.
+function FAbs(const v2: TVec2): TVec2; overload; // Component‑wise absolute value.
+function Clamp(const Value_, Min_, Max_: TGeoFloat): TGeoFloat; // Clamp a value to [Min, Max].
+function MaxF(const v1, v2: TGeoFloat): TGeoFloat; overload; // Maximum of two floats.
+function MaxF(const V: TVec2): TGeoFloat; overload; // Maximum component of a vector.
+function MaxF(const R: TRectV2): TGeoFloat; overload; // Maximum of all four coordinates.
+function MinF(const v1, v2: TGeoFloat): TGeoFloat; overload; // Minimum of two floats.
+function MinF(const V: TVec2): TGeoFloat; overload; // Minimum component of a vector.
+function MinF(const R: TRectV2): TGeoFloat; overload; // Minimum of all four coordinates.
+function CompareFloat(const f1, f2, Epsilon_: TGeoFloat): ShortInt; overload; // Compare with tolerance.
+function CompareFloat(const f1, f2: TGeoFloat): ShortInt; overload; // Default tolerance.
+function CompareGeoInt(const g1, g2: TGeoInt): ShortInt;
 
-function CompareCardinal(const C1, C2: Cardinal): Integer; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function CompareInteger(const Int1, Int2: Integer): Integer; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function CompareInt64(const Int1, Int2: int64): Integer; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function CompareUInt64(const Int1, Int2: Uint64): Integer; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function ComparePointer(const Item1, Item2: pointer): Integer; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function CompareBool(const Bool1, Bool2: Boolean): Integer; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function CompareDouble(const Double1, Double2: Double): Integer; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+{ ----------------------------------------------------------------------------
+  * Vector construction helpers. These functions create TVec2 from various
+  * input types. They are overloaded to accept floats, integers, TPoint, etc.
+}
+function MakeVec2(const X, Y: TGeoFloat): TVec2; overload;
+function MakeVec2(const X, Y: TGeoInt): TVec2; overload;
+function MakePoint(const X, Y: TGeoFloat): TVec2; overload;
+function MakePoint(const X, Y: TGeoInt): TVec2; overload;
+function MakePoint(const pt: TVec2): TPoint; overload;
+function Point2Point(const pt: TVec2): TPoint; overload;
+function Point2Pointf(const pt: TVec2): TPointf; overload;
+function PointMake(const X, Y: TGeoFloat): TVec2; overload;
+function PointMake(const pt: TPoint): TVec2; overload;
+function PointMake(const pt: TPointf): TVec2; overload;
+function Make2DPoint(const X, Y: TGeoFloat): TVec2; overload;
+function Make2DPoint(const X, Y: TGeoInt): TVec2; overload;
+function Make2DPoint(const pt: TPoint): TVec2; overload;
+function Make2DPoint(const pt: TPointf): TVec2; overload;
+function vec2(const p: PVec2): TVec2; overload; // Dereference a pointer.
+function vec2(const f: TGeoFloat): TVec2; overload; // Vector with both components = f.
+function vec2(const X, Y: TGeoFloat): TVec2; overload;
+function vec2(const X, Y: TGeoInt): TVec2; overload;
+function vec2(const X, Y: Int64): TVec2; overload;
+function vec2(const pt: TPoint): TVec2; overload;
+function vec2(const pt: TPointf): TVec2; overload;
 
-function Compute_PI(Num: Integer): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}
-function FAbs(const V: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function FAbs(const V: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function FAbs(const v2: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Clamp(const Value_, Min_, Max_: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MaxF(const v1, v2: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM} overload;
-function MaxF(const V: TVec2): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM} overload;
-function MaxF(const R: TRectV2): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM} overload;
-function MinF(const v1, v2: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM} overload;
-function MinF(const V: TVec2): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM} overload;
-function MinF(const R: TRectV2): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM} overload;
-function CompareFloat(const f1, f2, Epsilon_: TGeoFloat): ShortInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function CompareFloat(const f1, f2: TGeoFloat): ShortInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function CompareGeoInt(const g1, g2: TGeoInt): ShortInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}
+{ ----------------------------------------------------------------------------
+  * Line segment construction.
+}
+function LineV2(const x1, y1, x2, y2: TGeoFloat): TLineV2; overload;
+function LineV2(const lb, le: TVec2): TLineV2; overload;
+function LineV2(const lb, le: TPoint): TLineV2; overload;
+function LineV2(const L: TLineV2_P): TLineV2; overload;
+function LineV2(const L: PLineV2_P): TLineV2; overload;
+function LineV2(const L: PLineV2): TLineV2; overload;
 
-function MakeVec2(const X, Y: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeVec2(const X, Y: TGeoInt): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakePoint(const X, Y: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakePoint(const X, Y: TGeoInt): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakePoint(const pt: TVec2): TPoint; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Point2Point(const pt: TVec2): TPoint; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Point2Pointf(const pt: TVec2): TPointf; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointMake(const X, Y: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointMake(const pt: TPoint): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointMake(const pt: TPointf): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function RoundVec2(const V: TVec2): TVec2; // Round each component to nearest integer.
+function MakePointf(const pt: TVec2): TPointf; // Convert TVec2 to TPointf.
 
-function Make2DPoint(const X, Y: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Make2DPoint(const X, Y: TGeoInt): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Make2DPoint(const pt: TPoint): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Make2DPoint(const pt: TPointf): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Zero and NaN checks.
+}
+function IsZero(const V: TGeoFloat): Boolean; overload;
+function IsZero(const pt: TVec2): Boolean; overload;
+function IsZero(const R: TRectV2): Boolean; overload;
+function IsNan(const pt: TVec2): Boolean; overload;
+function IsNan(const X, Y: TGeoFloat): Boolean; overload;
+function HypotX(const X, Y: TGeoFloat): TGeoFloat; // Euclidean norm (hypotenuse).
 
-function vec2(const p: PVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function vec2(const f: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function vec2(const X, Y: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function vec2(const X, Y: TGeoInt): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function vec2(const X, Y: int64): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function vec2(const pt: TPoint): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function vec2(const pt: TPointf): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Vector norm, negation, and inverse.
+}
+function PointNorm(const V: TVec2): TGeoFloat; // Squared length (norm²).
+function PointNegate(const V: TVec2): TVec2; // Unary minus.
+function Vec2Norm(const V: TVec2): TGeoFloat;
+function Vec2Negate(const V: TVec2): TVec2;
+function Vec2Inv(const V: TVec2): TVec2; // Swap X and Y.
+procedure SetVec2(var V: TVec2; const vSrc: TVec2);
 
-function LineV2(const x1, y1, x2, y2: TGeoFloat): TLineV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function LineV2(const lb, le: TVec2): TLineV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function LineV2(const lb, le: TPoint): TLineV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function LineV2(const L: TLineV2_P): TLineV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function LineV2(const L: PLineV2_P): TLineV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function LineV2(const L: PLineV2): TLineV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Direction and offset.
+}
+function Vec2Direction(sour, dest: TVec2): TVec2; // dest - sour.
+function RectDirection(sour, dest: TRectV2): TRectV2; // component‑wise subtraction.
 
-function RoundVec2(const V: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Vector arithmetic: addition, subtraction, multiplication, division.
+  * Overloaded for vector‑vector, vector‑scalar, scalar‑vector, and array
+  * operations.
+}
+function Vec2Add(const v1, v2: TVec2): TVec2; overload;
+function Vec2Add(const v1: TVec2; v2: TGeoFloat): TVec2; overload;
+function Vec2Add(const v1: TVec2; X, Y: TGeoFloat): TVec2; overload;
+function Vec2Add(const v1: TGeoFloat; v2: TVec2): TVec2; overload;
+function Vec2Add(const v1: TArrayVec2; v2: TVec2): TArrayVec2; overload;
+function Vec2Add(const v1: TArrayVec2; v2: TGeoFloat): TArrayVec2; overload;
 
-function MakePointf(const pt: TVec2): TPointf; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function Vec2Sub(const v1, v2: TVec2): TVec2; overload;
+function Vec2Sub(const v1: TVec2; v2: TGeoFloat): TVec2; overload;
+function Vec2Sub(const v1: TGeoFloat; v2: TVec2): TVec2; overload;
+function Vec2Sub(const v1: TArrayVec2; v2: TVec2): TArrayVec2; overload;
+function Vec2Sub(const v1: TArrayVec2; v2: TGeoFloat): TArrayVec2; overload;
 
-function IsZero(const V: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function IsZero(const pt: TVec2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function IsZero(const R: TRectV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function Vec2Mul(const v1, v2: TVec2): TVec2; overload;
+function Vec2Mul(const v1, v2: TVec2; const v3: TGeoFloat): TVec2; overload;
+function Vec2Mul(const v1, v2: TVec2; const v3, v4: TGeoFloat): TVec2; overload;
+function Vec2Mul(const v1, v2, v3: TVec2): TVec2; overload;
+function Vec2Mul(const v1, v2, v3, v4: TVec2): TVec2; overload;
+function Vec2Mul(const v1: TVec2; const v2: TGeoFloat): TVec2; overload;
+function Vec2Mul(const v1: TVec2; const v2, v3: TGeoFloat): TVec2; overload;
+function Vec2Mul(const v1: TVec2; const v2, v3, v4: TGeoFloat): TVec2; overload;
+function Vec2Mul(const v1: TGeoFloat; const v2: TVec2): TVec2; overload;
+function Vec2Mul(const v1: TArrayVec2; v2: TVec2): TArrayVec2; overload;
+function Vec2Mul(const v1: TArrayVec2; v2: TGeoFloat): TArrayVec2; overload;
 
-function IsNan(const pt: TVec2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function IsNan(const X, Y: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function HypotX(const X, Y: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function Vec2Div(const v1: TVec2; const v2: TGeoFloat): TVec2; overload;
+function Vec2Div(const v1, v2: TVec2): TVec2; overload;
+function Vec2Div(const v1: TGeoFloat; const v2: TVec2): TVec2; overload;
 
-function PointNorm(const V: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointNegate(const V: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Normalisation (unit vector) and length.
+}
+function PointNormalize(const V: TVec2): TVec2; overload;
+function Vec2Normalize(const V: TVec2): TVec2; overload;
+function NoLoss_PointNormalize(const V: TVec2): TVec2; overload; // divide by max component to avoid overflow.
+function NoLoss_Vec2Normalize(const V: TVec2): TVec2; overload;
+function PointLength(const V: TVec2): TGeoFloat; overload;
+function Vec2Length(const V: TVec2): TGeoFloat; overload;
 
-function Vec2Norm(const V: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Negate(const V: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+procedure PointScale(var V: TVec2; factor: TGeoFloat); // Scale in‑place.
+function PointDotProduct(const v1, v2: TVec2): TGeoFloat; overload;
+function Vec2DotProduct(const v1, v2: TVec2): TGeoFloat; overload;
 
-function Vec2Inv(const V: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-procedure SetVec2(var V: TVec2; const vSrc: TVec2); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-function Vec2Direction(sour, dest: TVec2): TVec2; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function RectDirection(sour, dest: TRectV2): TRectV2; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-
-function Vec2Add(const v1, v2: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Add(const v1: TVec2; v2: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Add(const v1: TVec2; X, Y: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Add(const v1: TGeoFloat; v2: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Add(const v1: TArrayVec2; v2: TVec2): TArrayVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Add(const v1: TArrayVec2; v2: TGeoFloat): TArrayVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-function Vec2Sub(const v1, v2: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Sub(const v1: TVec2; v2: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Sub(const v1: TGeoFloat; v2: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Sub(const v1: TArrayVec2; v2: TVec2): TArrayVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Sub(const v1: TArrayVec2; v2: TGeoFloat): TArrayVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-function Vec2Mul(const v1, v2: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Mul(const v1, v2: TVec2; const v3: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Mul(const v1, v2: TVec2; const v3, v4: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Mul(const v1, v2, v3: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Mul(const v1, v2, v3, v4: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Mul(const v1: TVec2; const v2: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Mul(const v1: TVec2; const v2, v3: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Mul(const v1: TVec2; const v2, v3, v4: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Mul(const v1: TGeoFloat; const v2: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Mul(const v1: TArrayVec2; v2: TVec2): TArrayVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Mul(const v1: TArrayVec2; v2: TGeoFloat): TArrayVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-function Vec2Div(const v1: TVec2; const v2: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Div(const v1, v2: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Div(const v1: TGeoFloat; const v2: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-function PointNormalize(const V: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Normalize(const V: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function NoLoss_PointNormalize(const V: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function NoLoss_Vec2Normalize(const V: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-function PointLength(const V: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Length(const V: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-procedure PointScale(var V: TVec2; factor: TGeoFloat); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointDotProduct(const v1, v2: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2DotProduct(const v1, v2: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-// line segment
+{ ----------------------------------------------------------------------------
+  * Line segment utilities: midpoint, shorten, lengthen.
+}
 procedure MidPoint(const x1, y1, x2, y2: TGeoFloat; out midx, midy: TGeoFloat);
 procedure ShortenSegment(const Amount: TGeoFloat; var x1, y1, x2, y2: TGeoFloat);
 procedure LengthenSegment(const Amount: TGeoFloat; out x1, y1, x2, y2: TGeoFloat);
 
-// (3d) Barycentric and Calculate
+{ ----------------------------------------------------------------------------
+  * Barycentric coordinates (for 2D and 3D via signed area).
+}
 function Signed(const x1, y1, x2, y2, Px, Py: TGeoFloat): TGeoFloat;
 function CalculateBarycentricBase(const x1, y1, x2, y2, x3, y3: TGeoFloat): TGeoFloat;
 procedure ConvertCartesianToBarycentric(const x1, y1, x2, y2, x3, y3, Px, Py: TGeoFloat; out U, V, W: TGeoFloat);
 procedure ConvertBarycentricToCartesian(const U, V, W, x1, y1, x2, y2, x3, y3: TGeoFloat; out X, Y: TGeoFloat);
 
+{ ----------------------------------------------------------------------------
+  * Closest point on a line (infinite line) from a point.
+}
 procedure ClosestPointOnLineFromPoint(const x1, y1, x2, y2, Px, Py: TGeoFloat; out Nx, Ny: TGeoFloat);
 
-// NonSymmetricMirror
+{ ----------------------------------------------------------------------------
+  * Mirror operations – reflect a point, rectangle, or triangle across a line.
+  * NonSymmetricMirror allows a ratio (fractional reflection).
+}
 procedure NonSymmetricMirror(const Px, Py, x1, y1, x2, y2: TGeoFloat; const Ratio: TGeoFloat; out Nx, Ny: TGeoFloat); overload;
 function NonSymmetricMirror(const Point: TVec2; const Ratio: TGeoFloat; const Line: TLineV2): TVec2; overload;
 function NonSymmetricMirror(const Rectangle: TRectV2; const Ratio: TGeoFloat; const Line: TLineV2): TRectV2; overload;
 function NonSymmetricMirror(const Triangle: TTriangle; const Ratio: TGeoFloat; const Line: TLineV2): TTriangle; overload;
 
-// Mirror
 procedure Mirror(const Px, Py, x1, y1, x2, y2: TGeoFloat; out Nx, Ny: TGeoFloat); overload;
 function Mirror(const Point: TVec2; const Line: TLineV2): TVec2; overload;
 function Mirror(const Rectangle: TRectV2; const Line: TLineV2): TRectV2; overload;
 function Mirror(const Triangle: TTriangle; const Line: TLineV2): TTriangle; overload;
 
-function Distance(const x1, y1, x2, y2: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Distance(const x1, y1, z1, x2, y2, z2: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Distance(const L: TLineV2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Distance(const f1, f2: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Distance functions.
+}
+function Distance(const x1, y1, x2, y2: TGeoFloat): TGeoFloat; overload;
+function Distance(const x1, y1, z1, x2, y2, z2: TGeoFloat): TGeoFloat; overload; // 3D distance.
+function Distance(const L: TLineV2): TGeoFloat; overload;
+function Distance(const f1, f2: TGeoFloat): TGeoFloat; overload;
+function FloatDistance(const f1, f2: TGeoFloat): TGeoFloat; overload;
+function PointDistance(const x1, y1, x2, y2: TGeoFloat): TGeoFloat; overload;
+function PointDistance(const v1, v2: TVec2): TGeoFloat; overload;
+function Vec2Distance(const v1, v2: TVec2): TGeoFloat; overload;
+function LineDistance(const L: TLineV2): TGeoFloat; overload;
+function PointLayDistance(const v1, v2: TVec2): TGeoFloat; overload; // squared distance.
+function LayDistance(const x1, y1, x2, y2: TGeoFloat): TGeoFloat;
+function SqrDistance(const v1, v2: TVec2): TGeoFloat; overload;
 
-function FloatDistance(const f1, f2: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointDistance(const x1, y1, x2, y2: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointDistance(const v1, v2: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Distance(const v1, v2: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function LineDistance(const L: TLineV2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointLayDistance(const v1, v2: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function LayDistance(const x1, y1, x2, y2: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}
-function SqrDistance(const v1, v2: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Linear interpolation (Lerp) for vectors.
+}
+function PointLerp(const v1, v2: TVec2; t: TGeoFloat): TVec2; overload;
+function PointLerpTo(const sour, dest: TVec2; const d: TGeoFloat): TVec2; overload; // move by distance d.
+function Vec2Lerp(const v1, v2: TVec2; t: TGeoFloat): TVec2; overload;
+function Vec2LerpTo(const sour, dest: TVec2; const d: TGeoFloat): TVec2; overload;
+procedure SwapPoint(var v1, v2: TVec2); overload;
+procedure SwapVec2(var v1, v2: TVec2); overload;
+function Pow(V: TGeoFloat): TGeoFloat; overload; // square.
+function Pow(const V, n: TGeoFloat): TGeoFloat; overload; // general power.
+function MiddleVec2(const pt1, pt2: TVec2): TVec2; overload;
+function Vec2Middle(const pt1, pt2: TVec2): TVec2; overload;
 
-function PointLerp(const v1, v2: TVec2; t: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointLerpTo(const sour, dest: TVec2; const d: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Lerp(const v1, v2: TVec2; t: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2LerpTo(const sour, dest: TVec2; const d: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-procedure SwapPoint(var v1, v2: TVec2); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-procedure SwapVec2(var v1, v2: TVec2); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Pow(V: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Pow(const V, n: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MiddleVec2(const pt1, pt2: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Middle(const pt1, pt2: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Equality and comparison with tolerance.
+}
+function IsEqual(const Val1, Val2, Epsilon_: TGeoFloat): Boolean; overload;
+function IsEqual(const Val1, Val2: TGeoFloat): Boolean; overload;
+function IsEqual(const Val1, Val2: TVec2): Boolean; overload;
+function IsEqual(const Val1, Val2: TVec2; Epsilon_: TGeoFloat): Boolean; overload;
+function IsEqual(const Val1, Val2: TRectV2): Boolean; overload;
+function IsEqual_X(const Val1, Val2: TVec2): Boolean; overload; // compare only X.
+function IsEqual_Y(const Val1, Val2: TVec2): Boolean; overload;
 
-function IsEqual(const Val1, Val2, Epsilon_: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function IsEqual(const Val1, Val2: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function IsEqual(const Val1, Val2: TVec2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function IsEqual(const Val1, Val2: TVec2; Epsilon_: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function IsEqual(const Val1, Val2: TRectV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function NotEqual(const Val1, Val2, Epsilon_: TGeoFloat): Boolean; overload;
+function NotEqual(const Val1, Val2: TGeoFloat): Boolean; overload;
+function NotEqual(const Val1, Val2: TVec2): Boolean; overload;
 
-function NotEqual(const Val1, Val2, Epsilon_: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function NotEqual(const Val1, Val2: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function NotEqual(const Val1, Val2: TVec2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function LessThanOrEqual(const Val1, Val2: TGeoFloat): Boolean; overload;
+function GreaterThanOrEqual(const Val1, Val2: TGeoFloat): Boolean; overload;
+function GetEquilateralTriangleCen(pt1, pt2: TVec2): TVec2; overload; // compute third vertex.
 
-function LessThanOrEqual(const Val1, Val2: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function GreaterThanOrEqual(const Val1, Val2: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function GetEquilateralTriangleCen(pt1, pt2: TVec2): TVec2; overload;
+{ ----------------------------------------------------------------------------
+  * Rotation and angle manipulation.
+}
+procedure Rotate(RotAng: TGeoFloat; const X, Y: TGeoFloat; out Nx, Ny: TGeoFloat); overload;
+function Rotate(const RotAng: TGeoFloat; const Point: TVec2): TVec2; overload;
+function NormalizeDegAngle(const Angle: TGeoFloat): TGeoFloat; overload; // normalise to [-180,180].
+function VerticalMirror(const Angle: TGeoFloat): TGeoFloat;
+function HorizontalMirror(const Angle: TGeoFloat): TGeoFloat;
 
-procedure Rotate(RotAng: TGeoFloat; const X, Y: TGeoFloat; out Nx, Ny: TGeoFloat); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Rotate(const RotAng: TGeoFloat; const Point: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function NormalizeDegAngle(const Angle: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function VerticalMirror(const Angle: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}
-function HorizontalMirror(const Angle: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}
+function PointAngle(const axis, pt: TVec2): TGeoFloat; overload;
+function Vec2Angle(const axis, pt: TVec2): TGeoFloat; overload;
+function PointAngle(const pt: TVec2): TGeoFloat; overload; // angle from origin.
+function Vec2Angle(const pt: TVec2): TGeoFloat; overload;
 
-// axis to pt angle
-function PointAngle(const axis, pt: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Angle(const axis, pt: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-// null point to pt angle
-function PointAngle(const pt: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Angle(const pt: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-function AngleDistance(const s, a: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointRotation(const axis: TVec2; const Dist, Angle: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointRotation(const axis, pt: TVec2; const Angle: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Rotation(const axis: TVec2; const Dist, Angle: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Rotation(const axis, pt: TVec2; const Angle: TGeoFloat): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Rotation(const sour_r: TRectV2; const Angle: TGeoFloat; const pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Rotation(const sour_r: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Rotation(const sour_r: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const R: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function AngleDistance(const s, a: TGeoFloat): TGeoFloat; overload; // shortest angular distance.
+function PointRotation(const axis: TVec2; const Dist, Angle: TGeoFloat): TVec2; overload;
+function PointRotation(const axis, pt: TVec2; const Angle: TGeoFloat): TVec2; overload;
+function Vec2Rotation(const axis: TVec2; const Dist, Angle: TGeoFloat): TVec2; overload;
+function Vec2Rotation(const axis, pt: TVec2; const Angle: TGeoFloat): TVec2; overload;
+function Vec2Rotation(const sour_r: TRectV2; const Angle: TGeoFloat; const pt: TVec2): TVec2; overload;
+function Vec2Rotation(const sour_r: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const pt: TVec2): TVec2; overload;
+function Vec2Rotation(const sour_r: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const R: TRectV2): TRectV2; overload;
 function RectRotation(const axis: TVec2; const R: TRectV2; const Angle: TGeoFloat): TRectV2;
 
-function CircleInCircle(const cp1, cp2: TVec2; const r1, r2: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function CircleInRect(const cp: TVec2; const radius: TGeoFloat; R: TRectV2): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function PointInRect(const Px, Py: TGeoFloat; const x1, y1, x2, y2: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointInRect(const Px, Py: TGeoInt; const x1, y1, x2, y2: TGeoInt): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointInRect(const X, Y: TGeoInt; const R: TRect): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointInRect(const pt: TPoint; const R: TRect): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointInRect(const pt: TVec2; const R: TRectV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointInRect(const Px, Py: TGeoFloat; const R: TRectV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2InRect(const Px, Py: TGeoFloat; const x1, y1, x2, y2: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2InRect(const Px, Py: TGeoInt; const x1, y1, x2, y2: TGeoInt): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2InRect(const pt: TVec2; const R: TRectV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2InRect(const Px, Py: TGeoFloat; const R: TRectV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectToRectIntersect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectToRectIntersect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoInt): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectToRectIntersect(const r1, r2: TRectV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectToRectIntersect(const r1, r2: TRect): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectToRectIntersect(const r1, r2: TRectf): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectWithInRect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectWithInRect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoInt): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectWithInRect(const r1, r2: TRectV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectWithInRect(const r1, r2: TRect): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectInRect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectInRect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoInt): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectInRect(const r1, r2: TRectV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectInRect(const r1, r2: TRect): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Geometric inclusion tests.
+}
+function CircleInCircle(const cp1, cp2: TVec2; const r1, r2: TGeoFloat): Boolean; overload;
+function CircleInRect(const cp: TVec2; const radius: TGeoFloat; R: TRectV2): Boolean;
+function PointInRect(const Px, Py: TGeoFloat; const x1, y1, x2, y2: TGeoFloat): Boolean; overload;
+function PointInRect(const Px, Py: TGeoInt; const x1, y1, x2, y2: TGeoInt): Boolean; overload;
+function PointInRect(const X, Y: TGeoInt; const R: TRect): Boolean; overload;
+function PointInRect(const pt: TPoint; const R: TRect): Boolean; overload;
+function PointInRect(const pt: TVec2; const R: TRectV2): Boolean; overload;
+function PointInRect(const Px, Py: TGeoFloat; const R: TRectV2): Boolean; overload;
+function Vec2InRect(const Px, Py: TGeoFloat; const x1, y1, x2, y2: TGeoFloat): Boolean; overload;
+function Vec2InRect(const Px, Py: TGeoInt; const x1, y1, x2, y2: TGeoInt): Boolean; overload;
+function Vec2InRect(const pt: TVec2; const R: TRectV2): Boolean; overload;
+function Vec2InRect(const Px, Py: TGeoFloat; const R: TRectV2): Boolean; overload;
 
-function MakeRectV2(const centre: TVec2; const width, height: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRectV2(const X, Y, radius: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRectV2(const x1, y1, x2, y2: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRectV2(const p1, p2: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRectV2(const X, Y: TGeoFloat; const p2: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRectV2(const R: TRect): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRectV2(const R: TRectf): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Rectangle intersection and containment.
+}
+function RectToRectIntersect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat): Boolean; overload;
+function RectToRectIntersect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoInt): Boolean; overload;
+function RectToRectIntersect(const r1, r2: TRectV2): Boolean; overload;
+function RectToRectIntersect(const r1, r2: TRect): Boolean; overload;
+function RectToRectIntersect(const r1, r2: TRectf): Boolean; overload;
+function RectWithInRect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat): Boolean; overload; // r1 inside r2.
+function RectWithInRect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoInt): Boolean; overload;
+function RectWithInRect(const r1, r2: TRectV2): Boolean; overload;
+function RectWithInRect(const r1, r2: TRect): Boolean; overload;
+function RectInRect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat): Boolean; overload; // same as RectWithInRect.
+function RectInRect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoInt): Boolean; overload;
+function RectInRect(const r1, r2: TRectV2): Boolean; overload;
+function RectInRect(const r1, r2: TRect): Boolean; overload;
 
-function RectV2(): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectV2(const centre: TVec2; const width, height: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectV2(const X, Y, radius: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectV2(const x1, y1, x2, y2: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectV2(const p1, p2: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectV2(const p1, p2: TPointf): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectV2(const X, Y: TGeoFloat; const p2: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectV2(const R: TRect): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectV2(const R: TRectf): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectV2(const R: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Rectangle creation helpers.
+}
+function MakeRectV2(const centre: TVec2; const width, height: TGeoFloat): TRectV2; overload;
+function MakeRectV2(const X, Y, radius: TGeoFloat): TRectV2; overload;
+function MakeRectV2(const x1, y1, x2, y2: TGeoFloat): TRectV2; overload;
+function MakeRectV2(const p1, p2: TVec2): TRectV2; overload;
+function MakeRectV2(const X, Y: TGeoFloat; const p2: TVec2): TRectV2; overload;
+function MakeRectV2(const R: TRect): TRectV2; overload;
+function MakeRectV2(const R: TRectf): TRectV2; overload;
 
-function MakeRect(const centre: TVec2; const width, height: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRect(const X, Y, radius: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRect(const x1, y1, x2, y2: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRect(const p1, p2: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRect(const R: TRect): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRect(const R: TRectf): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function RectV2(): TRectV2; overload;
+function RectV2(const centre: TVec2; const width, height: TGeoFloat): TRectV2; overload;
+function RectV2(const X, Y, radius: TGeoFloat): TRectV2; overload;
+function RectV2(const x1, y1, x2, y2: TGeoFloat): TRectV2; overload;
+function RectV2(const p1, p2: TVec2): TRectV2; overload;
+function RectV2(const p1, p2: TPointf): TRectV2; overload;
+function RectV2(const X, Y: TGeoFloat; const p2: TVec2): TRectV2; overload;
+function RectV2(const R: TRect): TRectV2; overload;
+function RectV2(const R: TRectf): TRectV2; overload;
+function RectV2(const R: TRectV2): TRectV2; overload;
 
-function RoundRect(const R: TRectV2): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RoundRectV2(const R: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function MakeRect(const centre: TVec2; const width, height: TGeoFloat): TRectV2; overload;
+function MakeRect(const X, Y, radius: TGeoFloat): TRectV2; overload;
+function MakeRect(const x1, y1, x2, y2: TGeoFloat): TRectV2; overload;
+function MakeRect(const p1, p2: TVec2): TRectV2; overload;
+function MakeRect(const R: TRect): TRectV2; overload;
+function MakeRect(const R: TRectf): TRectV2; overload;
 
-function Rect2Rect(const R: TRectV2): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Rect2Rect(const R: TRect): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Rectangle conversions and rounding.
+}
+function RoundRect(const R: TRectV2): TRect; overload;
+function RoundRectV2(const R: TRectV2): TRectV2; overload;
+function Rect2Rect(const R: TRectV2): TRect; overload;
+function Rect2Rect(const R: TRect): TRectV2; overload;
 
-function RectMake(const X, Y, radius: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectMake(const x1, y1, x2, y2: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectMake(const p1, p2: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectMake(const R: TRect): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectMake(const R: TRectf): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function RectMake(const X, Y, radius: TGeoFloat): TRectV2; overload;
+function RectMake(const x1, y1, x2, y2: TGeoFloat): TRectV2; overload;
+function RectMake(const p1, p2: TVec2): TRectV2; overload;
+function RectMake(const R: TRect): TRectV2; overload;
+function RectMake(const R: TRectf): TRectV2; overload;
 
-function RectAdd(const R: TRectV2; v2: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectAdd(const r1, r2: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Rectangle arithmetic (component‑wise operations).
+}
+function RectAdd(const R: TRectV2; v2: TVec2): TRectV2; overload;
+function RectAdd(const r1, r2: TRectV2): TRectV2; overload;
+function RectSub(const r1, r2: TRectV2): TRectV2; overload;
+function RectSub(const R: TRectV2; pt: TVec2): TRectV2; overload;
+function RectMul(const r1, r2: TRectV2): TRectV2; overload;
+function RectMul(const r1: TRectV2; v2: TVec2): TRectV2; overload;
+function RectMul(const r1: TRectV2; f2: TGeoFloat): TRectV2; overload;
+function RectDiv(const r1, r2: TRectV2): TRectV2; overload;
+function RectDiv(const r1: TRectV2; f2: TGeoFloat): TRectV2; overload;
+function RectDiv(const r1: TRectV2; v2: TVec2): TRectV2; overload;
 
-function RectSub(const r1, r2: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectSub(const R: TRectV2; pt: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Rectangle transformations and metrics.
+}
+function RectOffset(const R: TRectV2; Offset: TVec2): TRectV2;
+function RectSizeLerp(const R: TRectV2; const rSizeLerp: TGeoFloat): TRectV2; // scale about top‑left.
+function RectCenScale(const R: TRectV2; const rSizeScale: TGeoFloat): TRectV2; // scale about centre.
+function RectEdge(const R: TRectV2; const Edge: TGeoFloat): TRectV2; overload; // expand by uniform margin.
+function RectEdge(const R: TRectV2; const Edge: TVec2): TRectV2; overload; // expand by per‑axis margin.
+function RectCentre(const R: TRectV2): TVec2; overload;
+function RectCentre(const R: TRect): TVec2; overload;
+function RectCentre(const R: TRectf): TVec2; overload;
+function RectIOU(const r1, r2: TRectV2): TGeoFloat; // Intersection over Union.
+function RectDistance(const r1, r2: TRectV2): TGeoFloat; // distance between rectangle centres.
 
-function RectMul(const r1, r2: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectMul(const r1: TRectV2; v2: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectMul(const r1: TRectV2; f2: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-function RectDiv(const r1, r2: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectDiv(const r1: TRectV2; f2: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectDiv(const r1: TRectV2; v2: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-function RectOffset(const R: TRectV2; Offset: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectSizeLerp(const R: TRectV2; const rSizeLerp: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectCenScale(const R: TRectV2; const rSizeScale: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectEdge(const R: TRectV2; const Edge: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectEdge(const R: TRectV2; const Edge: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectCentre(const R: TRectV2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectCentre(const R: TRect): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectCentre(const R: TRectf): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectIOU(const r1, r2: TRectV2): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function RectDistance(const r1, r2: TRectV2): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-
-function Tri(const v1, v2, v3: TVec2): TTriangle; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function TriAdd(const t: TTriangle; V: TVec2): TTriangle; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function TriSub(const t: TTriangle; V: TVec2): TTriangle; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function TriMul(const t: TTriangle; V: TVec2): TTriangle; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function TriDiv(const t: TTriangle; V: TVec2): TTriangle; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function TriCentre(const t: TTriangle): TVec2; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function TriExpand(const t: TTriangle; Dist: TGeoFloat): TTriangle;
-function TriRound(const t: TTriangle): TTriangle; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function IsEquilateralTriangle(const x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM} overload;
-function IsEquilateralTriangle(const t: TTriangle): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM} overload;
-function IsIsoscelesTriangle(const x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}overload;
-function IsIsoscelesTriangle(const t: TTriangle): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}overload;
-function IsRightTriangle(const x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}overload;
-function IsRightTriangle(const t: TTriangle): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}overload;
-function IsScaleneTriangle(const x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}overload;
-function IsScaleneTriangle(const t: TTriangle): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}overload;
-function VertexAngle(x1, y1, x2, y2, x3, y3: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function IsObtuseTriangle(const x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}overload;
-function IsObtuseTriangle(const t: TTriangle): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}overload;
+{ ----------------------------------------------------------------------------
+  * Triangle utilities.
+}
+function Tri(const v1, v2, v3: TVec2): TTriangle;
+function TriAdd(const t: TTriangle; V: TVec2): TTriangle; // translation.
+function TriSub(const t: TTriangle; V: TVec2): TTriangle;
+function TriMul(const t: TTriangle; V: TVec2): TTriangle;
+function TriDiv(const t: TTriangle; V: TVec2): TTriangle;
+function TriCentre(const t: TTriangle): TVec2;
+function TriExpand(const t: TTriangle; Dist: TGeoFloat): TTriangle; // expand outward.
+function TriRound(const t: TTriangle): TTriangle; // round components.
+function IsEquilateralTriangle(const x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean; overload;
+function IsEquilateralTriangle(const t: TTriangle): Boolean; overload;
+function IsIsoscelesTriangle(const x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean; overload;
+function IsIsoscelesTriangle(const t: TTriangle): Boolean; overload;
+function IsRightTriangle(const x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean; overload;
+function IsRightTriangle(const t: TTriangle): Boolean; overload;
+function IsScaleneTriangle(const x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean; overload;
+function IsScaleneTriangle(const t: TTriangle): Boolean; overload;
+function VertexAngle(x1, y1, x2, y2, x3, y3: TGeoFloat): TGeoFloat; // angle at vertex (x2,y2).
+function IsObtuseTriangle(const x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean; overload;
+function IsObtuseTriangle(const t: TTriangle): Boolean; overload;
 
 type
   TTriangleType = (ttEquilateral, ttIsosceles, ttRight, ttScalene, ttObtuse, ttUnknown);
 function TriangleType(const x1, y1, x2, y2, x3, y3: TGeoFloat): TTriangleType; overload;
 function TriangleType(const t: TTriangle): TTriangleType; overload;
 
-// edge line
-function TriangleEdge(const Triangle: TTriangle; const Edge: Integer): TLineV2; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function RectangleEdge(const Rectangle: TRectV2; const Edge: Integer): TLineV2; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+{ ----------------------------------------------------------------------------
+  * Edge extraction for triangles and rectangles.
+}
+function TriangleEdge(const Triangle: TTriangle; const Edge: Integer): TLineV2;
+function RectangleEdge(const Rectangle: TRectV2; const Edge: Integer): TLineV2;
 
-// projection transform
-function Vec2Transform(const sour, dest: TRectV2; sour_pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2Transform(const sour, dest: TRectV2; const sourAngle, destAngle: TGeoFloat; const sour_pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectTransform(const sour, dest, sour_rect: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectTransform(const sour, dest: TRectV2; const sour_rect: TRect): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectTransform(const sour, dest: TRectV2; const sour_rect: TRectf): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Projection transformations between rectangles.
+}
+function Vec2Transform(const sour, dest: TRectV2; sour_pt: TVec2): TVec2; overload;
+function Vec2Transform(const sour, dest: TRectV2; const sourAngle, destAngle: TGeoFloat; const sour_pt: TVec2): TVec2; overload;
+function RectTransform(const sour, dest, sour_rect: TRectV2): TRectV2; overload;
+function RectTransform(const sour, dest: TRectV2; const sour_rect: TRect): TRectV2; overload;
+function RectTransform(const sour, dest: TRectV2; const sour_rect: TRectf): TRectV2; overload;
 
-// scale space
-function RectScaleSpace(const R: TRectV2; const SS_width, SS_height: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectScaleSpace(const R: TRect; const SS_width, SS_height: TGeoInt): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function ComputeScaleSpace(box: TRectV2; SS: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}
-function Rect_ScaleSpace_F(R: TRectV2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM}
-function MinLoss_Rect(const SS_width, SS_height: TGeoFloat; const R: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MinLoss_Rect(const R: TRectV2; const SS_width, SS_height: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MinLoss_RectScaleSpace(const R: TRectV2; const SS_width, SS_height: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MinLoss_RectFit(const SS_width, SS_height: TGeoFloat; const R: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MinLoss_RectFit(const R: TRectV2; const SS_width, SS_height: TGeoFloat): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function CalibrationRectInRect(const R, Area: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function CalibrationRectInRect(const R, Area: TRect): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Scale‑space / fitting utilities.
+}
+function RectScaleSpace(const R: TRectV2; const SS_width, SS_height: TGeoFloat): TRectV2; overload;
+function RectScaleSpace(const R: TRect; const SS_width, SS_height: TGeoInt): TRect; overload;
+function ComputeScaleSpace(box: TRectV2; SS: TVec2): TRectV2;
+function Rect_ScaleSpace_F(R: TRectV2): TGeoFloat; // aspect ratio.
+function MinLoss_Rect(const SS_width, SS_height: TGeoFloat; const R: TRectV2): TRectV2; overload; // fit with min loss.
+function MinLoss_Rect(const R: TRectV2; const SS_width, SS_height: TGeoFloat): TRectV2; overload;
+function MinLoss_RectScaleSpace(const R: TRectV2; const SS_width, SS_height: TGeoFloat): TRectV2; overload;
+function MinLoss_RectFit(const SS_width, SS_height: TGeoFloat; const R: TRectV2): TRectV2; overload;
+function MinLoss_RectFit(const R: TRectV2; const SS_width, SS_height: TGeoFloat): TRectV2; overload;
+function CalibrationRectInRect(const R, Area: TRectV2): TRectV2; overload; // clip R to Area.
+function CalibrationRectInRect(const R, Area: TRect): TRect; overload;
 
-// XY_Offset_Scale: minimize edge scale
+{ ----------------------------------------------------------------------------
+  * Jitter generation for data augmentation.
+}
 function Make_Jitter_Box(rnd: TMT19937Random; XY_Offset_Scale_, Rotate_, Scale_: TGeoFloat; Fit_: Boolean;
   const source: TRectV2; var dest: TRectV2; var Angle: TGeoFloat): TGeoInt; overload;
 function Make_Jitter_Box(XY_Offset_Scale_, Rotate_, Scale_: TGeoFloat; Fit_: Boolean;
   const source: TRectV2; var dest: TRectV2; var Angle: TGeoFloat): TGeoInt; overload;
-
-// image jitter
 procedure Make_Image_Jitter_Box(
   rand: TMT19937Random;
   image_bound_Box: TRectV2; // image bound box
@@ -469,202 +538,289 @@ procedure Make_Image_Jitter_Box(
   var dest: TRectV2; var Angle: TGeoFloat // output
   ); overload;
 
+{ ----------------------------------------------------------------------------
+  * Rectangle overlap tests.
+}
 function Rect_Overlap_or_Intersect(r1, r2: TRectV2): Boolean;
+function Rect_1Overlap2_or_Intersect(r1, r2: TRectV2): Boolean;
 
-procedure FixRect(var Left, Top, Right, Bottom: TGeoInt); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-procedure FixRect(var Left, Top, Right, Bottom: TGeoFloat); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function FixRect(R: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function FixRect(R: TRect): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-procedure FixedRect(var Left, Top, Right, Bottom: TGeoInt); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-procedure FixedRect(var Left, Top, Right, Bottom: TGeoFloat); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function FixedRect(R: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function FixedRect(R: TRect): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-procedure ForwardRect(var Left, Top, Right, Bottom: TGeoInt); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-procedure ForwardRect(var Left, Top, Right, Bottom: TGeoFloat); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function ForwardRect(R: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function ForwardRect(R: TRect): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Rectangle normalisation (ensuring Left<=Right, Top<=Bottom).
+}
+procedure FixRect(var Left, Top, Right, Bottom: TGeoInt); overload;
+procedure FixRect(var Left, Top, Right, Bottom: TGeoFloat); overload;
+function FixRect(R: TRectV2): TRectV2; overload;
+function FixRect(R: TRect): TRect; overload;
+procedure FixedRect(var Left, Top, Right, Bottom: TGeoInt); overload;
+procedure FixedRect(var Left, Top, Right, Bottom: TGeoFloat); overload;
+function FixedRect(R: TRectV2): TRectV2; overload;
+function FixedRect(R: TRect): TRect; overload;
+procedure ForwardRect(var Left, Top, Right, Bottom: TGeoInt); overload;
+procedure ForwardRect(var Left, Top, Right, Bottom: TGeoFloat); overload;
+function ForwardRect(R: TRectV2): TRectV2; overload;
+function ForwardRect(R: TRect): TRect; overload;
 
-function MakeRect(const R: TRectV2): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MakeRectf(const R: TRectV2): TRectf; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Rectangle conversion to TRect/TRectf and dimension extraction.
+}
+function MakeRect(const R: TRectV2): TRect; overload;
+function MakeRectf(const R: TRectV2): TRectf; overload;
+function RectWidth(const R: TRectV2): TGeoFloat; overload;
+function RectHeight(const R: TRectV2): TGeoFloat; overload;
+function RectWidth(const R: TRect): TGeoInt; overload;
+function RectHeight(const R: TRect): TGeoInt; overload;
+function RectWidth(const R: TRectf): TGeoFloat; overload;
+function RectHeight(const R: TRectf): TGeoFloat; overload;
+function RoundWidth(const R: TRectV2): TGeoInt; overload;
+function RoundHeight(const R: TRectV2): TGeoInt; overload;
+function RoundWidth(const R: TRect): TGeoInt; overload;
+function RoundHeight(const R: TRect): TGeoInt; overload;
+function RoundWidth(const R: TRectf): TGeoInt; overload;
+function RoundHeight(const R: TRectf): TGeoInt; overload;
+function RectArea(const R: TRectV2): TGeoFloat; overload;
+function RectArea(const R: TRect): TGeoInt; overload;
+function RectSize(const R: TRectV2): TVec2; overload; // returns (width, height).
+function RectSizeR(const R: TRectV2): TRectV2; overload; // rectangle from (0,0) to size.
 
-function RectWidth(const R: TRectV2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectHeight(const R: TRectV2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectWidth(const R: TRect): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectHeight(const R: TRect): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectWidth(const R: TRectf): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectHeight(const R: TRectf): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Rectangle fitting – scale sour to fit inside dest, optionally bound.
+}
+function RectFit(const sour, dest: TRectV2; const Bound: Boolean): TRectV2; overload;
+function RectFit(const sour, dest: TRectV2): TRectV2; overload;
+function RectFit(const width, height: TGeoFloat; const bk: TRectV2): TRectV2; overload;
+function FitRect(const sour, dest: TRectV2): TRectV2; overload;
+function FitRect(const width, height: TGeoFloat; const bk: TRectV2): TRectV2; overload;
 
-function RoundWidth(const R: TRectV2): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RoundHeight(const R: TRectV2): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RoundWidth(const R: TRect): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RoundHeight(const R: TRect): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RoundWidth(const R: TRectf): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RoundHeight(const R: TRectf): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Bounding box computation from arrays of points/rectangles.
+}
+function BoundRect(const buff: TArrayPoint): TRect; overload;
+function BoundRect(const p1, p2, p3: TPoint): TRect; overload;
+function BoundRect(const p1, p2, p3, p4: TPoint): TRect; overload;
+function BoundRect(const r1, r2: TRect): TRect; overload;
+function BoundRect(const R: TRect; p: TPoint): TRect; overload;
+function BoundRect(const buff: TArrayVec2): TRectV2; overload;
+function BoundRect(const p1, p2, p3: TVec2): TRectV2; overload;
+function BoundRect(const p1, p2, p3, p4: TVec2): TRectV2; overload;
+function BoundRect(const r1, r2: TRectV2): TRectV2; overload;
+function BoundRect(const r1: TRectV2; const p1: TVec2): TRectV2; overload;
+function BoundRect(const r1: TRectV2; const p1, p2: TVec2): TRectV2; overload;
+function BoundRect(const r1: TRectV2; const p1, p2, p3: TVec2): TRectV2; overload;
+function BoundRect(const r1: TRectV2; const p1, p2, p3, p4: TVec2): TRectV2; overload;
 
-function RectArea(const R: TRectV2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectArea(const R: TRect): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectSize(const R: TRectV2): TVec2; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function RectSizeR(const R: TRectV2): TRectV2; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function RectFit(const sour, dest: TRectV2; const Bound: Boolean): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectFit(const sour, dest: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectFit(const width, height: TGeoFloat; const bk: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function FitRect(const sour, dest: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function FitRect(const width, height: TGeoFloat; const bk: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const buff: TArrayPoint): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const p1, p2, p3: TPoint): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const p1, p2, p3, p4: TPoint): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const r1, r2: TRect): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const R: TRect; p: TPoint): TRect; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const buff: TArrayVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const p1, p2, p3: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const p1, p2, p3, p4: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const r1, r2: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const r1: TRectV2; const p1: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const r1: TRectV2; const p1, p2: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const r1: TRectV2; const p1, p2, p3: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BoundRect(const r1: TRectV2; const p1, p2, p3, p4: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BuffCentroid(const buff: TArrayVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BuffCentroid(const p1, p2, p3, p4: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function BuffCentroid(const p1, p2, p3: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointInPolygon(pt: TVec2; const PolygonBuff: TArrayVec2): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function PolygonArea(buff: TArrayVec2): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Centroid (area‑weighted centre) of a polygon.
+}
+function BuffCentroid(const buff: TArrayVec2): TVec2; overload;
+function BuffCentroid(const p1, p2, p3, p4: TVec2): TVec2; overload;
+function BuffCentroid(const p1, p2, p3: TVec2): TVec2; overload;
 
-function FastRamerDouglasPeucker(var Points: TArrayVec2; Epsilon_: TGeoFloat): TGeoInt; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+{ ----------------------------------------------------------------------------
+  * Point‑in‑polygon test, polygon area, and vertex reduction.
+}
+function PointInPolygon(pt: TVec2; const PolygonBuff: TArrayVec2): Boolean;
+function PolygonArea(buff: TArrayVec2): TGeoFloat; overload;
+function FastRamerDouglasPeucker(var Points: TArrayVec2; Epsilon_: TGeoFloat): TGeoInt; // returns new count.
 procedure FastVertexReduction(Points: TArrayVec2; Epsilon_: TGeoFloat; var output: TArrayVec2);
 
-function Clip(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat; out Cx1, Cy1, Cx2, Cy2: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Clip(const f, b: TRectV2; var R: TRectV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Clip(const f, b: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Compute_IoU(const r1, r2: TRectV2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Compute_IoU(const r1, r2: TRectV2; var R: TRectV2; var IoU: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Compute_IoU(const r1, r2: TRectV2; var R: TRectV2; var IoU, R1A, R2A, RA: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Clipping (intersection) of two rectangles.
+}
+function Clip(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat; out Cx1, Cy1, Cx2, Cy2: TGeoFloat): Boolean; overload;
+function Clip(const f, b: TRectV2; var R: TRectV2): Boolean; overload;
+function Clip(const f, b: TRectV2): TRectV2; overload;
 
-function Orientation(const x1, y1, x2, y2, Px, Py: TGeoFloat): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Orientation(const x1, y1, z1, x2, y2, z2, x3, y3, z3, Px, Py, Pz: TGeoFloat): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Coplanar(const x1, y1, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function SimpleIntersect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function SimpleIntersect(const Point1, Point2, Point3, Point4: TVec2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function SimpleIntersect(const l1, l2: TLineV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Intersect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Intersect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat; out ix, iy: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Intersect(const pt1, pt2, pt3, pt4: TVec2; out pt: TVec2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Intersect(const l1, l2: TLineV2; out pt: TVec2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Intersect(const pt1, pt2, pt3, pt4: TVec2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function PointInCircle(const pt, cp: TVec2; radius: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Vec2InCircle(const pt, cp: TVec2; radius: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Intersection over Union (IoU) for rectangles.
+}
+function Compute_IoU(const r1, r2: TRectV2): TGeoFloat; overload;
+function Compute_IoU(const r1, r2: TRectV2; var R: TRectV2; var IoU: TGeoFloat): Boolean; overload;
+function Compute_IoU(const r1, r2: TRectV2; var R: TRectV2; var IoU, R1A, R2A, RA: TGeoFloat): Boolean; overload;
 
-function PointInTriangle(const Px, Py, x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-procedure BuildSinCosCache(const oSin, oCos: PGeoFloatArray; const b, E: TGeoFloat); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+{ ----------------------------------------------------------------------------
+  * Orientation and coplanarity tests.
+}
+function Orientation(const x1, y1, x2, y2, Px, Py: TGeoFloat): TGeoInt; overload; // 2D orientation.
+function Orientation(const x1, y1, z1, x2, y2, z2, x3, y3, z3, Px, Py, Pz: TGeoFloat): TGeoInt; overload; // 3D orientation.
+function Coplanar(const x1, y1, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4: TGeoFloat): Boolean;
 
-procedure ClosestPointOnSegmentFromPoint(const x1, y1, x2, y2, Px, Py: TGeoFloat; out Nx, Ny: TGeoFloat); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function ClosestPointOnSegmentFromPoint(const lb, le, pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function ClosestPointOnSegmentFromLine(const L: TLineV2; const pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function ClosestPointOnSegmentFromLine(const pt: TVec2; const L: TLineV2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Line segment intersection tests.
+}
+function SimpleIntersect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat): Boolean; overload;
+function SimpleIntersect(const Point1, Point2, Point3, Point4: TVec2): Boolean; overload;
+function SimpleIntersect(const l1, l2: TLineV2): Boolean; overload;
+function Intersect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat): Boolean; overload;
+function Intersect(const x1, y1, x2, y2, x3, y3, x4, y4: TGeoFloat; out ix, iy: TGeoFloat): Boolean; overload;
+function Intersect(const pt1, pt2, pt3, pt4: TVec2; out pt: TVec2): Boolean; overload;
+function Intersect(const l1, l2: TLineV2; out pt: TVec2): Boolean; overload;
+function Intersect(const pt1, pt2, pt3, pt4: TVec2): Boolean; overload;
 
-function MinimumDistanceFromPointToLine(const Px, Py, x1, y1, x2, y2: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MinimumDistanceFromPointToLine(const pt: TVec2; const L: TLineV2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MinimumDistanceFromPointToLine(const L: TLineV2; const pt: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function MinimumDistanceFromPointToLine(const lb, le, pt: TVec2): TGeoFloat; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Point‑in‑circle and vector‑in‑circle tests.
+}
+function PointInCircle(const pt, cp: TVec2; radius: TGeoFloat): Boolean; overload;
+function Vec2InCircle(const pt, cp: TVec2; radius: TGeoFloat): Boolean; overload;
 
-function Compute_Scale_Position_To_Abs_Size(box: TRectV2; size, sPos: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Compute_Scale_Position_To_Box_Size(box: TRectV2; size, sPos: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Compute_Scale_Position_To_Min_Edge_Box_Size(box: TRectV2; size, sPos: TVec2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Point‑in‑triangle test.
+}
+function PointInTriangle(const Px, Py, x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean;
 
-// projection
-function RectProjection(const sour, dest: TRectV2; const sour_pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectProjection(const sour, dest: TRectV2; const sour_rect: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectProjection(const sour, dest: TRectV2; const sour_arry: TArrayVec2): TArrayVec2; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM} overload;
-function RectProjectionArrayV2(const sour, dest: TRectV2; const sour_arry: TArrayVec2): TArrayVec2; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+{ ----------------------------------------------------------------------------
+  * Build sine/cosine cache for fast repeated angle computations.
+}
+procedure BuildSinCosCache(const oSin, oCos: PGeoFloatArray; const b, E: TGeoFloat);
 
-function RectProjectionRotationDest(const sour, dest: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const sour_pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectProjectionRotationDest(const sour, dest: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const sour_rect: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectProjectionRotationSource(const sour, dest: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const sour_pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectProjectionRotationSource(const sour, dest: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const sour_rect: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Closest point on a segment.
+}
+procedure ClosestPointOnSegmentFromPoint(const x1, y1, x2, y2, Px, Py: TGeoFloat; out Nx, Ny: TGeoFloat); overload;
+function ClosestPointOnSegmentFromPoint(const lb, le, pt: TVec2): TVec2; overload;
+function ClosestPointOnSegmentFromLine(const L: TLineV2; const pt: TVec2): TVec2; overload;
+function ClosestPointOnSegmentFromLine(const pt: TVec2; const L: TLineV2): TVec2; overload;
 
-function RectProjectionRotationDest(const sour, dest: TRectV2; const Angle: TGeoFloat; const sour_pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectProjectionRotationDest(const sour, dest: TRectV2; const Angle: TGeoFloat; const sour_rect: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectProjectionRotationSource(const sour, dest: TRectV2; const Angle: TGeoFloat; const sour_pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function RectProjectionRotationSource(const sour, dest: TRectV2; const Angle: TGeoFloat; const sour_rect: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Minimum distance from point to line segment.
+}
+function MinimumDistanceFromPointToLine(const Px, Py, x1, y1, x2, y2: TGeoFloat): TGeoFloat; overload;
+function MinimumDistanceFromPointToLine(const pt: TVec2; const L: TLineV2): TGeoFloat; overload;
+function MinimumDistanceFromPointToLine(const L: TLineV2; const pt: TVec2): TGeoFloat; overload;
+function MinimumDistanceFromPointToLine(const lb, le, pt: TVec2): TGeoFloat; overload;
+
+{ ----------------------------------------------------------------------------
+  * Scale‑position utilities for placing rectangles.
+}
+function Compute_Scale_Position_To_Abs_Size(box: TRectV2; size, sPos: TVec2): TRectV2; overload;
+function Compute_Scale_Position_To_Box_Size(box: TRectV2; size, sPos: TVec2): TRectV2; overload;
+function Compute_Scale_Position_To_Min_Edge_Box_Size(box: TRectV2; size, sPos: TVec2): TRectV2; overload;
+
+{ ----------------------------------------------------------------------------
+  * Projection (mapping) of points/rectangles between two coordinate frames.
+}
+function RectProjection(const sour, dest: TRectV2; const sour_pt: TVec2): TVec2; overload;
+function RectProjection(const sour, dest: TRectV2; const sour_rect: TRectV2): TRectV2; overload;
+function RectProjection(const sour, dest: TRectV2; const sour_arry: TArrayVec2): TArrayVec2; overload;
+function RectProjectionArrayV2(const sour, dest: TRectV2; const sour_arry: TArrayVec2): TArrayVec2;
+
+{ ----------------------------------------------------------------------------
+  * Projection with rotation (source and destination angles).
+}
+function RectProjectionRotationDest(const sour, dest: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const sour_pt: TVec2): TVec2; overload;
+function RectProjectionRotationDest(const sour, dest: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const sour_rect: TRectV2): TRectV2; overload;
+function RectProjectionRotationSource(const sour, dest: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const sour_pt: TVec2): TVec2; overload;
+function RectProjectionRotationSource(const sour, dest: TRectV2; const axis: TVec2; const Angle: TGeoFloat; const sour_rect: TRectV2): TRectV2; overload;
+function RectProjectionRotationDest(const sour, dest: TRectV2; const Angle: TGeoFloat; const sour_pt: TVec2): TVec2; overload;
+function RectProjectionRotationDest(const sour, dest: TRectV2; const Angle: TGeoFloat; const sour_rect: TRectV2): TRectV2; overload;
+function RectProjectionRotationSource(const sour, dest: TRectV2; const Angle: TGeoFloat; const sour_pt: TVec2): TVec2; overload;
+function RectProjectionRotationSource(const sour, dest: TRectV2; const Angle: TGeoFloat; const sour_rect: TRectV2): TRectV2; overload;
 
 function RectRotationProjection(
   const sour, dest: TRectV2;
   const sourAxis, destAxis: TVec2;
   const sourAngle, destAngle: TGeoFloat;
-  const sour_pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+  const sour_pt: TVec2): TVec2; overload;
 function RectRotationProjection(
   const sour, dest: TRectV2;
   const sourAxis, destAxis: TVec2;
   const sourAngle, destAngle: TGeoFloat;
-  const sour_rect: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+  const sour_rect: TRectV2): TRectV2; overload;
 function RectRotationProjection(
   const sour, dest: TRectV2;
   const sourAngle, destAngle: TGeoFloat;
-  const sour_pt: TVec2): TVec2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+  const sour_pt: TVec2): TVec2; overload;
 function RectRotationProjection(
   const sour, dest: TRectV2;
   const sourAngle, destAngle: TGeoFloat;
-  const sour_rect: TRectV2): TRectV2; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+  const sour_rect: TRectV2): TRectV2; overload;
 
-function Quadrant(const Angle: TGeoFloat): TGeoInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-procedure ProjectionPoint(const Srcx, Srcy, Dstx, Dsty, Dist: TGeoFloat; out Nx, Ny: TGeoFloat); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-procedure ProjectionPoint(const Srcx, Srcy, Srcz, Dstx, Dsty, Dstz, Dist: TGeoFloat; out Nx, Ny, Nz: TGeoFloat); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-procedure ProjectionPoint(const Px, Py, Angle, Distance: TGeoFloat; out Nx, Ny: TGeoFloat); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ ----------------------------------------------------------------------------
+  * Quadrant determination and point projection along a direction.
+}
+function Quadrant(const Angle: TGeoFloat): TGeoInt;
+procedure ProjectionPoint(const Srcx, Srcy, Dstx, Dsty, Dist: TGeoFloat; out Nx, Ny: TGeoFloat); overload;
+procedure ProjectionPoint(const Srcx, Srcy, Srcz, Dstx, Dsty, Dstz, Dist: TGeoFloat; out Nx, Ny, Nz: TGeoFloat); overload;
+procedure ProjectionPoint(const Px, Py, Angle, Distance: TGeoFloat; out Nx, Ny: TGeoFloat); overload;
 
-function GetCicleRadiusInPolyEdge(R: TGeoFloat; PolySlices: TGeoInt): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-
+{ ----------------------------------------------------------------------------
+  * Miscellaneous geometric helpers.
+}
+function GetCicleRadiusInPolyEdge(R: TGeoFloat; PolySlices: TGeoInt): TGeoFloat;
 procedure Circle2LineIntersectionPoint(const lb, le, cp: TVec2; const radius: TGeoFloat;
-  out pt1in, pt2in: Boolean; out ICnt: TGeoInt; out pt1, pt2: TVec2); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+  out pt1in, pt2in: Boolean; out ICnt: TGeoInt; out pt1, pt2: TVec2); overload;
 procedure Circle2LineIntersectionPoint(const L: TLineV2; const cp: TVec2; radius: TGeoFloat;
-  out pt1in, pt2in: Boolean; out ICnt: TGeoInt; out pt1, pt2: TVec2); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+  out pt1in, pt2in: Boolean; out ICnt: TGeoInt; out pt1, pt2: TVec2); overload;
+procedure Circle2CircleIntersectionPoint(const cp1, cp2: TVec2; const r1, r2: TGeoFloat; out Point1, Point2: TVec2); overload;
 
-procedure Circle2CircleIntersectionPoint(const cp1, cp2: TVec2; const r1, r2: TGeoFloat; out Point1, Point2: TVec2); {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
-// circle collision Detector
-function Detect_Circle2Circle(const p1, p2: TVec2; const r1, r2: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function CircleCollision(const p1, p2: TVec2; const r1, r2: TGeoFloat): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
+{ ----------------------------------------------------------------------------
+  * Circle collision detection.
+}
+function Detect_Circle2Circle(const p1, p2: TVec2; const r1, r2: TGeoFloat): Boolean; overload;
+function CircleCollision(const p1, p2: TVec2; const r1, r2: TGeoFloat): Boolean; overload;
 function Detect_Circle2CirclePoint(const p1, p2: TVec2; const r1, r2: TGeoFloat; out op1, op2: TVec2): Boolean;
+function Detect_Circle2Line(const cp: TVec2; const R: TGeoFloat; const lb, le: TVec2): Boolean; overload;
+function Detect_Circle2Line(const cp: TVec2; const R: TGeoFloat; const L: TLineV2): Boolean; overload;
 
-// circle 2 line collision
-function Detect_Circle2Line(const cp: TVec2; const R: TGeoFloat; const lb, le: TVec2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function Detect_Circle2Line(const cp: TVec2; const R: TGeoFloat; const L: TLineV2): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
+{ ----------------------------------------------------------------------------
+  * Rectangular hull (bounding box) of an array of points.
+}
 function RectangularHull(const buff: TArrayVec2): TRectV2;
 
-function SameLinePtr(const lb1, le1, lb2, le2: PVec2): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+{ ----------------------------------------------------------------------------
+  * Compare two line segments by pointer addresses (for uniqueness).
+}
+function SameLinePtr(const lb1, le1, lb2, le2: PVec2): Boolean;
 
-function ComputeCurvePartPrecision(const pt1, pt2, pt3, pt4: TVec2): TGeoInt; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-function Interpolation_OutSide(const T_: TGeoFloat): TGeoFloat; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+{ ----------------------------------------------------------------------------
+  * Spline interpolation helpers.
+}
+function ComputeCurvePartPrecision(const pt1, pt2, pt3, pt4: TVec2): TGeoInt;
+function Interpolation_OutSide(const T_: TGeoFloat): TGeoFloat;
 function Interpolation_InSide(const t: TGeoFloat): TGeoFloat;
 {$ENDREGION 'Compute_Function'}
 {$REGION 'TV2Rect4'}
 
 
+{ ----------------------------------------------------------------------------
+  TV2Rect4 – a rotated rectangle defined by its four corners.
+
+  Unlike TRectV2 (which is axis‑aligned), TV2Rect4 stores the four vertices
+  explicitly, allowing arbitrary rotation. It provides methods for
+  transformation, area calculation, point containment, nearest‑point queries,
+  and projection onto other coordinate systems.
+
+  Use the `Create` or `Init` class methods to construct instances.
+  Example:
+  var r4: TV2Rect4;
+  r4 := TV2Rect4.Create(centreX, centreY, width, height, 45); // 45° rotation
+  r4 := r4.Rotation(10); // rotate further by 10°
+  if r4.InHere(somePoint) then ...
+}
 type
-  TV2L = class;
+  TV2L = class; // forward declaration
 
   TV2Rect4 = record
   public
-    LeftTop, RightTop, RightBottom, LeftBottom: TVec2;
+    LeftTop, RightTop, RightBottom, LeftBottom: TVec2; // four corners in order
 
     procedure Reset;
     function IsZero: Boolean;
-    function BoundArea: TGeoFloat;
-    function Area: TGeoFloat;
-    function Rotation(Angle: TGeoFloat): TV2Rect4; overload;
-    function Rotation(axis: TVec2; Angle: TGeoFloat): TV2Rect4; overload;
-    function TransformToRect(box: TRectV2; Edge: TGeoFloat): TV2Rect4; overload;
+    function BoundArea: TGeoFloat; // area of axis‑aligned bounding box
+    function Area: TGeoFloat; // actual polygon area
+    function Rotation(Angle: TGeoFloat): TV2Rect4; overload; // rotate about centroid
+    function Rotation(axis: TVec2; Angle: TGeoFloat): TV2Rect4; overload; // rotate about arbitrary axis
+    function TransformToRect(box: TRectV2; Edge: TGeoFloat): TV2Rect4; overload; // map to a rectangle with margin
     function TransformToRect(box: TRectV2; Angle, Edge: TGeoFloat): TV2Rect4; overload;
     function TransformToRect(box: TRectV2; axis: TVec2; Angle, Edge: TGeoFloat): TV2Rect4; overload;
-    function Add(V: TVec2): TV2Rect4;
+    function Add(V: TVec2): TV2Rect4; // translate
     function Sub(V: TVec2): TV2Rect4;
-    function Mul(V: TVec2): TV2Rect4; overload;
+    function Mul(V: TVec2): TV2Rect4; overload; // component‑wise scale
     function Mul(V: TGeoFloat): TV2Rect4; overload;
     function Mul(X, Y: TGeoFloat): TV2Rect4; overload;
     function Div_(V: TVec2): TV2Rect4; overload;
     function Div_(V: TGeoFloat): TV2Rect4; overload;
-    function MoveTo(Position: TVec2): TV2Rect4;
-    function BoundRect: TRectV2;
+    function MoveTo(Position: TVec2): TV2Rect4; // reposition centroid
+    function BoundRect: TRectV2; // axis‑aligned bounding rect
     function BoundRectf: TRectf;
     function Centroid: TVec2;
     function Mid_LeftTop_RightTop: TVec2;
@@ -677,20 +833,23 @@ type
     property Mid_LeftBottom_RightBottom: TVec2 read Mid_RightBottom_LeftBottom;
     function Mid_RightTop_RightBottom: TVec2;
     property Mid_RightBottom_RightTop: TVec2 read Mid_RightTop_RightBottom;
-    function Transform(v2: TVec2): TV2Rect4; overload;
+    function Transform(v2: TVec2): TV2Rect4; overload; // translate
     function Transform(X, Y: TGeoFloat): TV2Rect4; overload;
-    function Expands(Dist: TGeoFloat): TV2Rect4;
-    function InHere(pt: TVec2): Boolean; overload;
-    function InHere(R: TRectV2): Boolean; overload;
-    function GetArrayVec2: TArrayVec2;
-    function GetNear(pt: TVec2): TVec2;
-    function GetNearLine(const V: TVec2; out lb, le: PVec2): TVec2; overload;
+    function Expands(Dist: TGeoFloat): TV2Rect4; // expand outward
+    function InHere(pt: TVec2): Boolean; overload; // point in rotated rect
+    function InHere(R: TRectV2): Boolean; overload; // rectangle inside?
+    function GetArrayVec2: TArrayVec2; // returns all four corners
+    function GetNear(pt: TVec2): TVec2; // nearest point on perimeter
+    function GetNearLine(const V: TVec2; out lb, le: PVec2): TVec2; overload; // nearest segment with endpoints
     function GetNearLine(const V: TVec2): TVec2; overload;
     function Projection(const sour, dest: TRectV2; const sourAxis, destAxis: TVec2; const sourAngle, destAngle: TGeoFloat): TV2Rect4; overload;
     function Projection(const sour, dest: TRectV2; sourAngle, destAngle: TGeoFloat): TV2Rect4; overload;
     function Projection(const sour, dest: TRectV2): TV2Rect4; overload;
+
     class function RebuildVertex(const buff: TArrayVec2): TV2Rect4; overload; static;
     class function RebuildVertex(const buff: TV2L): TV2Rect4; overload; static;
+
+    { * Create from a rectangle, optionally with rotation about its centre. }
     class function Init(R: TRectV2): TV2Rect4; overload; static;
     class function Init(R: TRectV2; axis: TVec2; Ang: TGeoFloat): TV2Rect4; overload; static;
     class function Init(R: TRectV2; Ang: TGeoFloat): TV2Rect4; overload; static;
@@ -701,6 +860,8 @@ type
     class function Init(width, height, Ang: TGeoFloat): TV2Rect4; overload; static;
     class function Init(width, height: TGeoFloat): TV2Rect4; overload; static;
     class function Init(): TV2Rect4; overload; static;
+
+    { * Alias for Init. }
     class function Create(R: TRectV2): TV2Rect4; overload; static;
     class function Create(R: TRectV2; axis: TVec2; Ang: TGeoFloat): TV2Rect4; overload; static;
     class function Create(R: TRectV2; Ang: TGeoFloat): TV2Rect4; overload; static;
@@ -717,7 +878,6 @@ type
   TArrayV2Rect4 = array of TV2Rect4;
   TArrayV2R4 = TArrayV2Rect4;
   PArrayV2R4 = ^TArrayV2R4;
-
   PV2Rect4 = ^TV2Rect4;
   PV2R4 = PV2Rect4;
   TV2Rect4List_ = TGenericsList<PV2Rect4>;
@@ -726,34 +886,53 @@ type
   public
     constructor Create;
     destructor Destroy; override;
-
     procedure AddRect(p: PV2Rect4); overload;
     procedure AddRect(r4: TV2Rect4); overload;
-
     procedure Remove(p: PV2Rect4);
     procedure Delete(index: Integer);
     procedure Clear;
   end;
 
   TV2R4List = TV2Rect4List;
+
 {$ENDREGION 'TV2Rect4'}
 {$REGION 'TVec2List'}
+  { ----------------------------------------------------------------------------
+    TVec2_Buffer is a sorted list of TVec2, primarily used as an intermediate
+    container.
+  }
   TDeflectionPolygon = class;
   TDeflectionPolygonLines = class;
-
   TVec2_Buffer_ = TZR_BL<TVec2>;
 
   TVec2_Buffer = class(TVec2_Buffer_)
   private
     function Do_Sort_(var L, R: TVec2): Integer;
   public
-    procedure Sort; // sort by X * Y
+    procedure Sort;
     function To_V2L: TV2L;
   end;
 
+  { ----------------------------------------------------------------------------
+    TV2L – a dynamic list of 2D points with extensive polygon manipulation.
+
+    This class is the workhorse for polygon operations. It provides methods
+    to add/delete points, compute convex hulls, apply spline smoothing,
+    reduce vertices, test containment, intersect with lines, and project
+    between coordinate systems.
+
+    Most methods modify the instance in‑place; some have overloads that write
+    to an output TV2L.
+
+    Example (creating a polygon and smoothing):
+    var poly: TV2L;
+    poly := TV2L.Create;
+    poly.Add(0,0); poly.Add(10,0); poly.Add(5,5);
+    poly.SplineSmoothInSideClosed; // in‑place smoothing
+  }
   TV2L = class(TCore_Object_Intermediate)
   private
-    FList: TCore_List;
+    FList: TCore_List; // storage of PVec2
     FUserData: pointer;
     FUserObject: TCore_Object;
     function GetPoints(index: TGeoInt): PVec2;
@@ -761,6 +940,7 @@ type
     constructor Create;
     destructor Destroy; override;
 
+    { * Add methods: add a point, vector, rectangle, another list, etc. }
     procedure AddRandom(); overload;
     procedure AddRandom(rnd: TMT19937Random); overload;
     procedure Add(const X, Y: TGeoFloat); overload;
@@ -777,53 +957,63 @@ type
     procedure AddSubdivisionWithDistance(avgDist: TGeoFloat; pt: TVec2); overload;
     procedure AddCirclePoint(count_: Cardinal; axis: TVec2; dist_: TGeoFloat);
     procedure AddRectangle(R: TRectV2);
+
     procedure Insert(idx: TGeoInt; X, Y: TGeoFloat); overload;
     procedure Insert(idx: TGeoInt; pt: TVec2); overload;
     procedure Delete(idx: TGeoInt); overload;
     function Remove(p: PVec2): TGeoInt;
     procedure Clear; overload;
     function Count: TGeoInt; overload;
-    procedure RemoveSame;
-    procedure SwapData(dest: TV2L);
-    procedure MoveDataTo(dest: TV2L);
+    procedure RemoveSame; // remove duplicate consecutive points
+    procedure SwapData(dest: TV2L); // exchange internal list
+    procedure MoveDataTo(dest: TV2L); // move all points to dest
 
-    procedure Assign(source: TCore_Object);
+    procedure Assign(source: TCore_Object); // copy from TV2L or TDeflectionPolygon
     procedure AssignFromArrayV2(arry: TArrayVec2);
 
+    { * Build dynamic arrays from the list. }
     function BuildArray: TArrayVec2;
     function BuildSplineSmoothInSideClosedArray: TArrayVec2;
     function BuildSplineSmoothOutSideClosedArray: TArrayVec2;
     function BuildSplineSmoothOpenedArray: TArrayVec2;
 
+    { * Projection arrays. }
     function BuildRotationProjectionArray(const sour, dest: TRectV2; const sourAxis, destAxis: TVec2; const sourAngle, destAngle: TGeoFloat): TArrayVec2; overload;
     function BuildRotationProjectionArray(const sour, dest: TRectV2; const sourAngle, destAngle: TGeoFloat): TArrayVec2; overload;
     function BuildProjectionArray(const sour, dest: TRectV2): TArrayVec2; overload;
     function BuildProjectionArray(const dest: TRectV2): TArrayVec2; overload;
 
+    { * Projection to a TDeflectionPolygon or TV2L. }
     procedure ProjectionTo(const sour, dest: TRectV2; const output: TDeflectionPolygon); overload;
     procedure ProjectionTo(const dest: TRectV2; const output: TDeflectionPolygon); overload;
     procedure ProjectionTo(const sour, dest: TRectV2; const output: TV2L); overload;
     procedure ProjectionTo(const dest: TRectV2; const output: TV2L); overload;
 
+    { * Stream I/O (with TMS64). }
     procedure SaveToStream(stream: TMS64); overload;
     procedure LoadFromStream(stream: TMS64); overload;
 
+    { * Geometric properties. }
     function BoundBox: TRectV2; overload;
     function BoundCentre: TVec2;
     function CircleRadius(Centroid_: TVec2): TGeoFloat; overload;
     function Centroid: TVec2; overload;
     function Area: TGeoFloat;
 
+    { * Point / rectangle containment. }
     function InHere(pt: TVec2): Boolean; overload;
     function InRect(R: TRectV2): Boolean;
     function Rect2Intersect(R: TRectV2): Boolean;
 
+    { * Transformations. }
     procedure RotateAngle(axis: TVec2; Angle: TGeoFloat); overload;
     procedure Scale(Scale_: TGeoFloat); overload;
 
+    { * Convex hull. }
     procedure ConvexHull(output: TV2L); overload;
     procedure ConvexHull; overload;
 
+    { * Spline smoothing (closed and opened). }
     procedure SplineSmoothInSideClosed(output: TV2L); overload;
     procedure SplineSmoothInSideClosed; overload;
     procedure SplineSmoothOutSideClosed(output: TV2L); overload;
@@ -831,30 +1021,37 @@ type
     procedure SplineSmoothOpened(output: TV2L); overload;
     procedure SplineSmoothOpened; overload;
 
+    { * Extract to/from array. }
     procedure ExtractToBuff(var output: TArrayVec2); overload;
     procedure GiveListDataFromBuff(output: TArrayVec2); overload;
 
+    { * Interpolation and reduction. }
     function SumDistance: TGeoFloat;
     procedure InterpolationTo(count_: TGeoInt; output_: TV2L);
-
     procedure VertexReduction(Epsilon_: TGeoFloat); overload;
     procedure Reduction(Epsilon_: TGeoFloat); overload;
 
+    { * Line intersection. }
     function Line2Intersect(const lb, le: TVec2; ClosedPolyMode: Boolean): Boolean; overload;
     function Line2Intersect(const lb, le: TVec2; ClosedPolyMode: Boolean; output: TV2L): Boolean; overload;
     function Line2NearIntersect(const lb, le: TVec2; const ClosedPolyMode: Boolean; out idx1, idx2: TGeoInt; out IntersectPt: TVec2): Boolean; overload;
 
+    { * Sorting by distance to a line/point. }
     procedure SortOfNear(const lb, le: TVec2); overload;
     procedure SortOfNear(const pt: TVec2); overload;
 
+    { * Reverse the order. }
     procedure Reverse; overload;
 
+    { * Get nearest line segment (edge) from a point. }
     function GetNearLine(const pt: TVec2; const ClosedMode: Boolean; out lb, le: TGeoInt): TVec2; overload;
     function GetNearLine(const pt: TVec2; const ClosedMode: Boolean): TVec2; overload;
     function GetNearLine(const pt: TVec2; const ExpandDist: TGeoFloat): TVec2; overload;
 
+    { * Cut the polygon to start at a given point. }
     procedure CutLineBeginPtToIdx(const pt: TVec2; const toidx: TGeoInt);
 
+    { * Component‑wise transformation. }
     procedure Transform(X, Y: TGeoFloat); overload;
     procedure Transform(V: TVec2); overload;
     procedure Mul(X, Y: TGeoFloat); overload;
@@ -868,6 +1065,7 @@ type
     function First: PVec2;
     function Last: PVec2;
 
+    { * Expand the polygon outward. }
     procedure ExpandDistanceAsList(ExpandDist: TGeoFloat; output: TV2L);
     procedure ExpandDistance(ExpandDist: TGeoFloat);
     procedure ExpandConvexHullAsList(ExpandDist: TGeoFloat; output: TV2L);
@@ -881,23 +1079,35 @@ type
 
   TVec2_Pool = TV2L;
   TVec2Pool = TV2L;
+
 {$ENDREGION 'TVec2List'}
 {$REGION 'PolygonGraph'}
 
+  { ----------------------------------------------------------------------------
+    T2DPolygonGraph – represents a polygon with holes (collapses).
+
+    It consists of a surrounding polygon (Surround) and an array of inner
+    polygons (Collapses) that define holes. Operations include point
+    containment, line intersection, projection, and serialisation.
+
+    Example:
+    var graph: T2DPolygonGraph;
+    graph := T2DPolygonGraph.Create;
+    graph.Surround.Add(...); // outer boundary
+    graph.NewCollapse.Add(...); // a hole
+    if graph.InHere(somePoint) then ... // true if inside surround but outside holes
+  }
   TLines = class(TV2L)
   end;
 
   TLinesArray = array of TLines;
-
-  TLinesList_Decl = TGenericsList<TLines>;
+  TLinesList_Decl = class(TGenericsList<TLines>);
 
   TLinesList = class(TLinesList_Decl)
   public
     AutoFree: Boolean;
-
     constructor Create;
     destructor Destroy; override;
-
     procedure Remove(obj: TLines);
     procedure Delete(index: TGeoInt);
     procedure Clear;
@@ -926,7 +1136,6 @@ type
     destructor Destroy; override;
 
     procedure Assign(source: TCore_Object);
-
     function NewCollapse(): T2DPolygon;
     procedure AddCollapse(polygon: T2DPolygon);
     procedure Clear;
@@ -967,7 +1176,7 @@ type
     procedure Load_From_Bytes(var buff: TBytes);
   end;
 
-  T2DPolygonGraphList_Decl = TGenericsList<T2DPolygonGraph>;
+  T2DPolygonGraphList_Decl = class(TGenericsList<T2DPolygonGraph>);
 
   T2DPolygonGraphList = class(T2DPolygonGraphList_Decl)
   end;
@@ -975,6 +1184,15 @@ type
 {$ENDREGION 'PolygonGraph'}
 {$REGION 'DeflectionPolygon'}
 
+  { ----------------------------------------------------------------------------
+    TDeflectionPolygon – a polygon defined in polar coordinates relative to
+    a centre point.
+
+    Each vertex is stored as an angle and a distance from the centre. This
+    representation is convenient for collision detection and expansion
+    operations. The class supports rebuilding from Cartesian points,
+    convex hull, expansion, line intersection, and collision with circles.
+  }
   TDeflectionPolygonVec = record
     Owner: TDeflectionPolygon;
     Angle: TGeoFloat;
@@ -983,7 +1201,7 @@ type
 
   PDeflectionPolygonVec = ^TDeflectionPolygonVec;
 
-  TExpandMode = (emConvex, emConcave);
+  TExpandMode = (emConvex, emConcave); // expansion direction
 
   TDeflectionPolygon = class(TCore_Object_Intermediate)
   private
@@ -995,7 +1213,6 @@ type
     FMaxRadius: TGeoFloat;
     FPosition: TVec2;
     FExpandMode: TExpandMode;
-
     FUserDataObject: TCore_Object;
     FUserData: pointer;
   public
@@ -1003,9 +1220,9 @@ type
     destructor Destroy; override;
 
     procedure Reset; overload;
-
     procedure Assign(source: TCore_Object);
 
+    { * Build arrays of Cartesian points. }
     function BuildArray: TArrayVec2;
     function BuildSplineSmoothInSideClosedArray: TArrayVec2;
     function BuildSplineSmoothOutSideClosedArray: TArrayVec2;
@@ -1013,16 +1230,19 @@ type
     function BuildProjectionSplineSmoothInSideClosedArray(const sour, dest: TRectV2): TArrayVec2;
     function BuildProjectionSplineSmoothOutSideClosedArray(const sour, dest: TRectV2): TArrayVec2;
 
+    { * Projection arrays. }
     function BuildRotationProjectionArray(const sour, dest: TRectV2; const sourAxis, destAxis: TVec2; const sourAngle, destAngle: TGeoFloat): TArrayVec2; overload;
     function BuildRotationProjectionArray(const sour, dest: TRectV2; const sourAngle, destAngle: TGeoFloat): TArrayVec2; overload;
     function BuildProjectionArray(const sour, dest: TRectV2): TArrayVec2; overload;
     function BuildProjectionArray(const dest: TRectV2): TArrayVec2; overload;
 
+    { * Projection to another DeflectionPolygon or TV2L. }
     procedure ProjectionTo(const sour, dest: TRectV2; const output: TDeflectionPolygon); overload;
     procedure ProjectionTo(const dest: TRectV2; const output: TDeflectionPolygon); overload;
     procedure ProjectionTo(const sour, dest: TRectV2; const output: TV2L); overload;
     procedure ProjectionTo(const dest: TRectV2; const output: TV2L); overload;
 
+    { * Add vertices (Cartesian or polar). }
     procedure AddPoint(pt: TVec2); overload;
     procedure AddPoint(X, Y: TGeoFloat); overload;
     procedure AddRectangle(R: TRectV2); overload;
@@ -1042,11 +1262,9 @@ type
     function ScaleAfterDistance: TGeoFloat;
 
     procedure RemoveSame;
-
-    { * auto build opt from convex hull point * }
     procedure ConvexHullFrom(From_: TV2L); overload;
 
-    { rebuild }
+    { * Rebuild from Cartesian polygon. }
     procedure Rebuild(pl: TV2L; Scale_: TGeoFloat; angle_: TGeoFloat; ExpandMode_: TExpandMode; Position_: TVec2); overload;
     procedure Rebuild(pl: TV2L; reset_: Boolean); overload;
     procedure Rebuild; overload;
@@ -1057,31 +1275,33 @@ type
     function Centroid: TVec2; overload;
     function Area: TGeoFloat;
 
+    { * Point containment (with optional expansion). }
     function InHere(pt: TVec2): Boolean; overload;
     function InHere(ExpandDistance_: TGeoFloat; pt: TVec2): Boolean; overload;
 
-    { * line intersect * }
+    { * Line intersection. }
     function LineIntersect(const lb, le: TVec2; const ClosedPolyMode: Boolean): Boolean; overload;
     function LineIntersect(ExpandDistance_: TGeoFloat; const lb, le: TVec2; const ClosedPolyMode: Boolean): Boolean; overload;
     function LineIntersect(const lb, le: TVec2; const ClosedPolyMode: Boolean;
       out idx1, idx2: TGeoInt; out IntersectPt: TVec2): Boolean; overload;
     function LineIntersect(ExpandDistance_: TGeoFloat; const lb, le: TVec2; const ClosedPolyMode: Boolean;
       out idx1, idx2: TGeoInt; out IntersectPt: TVec2): Boolean; overload;
-
-    { * sample line intersect * }
     function SimpleLineIntersect(const lb, le: TVec2; const ClosedPolyMode: Boolean): Boolean; overload;
 
-    { * get minimum point from Polygon * }
+    { * Nearest line from a point. }
     function GetNearLine(const pt: TVec2; const ClosedPolyMode: Boolean; out lb, le: TGeoInt): TVec2; overload;
     function GetNearLine(ExpandDistance_: TGeoFloat; const pt: TVec2; const ClosedPolyMode: Boolean; out lb, le: TGeoInt): TVec2; overload;
 
+    { * Collision with circle. }
     function Collision2Circle(cp: TVec2; R: TGeoFloat; ClosedPolyMode: Boolean): Boolean; overload;
     function Collision2Circle(cp: TVec2; R: TGeoFloat; ClosedPolyMode: Boolean; OutputLine: TDeflectionPolygonLines): Boolean; overload;
     function Collision2Circle(ExpandDistance_: TGeoFloat; cp: TVec2; R: TGeoFloat; ClosedPolyMode: Boolean; OutputLine: TDeflectionPolygonLines): Boolean; overload;
 
+    { * Intersection with another DeflectionPolygon or TV2L. }
     function PolygonIntersect(Poly_: TDeflectionPolygon): Boolean; overload;
     function PolygonIntersect(vl_: TV2L): Boolean; overload;
 
+    { * Lerp along edges. }
     function LerpToEdge(pt: TVec2; ProjDistance_, ExpandDistance_: TGeoFloat; FromIdx, toidx: TGeoInt): TVec2;
 
     property Scale: TGeoFloat read FScale write FScale;
@@ -1091,7 +1311,6 @@ type
     property DeflectionPolygon[index: TGeoInt]: PDeflectionPolygonVec read GetDeflectionPolygon;
     property MaxRadius: TGeoFloat read FMaxRadius;
     property ExpandMode: TExpandMode read FExpandMode write FExpandMode;
-    // user define
     property Name: TPascalString read FName write FName;
     property Classifier: TPascalString read FClassifier write FClassifier;
 
@@ -1104,6 +1323,7 @@ type
     function GetExpands(idx: TGeoInt; ExpandDist: TGeoFloat): TVec2;
     property Expands[idx: TGeoInt; ExpandDist: TGeoFloat]: TVec2 read GetExpands;
 
+    { * I/O using TMS64. }
     procedure SaveToStream(stream: TMS64); overload;
     procedure LoadFromStream(stream: TMS64); overload;
 
@@ -1111,7 +1331,7 @@ type
     property UserData: pointer read FUserData write FUserData;
   end;
 
-  TDeflectionPolygonList_ = TGenericsList<TDeflectionPolygon>;
+  TDeflectionPolygonList_ = class(TGenericsList<TDeflectionPolygon>);
 
   TDeflectionPolygonList = class(TDeflectionPolygonList_)
   public
@@ -1133,6 +1353,10 @@ type
 
   TPoly = TDeflectionPolygon;
 
+  { ----------------------------------------------------------------------------
+    TDeflectionPolygonLine – a line segment belonging to a DeflectionPolygon,
+    with indices and owner reference.
+  }
   TDeflectionPolygonLine = record
     buff: array [0 .. 1] of TVec2;
     OwnerDeflectionPolygon: TDeflectionPolygon;
@@ -1151,6 +1375,10 @@ type
 
   PDeflectionPolygonLine = ^TDeflectionPolygonLine;
 
+  { ----------------------------------------------------------------------------
+    TDeflectionPolygonLines – a list of deflection polygon lines, with sorting
+    by distance.
+  }
   TDeflectionPolygonLines = class(TCore_Persistent_Intermediate)
   private
     FList: TCore_List;
@@ -1160,9 +1388,7 @@ type
   public
     constructor Create;
     destructor Destroy; override;
-
     procedure Assign(source: TCore_Persistent); override;
-
     property Items[index: TGeoInt]: PDeflectionPolygonLine read GetItems; default;
     function Add(V: TDeflectionPolygonLine): TGeoInt; overload;
     function Add(lb, le: TVec2): TGeoInt; overload;
@@ -1170,39 +1396,52 @@ type
     function Count: TGeoInt;
     procedure Clear;
     procedure Delete(index: TGeoInt);
-
     function NearLine(const ExpandDist: TGeoFloat; const pt: TVec2): PDeflectionPolygonLine;
     function FarLine(const ExpandDist: TGeoFloat; const pt: TVec2): PDeflectionPolygonLine;
-
     procedure SortOfNear(const pt: TVec2); overload;
     procedure SortOfFar(const pt: TVec2); overload;
-
     property UserData: pointer read FUserData write FUserData;
     property UserObject: TCore_Object read FUserObject write FUserObject;
   end;
+
 {$ENDREGION 'DeflectionPolygon'}
 {$REGION 'TriangleList'}
 
-  TTriangleList_Decl = TGenericsList<PTriangle>;
+  { ----------------------------------------------------------------------------
+    TTriangleList – a list of triangles with triangulation capabilities.
+
+    It can build Delaunay or quality meshes from a polygon (TV2L) or a
+    polygon with holes (T2DPolygonGraph). It uses external mesh libraries
+    (TGraph2D_, TDelaunayMesh2D_, TQualityMesh2D_) included via include files.
+  }
+  TTriangleList_Decl = class(TGenericsList<PTriangle>);
 
   TTriangleList = class(TTriangleList_Decl)
   public
     constructor Create;
     destructor Destroy; override;
-
     procedure AddTri(T_: TTriangle);
     procedure Remove(p: PTriangle);
     procedure Delete(index: TGeoInt);
     procedure Clear;
-
     procedure BuildTriangle(polygon: TV2L); overload;
     procedure BuildTriangle(polygon: TV2L; MinAngle, MinSegmentLength, MaxElementSize: TGeoFloat); overload;
     procedure BuildTriangle(polygon: T2DPolygonGraph); overload;
     procedure BuildTriangle(polygon: T2DPolygonGraph; MinAngle, MinSegmentLength, MaxElementSize: TGeoFloat); overload;
   end;
+
 {$ENDREGION 'TriangleList'}
 {$REGION 'RectPacking'}
 
+  { ----------------------------------------------------------------------------
+    TRectPacking – packs rectangles into a container using various strategies.
+
+    Supports dynamic, left‑to‑right, top‑to‑bottom and optimized packing.
+    rsOptimized runs a bounded MaxRects multi-start search (see
+    Z.Geometry.RectPacking.inc) and is substantially tighter than the legacy
+    modes. Each item carries optional user data. After building, each
+    rectangle's position is updated in‑place.
+  }
   TRectPackData = record
     Rect: TRectV2;
     error: Boolean;
@@ -1212,10 +1451,17 @@ type
   end;
 
   PRectPackData = ^TRectPackData;
+  TRectPackData_List = class(TGenericsList<PRectPackData>);
 
-  TRectPackData_List = TGenericsList<PRectPackData>;
+  TRectPacking_Style = (rsDynamic, rsL2R, rsL2R_Sorted, rsT2B, rsT2B_Sorted, rsOptimized);
 
-  TRectPacking_Style = (rsDynamic, rsL2R, rsL2R_Sorted, rsT2B, rsT2B_Sorted);
+  { Layout orientation preference for rsOptimized / Build_Optimized.
+      rpoAuto      - compact layout inside a 2:1 aspect guard (default)
+      rpoLandscape - prefer a horizontal rectangle, target width:height = 4:3
+      rpoPortrait  - prefer a vertical rectangle, target width:height = 3:4
+      rpoSquare    - prefer a near-square rectangle, target width:height = 1:1
+    Orientation never rotates items; it only selects among candidate layouts. }
+  TRectPacking_Orientation = (rpoAuto, rpoLandscape, rpoPortrait, rpoSquare);
 
   TRectPacking = class(TCore_Persistent_Intermediate)
   private
@@ -1227,6 +1473,18 @@ type
     MaxWidth, MaxHeight: TGeoFloat;
     Margins: TGeoFloat;
     UserToken: TPascalString;
+    { * rsOptimized auto-size layout preference.  rpoAuto chooses a compact
+      * layout inside a 2:1 aspect guard: candidates inside the area tolerance
+      * are preferred; if the tolerance contains no such shape, the smallest
+      * area inside the guard wins (this prevents one-row results for item
+      * counts that factor badly).  The other values select the layout whose
+      * width/height ratio is closest to 4:3, 3:4 or 1:1.  If no visually
+      * acceptable candidate exists inside OptimizedAspectTolerance, shape wins
+      * over the area tolerance and the closest target ratio is used.
+      * OptimizedAspectTolerance is a relative area slack (0.05 = 5%).
+      * Ignored by the fixed-container Build_Optimized overload. }
+    OptimizedOrientation: TRectPacking_Orientation;
+    OptimizedAspectTolerance: TGeoFloat;
 
     constructor Create;
     destructor Destroy; override;
@@ -1240,28 +1498,37 @@ type
     function Count: TGeoInt;
     property Items[const index: TGeoInt]: PRectPackData read GetItems; default;
 
-    // build box from style
     procedure Build;
-
-    // build dynamic box sort
     procedure Build_Dynamic(SpaceWidth, SpaceHeight: TGeoFloat); overload;
     procedure Build_Dynamic; overload;
-
-    // build left to right sort
     procedure Build_Left_To_Right(resort_width_: Boolean); overload;
     procedure Build_Left_To_Right(); overload;
-
-    // build top to bottom sort
     procedure Build_Top_To_Bottom(resort_height_: Boolean); overload;
     procedure Build_Top_To_Bottom(); overload;
-
+    { * MaxRects multi-start packing.  Margins is applied symmetrically around
+      * every item (cell size = item size + 2*Margins).  The overload without
+      * a container searches for a compact auto-sized result; the overload with
+      * SpaceWidth/SpaceHeight packs into a fixed container and sets error =
+      * True on items that do not fit.  Both container dimensions must be > 0;
+      * otherwise auto-size mode is selected.
+      * MaxWidth/MaxHeight report the used cell bounds, margins included. }
+    procedure Build_Optimized; overload;
+    procedure Build_Optimized(SpaceWidth, SpaceHeight: TGeoFloat); overload;
     function GetBoundsBox(): TRectV2;
   end;
+
 {$ENDREGION 'RectPacking'}
 {$REGION 'Nearest_Box_Tool'}
 
-  TNearest_Box_List = class;
+  { ----------------------------------------------------------------------------
+    TNearest_Box_Tool – groups rectangles by proximity using IoU and extracts
+    convex hulls for each group.
 
+    It builds a graph where rectangles are connected if their IoU exceeds a
+    threshold, then groups connected components. Each group's convex hull
+    (expanded) can be retrieved.
+  }
+  TNearest_Box_List = class;
   PNearest_Box_Data = ^TNearest_Box_Data;
 
   TNearest_Box_IoU = record
@@ -1270,7 +1537,7 @@ type
     IoU, R1A, R2A, RA: TGeoFloat;
   end;
 
-  TNearest_Box_IoU_Tool_ = TZR_BL<TNearest_Box_IoU>;
+  TNearest_Box_IoU_Tool_ = class(TZR_BL<TNearest_Box_IoU>);
 
   TNearest_Box_IoU_Tool = class(TNearest_Box_IoU_Tool_)
   public
@@ -1287,9 +1554,8 @@ type
     procedure Init();
   end;
 
-  TNearest_Box_Tool_ = TZR_BL<TNearest_Box_Data>;
-
-  TNearest_Box_List_ = TZR_BL<PNearest_Box_Data>;
+  TNearest_Box_Tool_ = class(TZR_BL<TNearest_Box_Data>);
+  TNearest_Box_List_ = class(TZR_BL<PNearest_Box_Data>);
 
   TNearest_Box_List = class(TNearest_Box_List_)
   private
@@ -1301,7 +1567,7 @@ type
     destructor Destroy; override;
   end;
 
-  TNearest_Box_Group_ = TBig_Hash_Pair_Pool<Integer, TNearest_Box_List>;
+  TNearest_Box_Group_ = class(TBig_Hash_Pair_Pool<Integer, TNearest_Box_List>);
 
   TNearest_Box_Group = class(TNearest_Box_Group_)
   public
@@ -1330,6 +1596,18 @@ type
 {$ENDREGION 'Nearest_Box_Tool'}
 {$REGION 'Hausdorf'}
 
+  { ----------------------------------------------------------------------------
+    THausdorf – computes the Hausdorff distance between two polygons.
+
+    The Hausdorff distance measures the maximum distance from a point in one
+    set to the nearest point in the other set. This implementation supports
+    detailed computation and can determine if the polygons are optimally
+    positioned.
+
+    Example:
+    var d: TGeoFloat;
+    d := THausdorf.Compute(poly1, poly2, 0, 0.0001);
+  }
   THausdorf = class(TCore_Object_Intermediate)
   private type
     PNode = ^TNode;
@@ -1339,10 +1617,6 @@ type
       Data: TVec2;
     end;
 
-    { An implementation of a Linked List data structure. Fields that are used in it:
-      'head', 'tail' - pointers referring to the first and las elements in the list
-      'Num' - number of elements stored in the list
-      'looped' - indicates, if the element following by the tail is the head of the list }
     PLinkedList = ^TLinkedList;
 
     TLinkedList = record
@@ -1355,140 +1629,42 @@ type
     TLinkList = TGenericsList<PLinkedList>;
   private
     FPolygon1, FPolygon2, FOutput: PLinkedList;
-    FRoundKOEF: TGeoFloat; { A threshold. This value is used for imprecise comparisons. }
-
-    { temp list }
+    FRoundKOEF: TGeoFloat;
     NodeList: TNodeList;
     LinkList: TLinkList;
   private
     procedure NewNode(var p: PNode);
     procedure NewLink(var p: PLinkedList);
-    {
-      The procedure creates a TVec2 using the passed coordinates and wraps it into passed wrapper.
-      'wrapper' - the wrapper to wrap the TVec2 in.
-      'x', 'y' - the coordinates of the TVec2.
-    }
     procedure WrapVector(var wrapper: PNode; const X, Y: TGeoFloat);
-    {
-      The procedure THausdorf.initialises the list: allocates the memory for it,
-      sets the 'head' and 'tail' fields to 'nil', sets zero as a starting value for the 'num' field.
-      'target' - the field to be initialised.
-    }
     procedure InitList(var target: PLinkedList);
-    {
-      The procedure THausdorf.initialises the list, reads the polygon from the specified input stream, and writes them to the specified list.
-      The data format is the following. The single number on the first line specifies the number of points in the polygon.
-      Each of the following lines contains two numbers with an x- and y-coordinates of the point. The list is looped after data are read.
-      'target' - the list to write the data to.
-      'source' - the input stream to read from.
-    }
     procedure InitAndReadPolygon(var target: PLinkedList; const source: TV2L);
-    {
-      The function provides an access to the list's elements by their index. If the list is looped, the index could exceed the list's num.
-      The index starts from 0.
-      'target' - the list to get element from.
-      'n' - the index of an element.
-    }
     function Get(var target: PLinkedList; const n_: TGeoInt): PNode;
-    {
-      The procedure THausdorf.gets the longest vectors form the source list and puts them to the target list.
-      Note: the comparison is performed impreciesly, using the FRoundKOEF threshold.
-    }
     procedure GetMax(var target, source: PLinkedList);
-    {
-      The procedure THausdorf.gets the shortest vectors form the source list and puts them to the target list.
-      Note: the comparison is performed impreciesly, using the FRoundKOEF threshold.
-    }
     procedure GetMin(var target, source: PLinkedList);
-    {
-      The procedure THausdorf.adds wrapped items to the specified list. The list should be initialised prior to calling the procedure.
-      'target' - the list to add item to.
-      'item' - the item to be added.
-    }
     procedure AddNodeTo(var target: PLinkedList; const item: PNode);
-    {
-      The procedure THausdorf.adds a TVec2 to the specified list. The list should be initialised prior to calling the procedure.
-      'target' - the list to add item to.
-      'p' - the TVec2 to be added to the list.
-    }
     procedure AddTo(var target: PLinkedList; p: TVec2); overload;
-    {
-      The procedure THausdorf.adds a TVec2 specified by its coordinates to the specified list. The list should be initialised prior to calling the procedure.
-      'target' - the list to add item to.
-      'x', 'y' - the coordinates of the TVec2 to be added.
-    }
     procedure AddTo(var target: PLinkedList; X, Y: TGeoFloat); overload;
-    { The procedure THausdorf.adds the TVec2 to the specified list considering its order defined by the 'compare()' function. }
     procedure AddToQ(const target: PLinkedList; const p: TVec2);
-    { The function THausdorf.defining the order of the vectors (based on the angle to the OX-axis). }
     function Compare(const p1, p2: TVec2): TGeoInt;
-    {
-      The functions tests whether the point belongs to the internal area of the polygon.
-      Note: the method used in this procedures returns the valid answer if the polygon is convex. Otherwise it is not applicable.
-      'pol' - the polygon.
-      'p' - the point.
-    }
     function Contains(const pol: PLinkedList; const p: TVec2): Boolean;
-    { The procedure THausdorf.copies the source list to the target list removing the duplicates of the items in the source list. }
     procedure DeleteCopies(var target, source: PLinkedList);
-    { The procedure THausdorf.calculates the Hausdorff distance from the first polygon to from second one. The data are stored in the specified list. }
     procedure HausdorfDistanceVectors(var target, Polygon1_, Polygon2_: PLinkedList);
-    {
-      The function THausdorf.returns true if the specified TVec2 is already present in the specified list.
-      'target' - the list to be tested.
-      'p' - the item to look for.
-    }
     function IsInList(const target: PLinkedList; const p: TVec2): Boolean;
-    { The function THausdorf.defines whether the current position of two convex polygons is optimal or not. }
     function IsOptimal(var distVecs: PLinkedList): Boolean;
-    {
-      The procedure THausdorf.loops the list. It means, that it makes the head item be the next item after the tail.
-      'target' - the list to be looped.
-    }
     procedure LoopTheList(var target: PLinkedList);
-    {
-      The procedure THausdorf.
-      calculates the distance vectors from the point to the edges of the polygon.
-      The results are stored in the specified list.
-    }
     procedure PointPolygonDistanceVectors(var target, pol: PLinkedList; const p: TVec2);
-    {
-      The function THausdorf.calculates the distance TVec2 between a point and a section.
-      'a', 'b' - the ends of the section.
-      'p' - the point.
-    }
     function PointSectionDistanceVector(const a, b, p: TVec2): TVec2;
-    {
-      The procedure THausdorf.
-      calculates the shortest distance vectors from each vertex of the first polygon to the second polygon.
-      The data are stored to the specified list.
-    }
     procedure PolygonPolygonDistanceVectors(var target, Polygon1_, Polygon2_: PLinkedList);
-    {
-      The function THausdorf.calculates the pseudo scalar product of two vectors.
-      Note: pseudo scalar product is defined as a product of vectors' lengths multiplied by the sinus of the angle between the vectors.
-      'a', 'b' - the vectors to be multiplied.
-    }
     function PseudoScalarProduct(const a, b: TVec2): TGeoFloat;
-    { The function THausdorf.
-      determines the quadrant which the point belongs to. Zero is considered as point of the first quadrant.
-      Each half-axis belongs to the quadrant to its left.
-    }
     function Quadrant(const p: TVec2): TGeoInt;
-    {
-      The procedure THausdorf.
-      puts the vectors from the source list to the target list in the way, that the angle,
-      closed to the OX-axis is non-decreasing.
-    }
     procedure SortByAngle(var target, source: PLinkedList);
-    { The function THausdorf.returns the normalised TVec2. }
     function Normalise(const vec: TVec2): TVec2;
-    {
-      The function THausdorf.calculates the scalar product of the vectors.
-      'a', 'b' - the vectors to be multiplied.
-    }
     function ScalarProduct(const a, b: TVec2): TGeoFloat;
   public
+    { * Compute Hausdorff distance between two TV2L polygons.
+      * @param detail_ : number of interpolation points (0 = use original vertices)
+      * @param ROUND_KOEF : tolerance for equality comparisons
+    }
     class function Compute(const poly1_, poly2_: TV2L; const detail_: TGeoInt; const ROUND_KOEF: TGeoFloat): TGeoFloat; overload;
     class function Compute(
       const poly1_: TV2L; const poly1_b, poly1_e: Integer;
@@ -1506,9 +1682,12 @@ type
     class procedure Test1();
     class procedure Test2();
   end;
+
 {$ENDREGION 'Hausdorf'}
 
-
+  { ----------------------------------------------------------------------------
+    Array conversion helpers.
+  }
 function ArrayVec2(const V: TArrayVec2): TArrayVec2; overload;
 function ArrayVec2(const R: TRectV2): TArrayVec2; overload;
 function ArrayVec2(const R: TV2Rect4): TArrayVec2; overload;
@@ -1517,7 +1696,10 @@ function ArrayVec2(const t: TTriangle): TArrayVec2; overload;
 function ArrayBoundRect(arry: TArrayVec2): TRectV2; overload;
 function ArrayBoundRect(arry: TArrayRectV2): TRectV2; overload;
 function ArrayBoundRect(arry: TArrayV2Rect4): TRectV2; overload;
-function RectProjection(const sour, dest: TRectV2; const sour_r4: TV2R4): TV2R4; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM} overload;
+function RectProjection(const sour, dest: TRectV2; const sour_r4: TV2R4): TV2R4; overload;
+
+procedure Test_Z_Geometry2D_Split_Run;
+procedure Test_Z_Geometry2D_Stplit_Extended;
 
 const
   XPoint: T2DPoint = (1, 0);
@@ -1549,6 +1731,8 @@ const
 
 {$I ZR.Geometry.Split.Header.inc}
 {$I ZR.Geometry.Split.Body.inc}
+{$I ZR.Geometry.Split.Test.inc}
+
 {$IFDEF FPC}
 
 
@@ -1787,7 +1971,7 @@ begin
   Result[1] := Y;
 end;
 
-function vec2(const X, Y: int64): TVec2;
+function vec2(const X, Y: Int64): TVec2;
 begin
   Result[0] := X;
   Result[1] := Y;
@@ -2149,18 +2333,39 @@ function NoLoss_PointNormalize(const V: TVec2): TVec2;
 var
   f: TGeoFloat;
 begin
-  f := MaxF(V[0], V[1]);
-  Result[0] := V[0] / f;
-  Result[1] := V[1] / f;
+  { FIXED 2026: the divisor must be the largest *absolute* component.
+    MaxF(V[0], V[1]) on the signed values produced a wrong divisor as soon as
+    one component was negative, and raised a division by zero at the origin:
+      in (-100, 10) -> (-10, 1)  length 10.05, not a unit vector
+      in (-10, -20) -> (1, 2)    signs flipped, length 2.24
+      in (0, 0)     -> (NaN, NaN)
+    Using the absolute maximum keeps the original "no overflow" purpose (the
+    result never exceeds 1 in magnitude per component) and makes the negative
+    and zero cases behave like the positive one. A zero vector is returned
+    unchanged, matching PointNormalize above. }
+  f := MaxF(FAbs(V[0]), FAbs(V[1]));
+  if f = 0 then
+      Result := V
+  else
+    begin
+      Result[0] := V[0] / f;
+      Result[1] := V[1] / f;
+    end;
 end;
 
 function NoLoss_Vec2Normalize(const V: TVec2): TVec2;
 var
   f: TGeoFloat;
 begin
-  f := MaxF(V[0], V[1]);
-  Result[0] := V[0] / f;
-  Result[1] := V[1] / f;
+  { FIXED 2026: same defect and same fix as NoLoss_PointNormalize above. }
+  f := MaxF(FAbs(V[0]), FAbs(V[1]));
+  if f = 0 then
+      Result := V
+  else
+    begin
+      Result[0] := V[0] / f;
+      Result[1] := V[1] / f;
+    end;
 end;
 
 function PointLength(const V: TVec2): TGeoFloat;
@@ -2331,8 +2536,10 @@ end;
 
 function Mirror(const Rectangle: TRectV2; const Line: TLineV2): TRectV2;
 begin
+  { Both corners must be mirrored; the second corner used to be a copy of the
+    first, which collapsed the rectangle to a zero-area segment. }
   Result[0] := Mirror(Rectangle[0], Line);
-  Result[1] := Mirror(Rectangle[0], Line);
+  Result[1] := Mirror(Rectangle[1], Line);
 end;
 
 function Mirror(const Triangle: TTriangle; const Line: TLineV2): TTriangle;
@@ -2528,6 +2735,16 @@ begin
   Result := IsEqual(Val1[0], Val2[0]) and IsEqual(Val1[1], Val2[1]);
 end;
 
+function IsEqual_X(const Val1, Val2: TVec2): Boolean;
+begin
+  Result := IsEqual(Val1[0], Val2[0]);
+end;
+
+function IsEqual_Y(const Val1, Val2: TVec2): Boolean;
+begin
+  Result := IsEqual(Val1[1], Val2[1]);
+end;
+
 function NotEqual(const Val1, Val2, Epsilon_: TGeoFloat): Boolean;
 var
   Diff: TGeoFloat;
@@ -2640,10 +2857,18 @@ begin
 end;
 
 function AngleDistance(const s, a: TGeoFloat): TGeoFloat;
+var
+  d: TGeoFloat;
 begin
-  Result := FAbs(s - a);
-  if Result > 180 then
-      Result := 360 - Result;
+  // Shortest unsigned difference, folded for any input range.  The one-fold
+  // version returned a negative distance once the raw difference passed 360,
+  // which silently made AngleEqual() true for headings that differ by degrees.
+  d := a - s;
+  if d > 180 then
+      d := d - 360 * Int((d + 180) / 360)
+  else if d < -180 then
+      d := d - 360 * Int((d - 180) / 360);
+  Result := FAbs(d);
 end;
 
 function PointRotation(const axis: TVec2; const Dist, Angle: TGeoFloat): TVec2;
@@ -3676,6 +3901,11 @@ end;
 function Rect_Overlap_or_Intersect(r1, r2: TRectV2): Boolean;
 begin
   Result := RectWithInRect(r1, r2) or RectWithInRect(r2, r1) or RectToRectIntersect(r1, r2);
+end;
+
+function Rect_1Overlap2_or_Intersect(r1, r2: TRectV2): Boolean;
+begin
+  Result := RectWithInRect(r1, r2) or RectToRectIntersect(r1, r2);
 end;
 
 procedure FixRect(var Left, Top, Right, Bottom: TGeoInt);
@@ -4743,12 +4973,12 @@ end;
 
 function PointInCircle(const pt, cp: TVec2; radius: TGeoFloat): Boolean;
 begin
-  Result := (PointDistance(pt, cp) <= (radius + radius));
+  Result := (PointDistance(pt, cp) <= radius);
 end;
 
 function Vec2InCircle(const pt, cp: TVec2; radius: TGeoFloat): Boolean;
 begin
-  Result := (PointDistance(pt, cp) <= (radius + radius));
+  Result := (PointDistance(pt, cp) <= radius);
 end;
 
 function PointInTriangle(const Px, Py, x1, y1, x2, y2, x3, y3: TGeoFloat): Boolean;
@@ -10755,11 +10985,13 @@ constructor TRectPacking.Create;
 begin
   inherited Create;
   FList := TRectPackData_List.Create;
-  Style := TRectPacking_Style.rsDynamic;
+  Style := TRectPacking_Style.rsOptimized;
   MaxWidth := 0;
   MaxHeight := 0;
   Margins := 2;
   UserToken := '';
+  OptimizedOrientation := rpoAuto;
+  OptimizedAspectTolerance := 0.05;
 end;
 
 destructor TRectPacking.Destroy;
@@ -10840,6 +11072,7 @@ begin
     rsL2R_Sorted: Build_Left_To_Right(True);
     rsT2B: Build_Top_To_Bottom(False);
     rsT2B_Sorted: Build_Top_To_Bottom(True);
+    rsOptimized: Build_Optimized;
   end;
 end;
 
@@ -11041,6 +11274,7 @@ begin
       H := RectHeight(p^.Rect);
 
       p^.Rect := RectV2(X, Y, X + W, Y + H);
+      p^.error := False;
 
       MaxWidth := MaxWidth + W + Margins * 2 + 1;
       MaxHeight := umlMax(MaxHeight, H);
@@ -11136,6 +11370,7 @@ begin
       H := RectHeight(p^.Rect);
 
       p^.Rect := RectV2(X, Y, X + W, Y + H);
+      p^.error := False;
 
       MaxWidth := umlMax(MaxWidth, W);
       MaxHeight := MaxHeight + H + Margins * 2 + 1;
@@ -11147,6 +11382,8 @@ procedure TRectPacking.Build_Top_To_Bottom;
 begin
   Build_Top_To_Bottom(True);
 end;
+
+{$I ZR.Geometry.RectPacking.inc}
 
 function TRectPacking.GetBoundsBox(): TRectV2;
 var

@@ -1,0 +1,78 @@
+# Z-Raster — llms.txt
+# Repository index for large language models. Human docs: README.md (Chinese), README_en.md (English).
+
+## Summary
+Z-Raster is the standalone raster and rendering-engine library of the Z family: pure Object Pascal (Delphi / FPC) with a unified ZR.* namespace. It bundles the TMRaster in-memory raster container, an Agg-style anti-aliased 2D vector rasterizer, PNG/WEBP/JPEG codecs plus 60+ CVTOOL vision operators, the DrawEngine 2D/3D/chart/UI rendering engine, built-in H.264 and H.265 codecs, and dynamic FFmpeg bindings. License: GPL-3.0. Formerly named zRasterization2.
+
+## Key facts
+- Repository: https://github.com/PassByYou888/Z-Raster (default branch: main)
+- Namespace: ZR.* only (renamed from Z.* via PascalUnitRewriteTool; 625 ZR.* files, 0 Z.* files)
+- source/: 658 files = 441 .pas units (~356k lines), 180 .inc, plus .asm/.s/.obj, .rc/.RES, .zFont, yasm.exe
+- Major unit groups: ZR.MemoryRaster* 77 (incl. CVTOOL.* 60+, JPEG.* 10, PNG, WEBP), ZR.Agg* 134, ZR.DrawEngine* 64, ZR.h264* 34 (incl. Dec.*), ZR.h265* 16, ZR.FFMPEG* 10, ZR.MiniAudio* 13, ZR.Sound.Bass.API
+- UI backends: ZR.DrawEngine.FMX / SlowFMX / ControlBoxForFMX, ZR.DrawEngine.VCL, ZR.DrawEngine.LCL.Control / Image
+- Reproducible inputs: source-data/ (CodeBuilder config with 16 rules; PRP job.json + Z-Raster.OX2 + Z-Raster_Model.OX2)
+- Legacy trees kept as-is: Samples/ (old demos), tools/, FFMPEGBuildeDone/
+
+## Capabilities
+- TMRaster in-memory raster: pixel formats, load/save PNG, WEBP, JPEG, JPEG-LS (ZR.JLS.*), JPEG lossless; text and font rasterization
+- CVTOOL image processing: filtering, morphology, edges, corners, contours, Hough, SIFT/SURF/ORB/BRISK, HOG, optical flow, GrabCut, watershed, QR/barcode, CLAHE, remap/warp, photo color, segmentation
+- Agg-style rasterization: paths, clipping, gradients, scanlines, blending, pixel-format processors
+- DrawEngine: 2D drawing, text, picture viewer, geometry, H.264/H.265/Y4M frame drawing, Chart.* (line/bar/pie/candle/box/heatmap/3D/script charts), Coord3D, UI.* widget/window system
+- H.264 codec: pure Pascal decoder + encoder, Reader/Writer, x64 SIMD asm/obj
+- H.265 codec: pure Pascal HEVC decoder + encoder (subset), Reader/Writer, x64 SIMD asm/obj
+- FFmpeg bindings: ZR.FFMPEG (API/loader), Reader, Writer, Player1/2/3, Pusher, GPU, ExtractTool, DataMarshal; requires FFmpeg shared libraries at run time
+
+## Quick start
+1. Add source/ to the compiler unit search path (Delphi Library Path, FPC -Fu source -Fi source).
+2. uses ZR.MemoryRaster, ZR.MemoryRaster.PNG, ZR.DrawEngine, ZR.Geometry2D; (or ZR.h264.Decoder, ZR.h265.Decoder, ZR.FFMPEG.Reader ...).
+3. Every unit includes {$I ZR.Define.inc}; ZR.Define.inc supports FPC (objfpc / Delphi mode) and Delphi.
+4. Delphi x64 smoke: dcc64 -NS"<Delphi win64 release lib dir>" -NSSystem;Xml;Data;Winapi;System.Win;Vcl;FMX -U source -NU <dcu dir> project.dpr
+5. FPC smoke: fpc -Mdelphi -Fu source -Fi source -FU <unit dir> -FE <exe dir> project.lpr
+
+## API / unit map
+- ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.MemoryStream, ZR.ListEngine, ZR.Status, ZR.Geometry2D, ZR.Geometry3D — base closure
+- ZR.MemoryRaster — TMRaster; ZR.MemoryRaster.PNG / WEBP / JPEG.* / JPEG.* codecs; ZR.MemoryRaster.CVTOOL.* image operators
+- ZR.Agg.* — vector rasterizer
+- ZR.DrawEngine + ZR.DrawEngine.Chart.* / ScriptChart.* / UI.* / Coord3D / Node / PictureViewer / H264 / H265 / Y4M
+- ZR.h264, ZR.h264.Decoder, ZR.h264.Encoder, ZR.h264.Reader, ZR.h264.Writer, ZR.h264.Dec.*
+- ZR.h265.Decoder, ZR.h265.Encoder, ZR.h265.Reader, ZR.h265.Writer (note: no top-level ZR.h265.pas unit)
+- ZR.FFMPEG, ZR.FFMPEG.Reader, ZR.FFMPEG.Writer, ZR.FFMPEG.Player1/2/3, ZR.FFMPEG.Pusher, ZR.FFMPEG.GPU, ZR.FFMPEG.ExtractTool, ZR.FFMPEG.DataMarshal
+- ZR.MiniAudio.* (13 minimal units), ZR.Sound.Bass.API (used by FFMPEG players)
+- Legacy demo-compatibility units: ZR.GBK*, ZR.NLP.Tables, ZR.MH*, ZR.TextTable, ZR.ZDB.FileIndexPackage_LIB, ZR.ZDB2.Json
+- ZR.ZDB.*, ZR.Learn.*, ZR.Cipher, ZR.Json, ZR.DFE — base/foundation units in the closure
+
+## Repository index
+- source/ — all units, includes, asm/obj/s, resources, fonts (658 files)
+- source-data/ — codebuilder/Z-Raster.code_cfg, pascal-unit-rewriter/job.json, Z-Raster.OX2, Z-Raster_Model.OX2, README.md, README_en.md
+- Samples/ — legacy Delphi sample projects (old, not rebuilt in this pass)
+- tools/ — legacy helper tools
+- FFMPEGBuildeDone/ — prebuilt FFmpeg artifacts (legacy)
+- LICENSES/ — third-party license texts; THIRD_PARTY_NOTICES.md — provenance and risk notes
+- LICENSE (GPL-3.0), README.md, README_en.md, llms.txt, .gitignore, clear_with_dcu.bat
+
+## Demos / screenshots
+- No new demo or screenshot gallery was produced in this pass. Legacy Samples/ (61 .dpr projects, with old build outputs) is retained as-is and was not rebuilt.
+- Source-level verification used two smoke projects (non-GUI units in Delphi and FPC; VCL/FMX in Delphi; LCL in FPC). No GUI was launched and no demo was run.
+
+## Verification
+- Delphi 37.0 Win64 dcc64: 432 non-GUI units compiled (763,385 lines, 25.3 s); VCL/FMX backend smoke compiled (395,312 lines, 15.4 s). Compile-only.
+- FPC 3.2.2 Win64, Delphi mode: 432 non-GUI units compiled (768,691 lines, 43.8 s); 2 LCL backend units compiled with Lazarus LCL (367,577 lines, 21.9 s). Compile-only.
+- Include scan: 0 missing includes; PRP result: 625 ZR.* files, 0 Z.* files.
+- Not verified: Linux/macOS/mobile, older Delphi versions, FMX/VCL under FPC, LCL under Delphi, any run-time behaviour (rendering, decode, playback, FFmpeg loading), recompiling legacy Samples/tools.
+
+## Limits
+- FFmpeg bindings need matching FFmpeg shared libraries on the target system; no FFmpeg source or binaries in source/.
+- H.264 (AVC) and H.265 (HEVC) are patent-encumbered standards; GPL-3.0 grants copyright rights only, no patent license.
+- Built-in default bitmap font resources have no recorded original font license; review before commercial release.
+- Some crypto implementation comments (Serpent etc.) lack standalone license statements; see THIRD_PARTY_NOTICES.md.
+- H.265 is a subset implementation (see Z-H265 project notes); H.264/H.265/FFmpeg run-time paths are untested in this pass.
+
+## Related projects
+- Z-MediaKit (application framework): https://github.com/PassByYou888/Z-MediaKit
+- Z-H264: https://github.com/PassByYou888/Z-H264 ; Z-H265: https://github.com/PassByYou888/Z-H265
+- MiniAudioPortPascal: https://github.com/PassByYou888/MiniAudioPortPascal
+- Z-MP3 / Z-AAC / Z-Flac / Z-Opus / Z-PasMake: https://github.com/PassByYou888/Z-MP3 , https://github.com/PassByYou888/Z-AAC , https://github.com/PassByYou888/Z-Flac , https://github.com/PassByYou888/Z-Opus , https://github.com/PassByYou888/Z-PasMake
+- Where it fits: raster container, vector rasterizer, rendering engine and built-in codecs — the graphics data foundation of the Z audio/video family.
+
+## Keywords
+pascal, object pascal, delphi, freepascal, fpc, lazarus, raster, rasterizer, 2d graphics, 3d graphics, rendering engine, agg, anti-aliasing, bitmap, png, webp, jpeg, jpeg-ls, image processing, computer vision, chart, ui toolkit, h264, avc, h265, hevc, video codec, ffmpeg, z-framework, ZR namespace

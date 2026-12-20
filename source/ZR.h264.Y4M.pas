@@ -1,6 +1,7 @@
-{ ****************************************************************************** }
-{ * Y4M encoder/decoder                                                        * }
-{ ****************************************************************************** }
+{ Y4M (YUV4MPEG2) reader and writer for 4:2:0 test material.
+  Parses the stream header, exposes frame count/rate and reads frames as
+  TPlanarImage; the writer emits a fixed header followed by YV12 frame payloads.
+  This unit is test I/O only and does not perform H.264 coding. }
 unit ZR.h264.Y4M;
 
 {$DEFINE FPC_DELPHI_MODE}

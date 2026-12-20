@@ -247,7 +247,10 @@ begin
   if Arr.Size < 2 then
       Exit;
 
-  AggGetMem(Temp, Arr.Entry);
+  { AggGetMem reports failure via its Boolean result. Ignoring it made Temp
+    nil and the first Move below dereferenced address 0. }
+  if not AggGetMem(Temp, Arr.Entry) then
+      Exit;
 
   Swap := Arr.Entry;
   Top := @Stack;
@@ -496,18 +499,31 @@ end;
 
 function TAggPodArrayAdaptor.ArrayOperator(index: Cardinal): Pointer;
 begin
-  Result := Pointer(PtrComp(FArray) + index * SizeOf(FEntry));
+  { FEntry is the element size in bytes; SizeOf(FEntry) was always 4 and
+    produced wrong strides for any element type other than 32-bit POD. }
+  Result := Pointer(PtrComp(FArray) + PtrComp(index) * FEntry);
 end;
 
 function TAggPodArrayAdaptor.at(index: Cardinal): Pointer;
 begin
-  Result := Pointer(PtrComp(FArray) + index * FEntry);
+  Result := Pointer(PtrComp(FArray) + PtrComp(index) * FEntry);
 end;
 
 { TAggPodAutoArray }
 
 constructor TAggPodAutoArray.Create;
 begin
+  { Keep the object consistent when the byte count overflows Cardinal:
+    an empty array is safer than a huge FSize over a zero-byte block. }
+  if (EntrySize = 0) or (ASize > High(Cardinal) div EntrySize) then
+    begin
+      FSize := 0;
+      FEntrySize := EntrySize;
+      FArray := nil;
+
+      Exit;
+    end;
+
   FSize := ASize;
   FEntrySize := EntrySize;
 
@@ -532,7 +548,7 @@ end;
 
 function TAggPodAutoArray.ArrayOperator(index: Cardinal): Pointer;
 begin
-  Result := Pointer(PtrComp(FArray) + index * FEntrySize);
+  Result := Pointer(PtrComp(FArray) + PtrComp(index) * FEntrySize);
 end;
 
 { TAggPodArray }
@@ -550,7 +566,10 @@ constructor TAggPodArray.Create(EntrySize, ASize: Cardinal);
 begin
   Create(EntrySize);
   Allocate(ASize);
-  FSize := 0;
+
+  { Allocate already sets FSize to ASize. The old code cleared it to zero here,
+    so a two-argument construction produced an empty array. TAggGradientLut
+    relies on FColorLut.Size when filling the tail of its LUT. }
 end;
 
 destructor TAggPodArray.Destroy;
@@ -567,7 +586,12 @@ procedure TAggPodArray.Allocate(ASize: Cardinal; ExtraTail: Cardinal = 0);
 begin
   Capacity(ASize, ExtraTail);
 
-  FSize := ASize;
+  { Capacity can reject an oversized request or fail on OOM without growing
+    the buffer. Publish ASize only when the backing capacity really covers it. }
+  if ASize > FCapacity then
+      FSize := 0
+  else
+      FSize := ASize;
 end;
 
 // Resize keeping the content.
@@ -575,42 +599,65 @@ procedure TAggPodArray.Resize;
 var
   buff: Pointer;
 begin
-  if NewSize > FSize then
-    if NewSize > FCapacity then
-      begin
-        AggGetMem(buff, NewSize * FEntrySize);
+  { Reject a byte count that cannot fit in the Cardinal parameter of
+    AggGetMem. Without this guard NewSize * FEntrySize wraps and a zero-byte
+    allocation can be paired with a huge FSize. }
+  if (FEntrySize <> 0) and (NewSize > High(Cardinal) div FEntrySize) then
+      Exit;
 
-        if FArray <> nil then
-          begin
-            Move(FArray^, buff^, FSize * FEntrySize);
+  { Growing into spare capacity used to leave FSize unchanged (empty inner
+    else branch), so subsequent accesses still used the old size. Rewritten
+    so every successful path sets FSize, and an OOM keeps the old buffer. }
+  if NewSize > FCapacity then
+    begin
+      if not AggGetMem(buff, NewSize * FEntrySize) then
+          Exit;
 
-            AggFreeMem(FArray, FCapacity * FEntrySize);
-          end;
+      if FArray <> nil then
+        begin
+          Move(FArray^, buff^, FSize * FEntrySize);
 
-        FArray := buff;
-        FCapacity := NewSize;
+          AggFreeMem(FArray, FCapacity * FEntrySize);
+        end;
 
-      end
-    else
-  else
-      FSize := NewSize;
+      FArray := buff;
+      FCapacity := NewSize;
+    end;
+
+  FSize := NewSize;
 end;
 
 procedure TAggPodArray.Capacity(Cap, ExtraTail: Cardinal);
+var
+  NewArray: Pointer;
+  NewCapacity: Cardinal;
 begin
-  FSize := 0;
+  { Validate the full byte count before touching the old buffer. The previous
+    code freed first, then stored a possibly overflowed capacity even when
+    AggGetMem failed, leaving FArray=nil with a huge FCapacity. }
+  if Cap > High(Cardinal) - ExtraTail then
+      Exit;
+
+  NewCapacity := Cap + ExtraTail;
+
+  if (FEntrySize <> 0) and (NewCapacity > High(Cardinal) div FEntrySize) then
+      Exit;
 
   if Cap > FCapacity then
     begin
+      NewArray := nil;
+
+      if NewCapacity > 0 then
+        if not AggGetMem(NewArray, NewCapacity * FEntrySize) then
+            Exit;
+
       AggFreeMem(FArray, FCapacity * FEntrySize);
 
-      FCapacity := Cap + ExtraTail;
-
-      if FCapacity > 0 then
-          AggGetMem(FArray, FCapacity * FEntrySize)
-      else
-          FArray := 0;
+      FArray := NewArray;
+      FCapacity := NewCapacity;
     end;
+
+  FSize := 0;
 end;
 
 procedure TAggPodArray.Zero;
@@ -620,7 +667,7 @@ end;
 
 procedure TAggPodArray.Add(Value: Pointer);
 begin
-  Move(Value^, Pointer(PtrComp(FArray) + FSize * FEntrySize)^, FEntrySize);
+  Move(Value^, Pointer(PtrComp(FArray) + PtrComp(FSize) * FEntrySize)^, FEntrySize);
   inc(FSize);
 end;
 
@@ -641,7 +688,7 @@ end;
 
 function TAggPodArray.ArrayOperator(index: Cardinal): Pointer;
 begin
-  Result := Pointer(PtrComp(FArray) + index * FEntrySize);
+  Result := Pointer(PtrComp(FArray) + PtrComp(index) * FEntrySize);
 end;
 
 { TAggPodDeque }
@@ -801,16 +848,38 @@ end;
 
 function TAggPodDeque.Prev;
 begin
+  { An empty deque made the modulo below divide by zero. }
+  if FSize = 0 then
+    begin
+      Result := nil;
+      Exit;
+    end;
+
   Result := ArrayOperator((idx + FSize - 1) mod FSize);
 end;
 
 function TAggPodDeque.Next;
 begin
+  if FSize = 0 then
+    begin
+      Result := nil;
+      Exit;
+    end;
+
   Result := ArrayOperator((idx + 1) mod FSize);
 end;
 
 function TAggPodDeque.Last: Pointer;
 begin
+  { Match Prev/Next: an empty deque has no last element. Without this guard
+    FSize - 1 underflows Cardinal and ArrayOperator builds an out-of-range
+    pointer. }
+  if FSize = 0 then
+    begin
+      Result := nil;
+      Exit;
+    end;
+
   Result := ArrayOperator(FSize - 1);
 end;
 
@@ -903,7 +972,10 @@ end;
 
 constructor TAggPodAllocator.Create;
 begin
-  FBlockSize := FBlockSize;
+  { The parameter is also named FBlockSize and shadows the field. Writing
+    "FBlockSize := FBlockSize" was a self-assignment, leaving the field 0 and
+    disabling block reuse. Qualify the field explicitly. }
+  Self.FBlockSize := FBlockSize;
   FBlockPtrInc := BlockPointerInc;
 
   FNumBlocks := 0;

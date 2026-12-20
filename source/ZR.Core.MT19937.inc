@@ -56,11 +56,19 @@ end;
 procedure TMT19937Core.BuildMT(Seed_: Integer);
 var
   i: Integer;
+  u: Cardinal;
 begin
   MT[0] := Integer(Seed_);
   for i := 1 to MT19937N - 1 do
     begin
-      MT[i] := 1812433253 * (MT[i - 1] xor (MT[i - 1] shr 30)) + i;
+      { MT19937 is defined modulo 2^32.  Signed Integer arithmetic overflowed
+        here and raised ERangeError when the caller compiled with range checks
+        (Delphi default), while FPC wrapped silently.  Compute in LongWord and
+        store with Move: a LongWord-to-Integer cast still raised on Delphi. }
+      u := Cardinal(1812433253) *
+        (Cardinal(MT[i - 1]) xor (Cardinal(MT[i - 1]) shr 30)) +
+        Cardinal(i);
+      CopyPtr(@u, @MT[i], SizeOf(u));
       { See Knuth TAOCP Vol2. 3rd Ed. P.106 for multiplier. }
       { In the previous versions, MSBs of the seed affect }
       { only MSBs of the array mt[]. }
@@ -165,29 +173,13 @@ function InternalMT19937__(): PMD19937Core;
 var
   Th: TCore_Thread;
   R_: PMD19937Core;
-{$IFDEF FPC}
-  procedure do_fpc_progress(Index_: NativeInt; p: TMT19937_Pool__.PQueueStruct; var Aborted: Boolean);
-  begin
-    if p^.Data^.Thread = Th then
-      begin
-        p^.Data^.LastActivtedTime := GetTimeTick;
-        R_ := p^.Data;
-      end
-    else if (not p^.Data^.Busy) and (p^.Data^.Instance_TMT19937Random__ <= 0) and
-      (GetTimeTick - p^.Data^.LastActivtedTime > MT19937LifeTime) then
-      begin
-        MT19937_POOL__.Push_To_Recycle_Pool(p);
-      end;
-  end;
-{$ENDIF FPC}
-
-
+  tk: TTimeTick;
 begin
   Th := TCore_Thread.CurrentThread;
   if (Th is TCompute) and (TCompute(Th).FRndInstance <> nil) then
     begin
       Result := TCompute(Th).FRndInstance;
-      Result^.LastActivtedTime := GetTimeTick;
+      Result^.LastActivtedTime := GetTimeTick();
       exit;
     end;
 
@@ -195,23 +187,25 @@ begin
   MT19937InternalCritical.Acquire;
   try
     MT19937_POOL__.Free_Recycle_Pool;
-{$IFDEF FPC}
-    MT19937_POOL__.For_P(do_fpc_progress);
-{$ELSE FPC}
-    MT19937_POOL__.For_P(procedure(Index_: NativeInt; p: TMT19937_Pool__.PQueueStruct; var Aborted: Boolean)
+
+    if MT19937_POOL__.Num > 0 then
       begin
-        if p^.Data^.Thread = Th then
-          begin
-            p^.Data^.LastActivtedTime := GetTimeTick;
-            R_ := p^.Data;
-          end
-        else if (not p^.Data^.Busy) and (p^.Data^.Instance_TMT19937Random__ <= 0) and
-          (GetTimeTick - p^.Data^.LastActivtedTime > MT19937LifeTime) then
-          begin
-            MT19937_POOL__.Push_To_Recycle_Pool(p);
-          end;
-      end);
-{$ENDIF FPC}
+        tk := GetTimeTick();
+        with MT19937_POOL__.Repeat_ do
+          repeat
+            if queue^.Data^.Thread = Th then
+              begin
+                queue^.Data^.LastActivtedTime := tk;
+                R_ := queue^.Data;
+              end
+            else if (not queue^.Data^.Busy) and (queue^.Data^.Instance_TMT19937Random__ <= 0) and
+              (tk - queue^.Data^.LastActivtedTime > MT19937LifeTime) then
+              begin
+                MT19937_POOL__.Push_To_Recycle_Pool(queue);
+              end;
+          until not Next;
+      end;
+
     MT19937_POOL__.Free_Recycle_Pool;
 
     if R_ = nil then
@@ -235,10 +229,10 @@ begin
     if MT19937_POOL__.Num > 0 then
       with MT19937_POOL__.Repeat_ do
         repeat
-          if (Queue^.Data^.Thread = Th) or
-            ((not Queue^.Data^.Busy) and (Queue^.Data^.Instance_TMT19937Random__ <= 0) and
-            (GetTimeTick - Queue^.Data^.LastActivtedTime > MT19937LifeTime)) then
-              MT19937_POOL__.Push_To_Recycle_Pool(Queue);
+          if (queue^.Data^.Thread = Th) or
+            ((not queue^.Data^.Busy) and (queue^.Data^.Instance_TMT19937Random__ <= 0) and
+              (GetTimeTick - queue^.Data^.LastActivtedTime > MT19937LifeTime)) then
+              MT19937_POOL__.Push_To_Recycle_Pool(queue);
         until not Next;
     MT19937_POOL__.Free_Recycle_Pool;
   finally
@@ -278,7 +272,7 @@ begin
   if IsConsole then
       Writeln('Init MT19937');
 {$ENDIF DEBUG}
-  MT19937InternalCritical := TCritical.Create;
+  MT19937InternalCritical := TCritical.Create('MT19937InternalCritical');
   MT19937_POOL__ := TMT19937_Pool__.Create;
   MT19937CoreToDelphi_ := False;
   Randomize_Seed__ := 1;
@@ -377,7 +371,7 @@ begin
             inc(dest);
           end;
       finally
-        LastActivtedTime := GetTimeTick;
+        LastActivtedTime := GetTimeTick();
         Busy := False;
       end;
     end;
@@ -416,7 +410,7 @@ begin
             inc(dest);
           end;
       finally
-        LastActivtedTime := GetTimeTick;
+        LastActivtedTime := GetTimeTick();
         Busy := False;
       end;
     end;
@@ -444,7 +438,7 @@ begin
             inc(dest);
           end;
       finally
-        LastActivtedTime := GetTimeTick;
+        LastActivtedTime := GetTimeTick();
         Busy := False;
       end;
     end;
@@ -472,7 +466,7 @@ begin
             inc(dest);
           end;
       finally
-        LastActivtedTime := GetTimeTick;
+        LastActivtedTime := GetTimeTick();
         Busy := False;
       end;
     end;
@@ -500,7 +494,7 @@ begin
             inc(dest);
           end;
       finally
-        LastActivtedTime := GetTimeTick;
+        LastActivtedTime := GetTimeTick();
         Busy := False;
       end;
     end;
@@ -538,7 +532,7 @@ end;
 constructor TMT19937Random.Create;
 begin
   inherited Create;
-  FInternalCritical := TCritical.Create;
+  FInternalCritical := TCritical.Create('TMT19937Random.InternalCritical');
   FRndInstance := InternalMT19937__();
   AtomInc(PMD19937Core(FRndInstance)^.Instance_TMT19937Random__);
 end;
@@ -554,7 +548,7 @@ procedure TMT19937Random.Rndmize;
 begin
   FInternalCritical.Acquire;
   with PMD19937Core(FRndInstance)^ do
-      InternalRndSeed := GetTimeTick;
+      InternalRndSeed := GetTimeTick();
   FInternalCritical.Release;
 end;
 
@@ -789,6 +783,261 @@ end;
 class procedure TMT19937.RandD(dest: PDouble; Num: NativeInt);
 begin
   MT19937RandD(dest, Num);
+end;
+
+class function TMT19937.Random: Extended;
+const
+  f: Extended = 1.0 / (Int64(1) shl 32);
+begin
+  Result := f * Cardinal(InternalMT19937__()^.GenRand_MT19937());
+end;
+
+class function TMT19937.RandomRange(const rnd: TMT19937Random; const min_, max_: Integer): Integer;
+var
+  mn, mx: Integer;
+begin
+  if min_ = max_ then
+    begin
+      Result := min_;
+      exit;
+    end;
+
+  mn := min_;
+  mx := max_;
+
+  if mn > mx then
+      inc(mn)
+  else
+      inc(mx);
+
+  if mn > mx then
+      Result := rnd.Rand32(mn - mx) + mx
+  else
+      Result := rnd.Rand32(mx - mn) + mn;
+end;
+
+class function TMT19937.RandomRange64(const rnd: TMT19937Random; const min_, max_: Int64): Int64;
+var
+  mn, mx: Int64;
+begin
+  if min_ = max_ then
+    begin
+      Result := min_;
+      exit;
+    end;
+
+  mn := min_;
+  mx := max_;
+
+  if mn > mx then
+      inc(mn)
+  else
+      inc(mx);
+
+  if mn > mx then
+      Result := rnd.Rand64(mn - mx) + mx
+  else
+      Result := rnd.Rand64(mx - mn) + mn;
+end;
+
+class function TMT19937.RandomRangeS(const rnd: TMT19937Random; const min_, max_: Single): Single;
+begin
+  Result := (TMT19937.RandomRange64(rnd, Trunc(min_ * 1000), Trunc(max_ * 1000))) * 0.001;
+end;
+
+class function TMT19937.RandomRangeD(const rnd: TMT19937Random; const min_, max_: Double): Double;
+begin
+  Result := (TMT19937.RandomRange64(rnd, Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+end;
+
+class function TMT19937.RandomRangeF(const rnd: TMT19937Random; const min_, max_: Double): Double;
+begin
+  Result := (TMT19937.RandomRange64(rnd, Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+end;
+
+class function TMT19937.RandomRange(const min_, max_: Integer): Integer;
+var
+  mn, mx: Integer;
+begin
+  if min_ = max_ then
+    begin
+      Result := min_;
+      exit;
+    end;
+  mn := min_;
+  mx := max_;
+
+  if mn > mx then
+      inc(mn)
+  else
+      inc(mx);
+
+  if mn > mx then
+      Result := MT19937Rand32(mn - mx) + mx
+  else
+      Result := MT19937Rand32(mx - mn) + mn;
+end;
+
+class function TMT19937.RandomRange64(const min_, max_: Int64): Int64;
+var
+  mn, mx: Int64;
+begin
+  if min_ = max_ then
+    begin
+      Result := min_;
+      exit;
+    end;
+  mn := min_;
+  mx := max_;
+
+  if mn > mx then
+      inc(mn)
+  else
+      inc(mx);
+
+  if mn > mx then
+      Result := MT19937Rand64(mn - mx) + mx
+  else
+      Result := MT19937Rand64(mx - mn) + mn;
+end;
+
+class function TMT19937.RandomRangeS(const min_, max_: Single): Single;
+begin
+  Result := (TMT19937.RandomRange64(Trunc(min_ * 1000), Trunc(max_ * 1000))) * 0.001;
+end;
+
+class function TMT19937.RandomRangeD(const min_, max_: Double): Double;
+begin
+  Result := (TMT19937.RandomRange64(Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+end;
+
+class function TMT19937.RandomRangeF(const min_, max_: Double): Double;
+begin
+  Result := (TMT19937.RandomRange64(Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+end;
+
+class function TMT19937.RR(const rnd: TMT19937Random; const min_, max_: Integer): Integer;
+var
+  mn, mx: Integer;
+begin
+  if min_ = max_ then
+    begin
+      Result := min_;
+      exit;
+    end;
+
+  mn := min_;
+  mx := max_;
+
+  if mn > mx then
+      inc(mn)
+  else
+      inc(mx);
+
+  if mn > mx then
+      Result := rnd.Rand32(mn - mx) + mx
+  else
+      Result := rnd.Rand32(mx - mn) + mn;
+end;
+
+class function TMT19937.RR64(const rnd: TMT19937Random; const min_, max_: Int64): Int64;
+var
+  mn, mx: Int64;
+begin
+  if min_ = max_ then
+    begin
+      Result := min_;
+      exit;
+    end;
+
+  mn := min_;
+  mx := max_;
+
+  if mn > mx then
+      inc(mn)
+  else
+      inc(mx);
+
+  if mn > mx then
+      Result := rnd.Rand64(mn - mx) + mx
+  else
+      Result := rnd.Rand64(mx - mn) + mn;
+end;
+
+class function TMT19937.RRS(const rnd: TMT19937Random; const min_, max_: Single): Single;
+begin
+  Result := (TMT19937.RR64(rnd, Trunc(min_ * 1000), Trunc(max_ * 1000))) * 0.001;
+end;
+
+class function TMT19937.RRD(const rnd: TMT19937Random; const min_, max_: Double): Double;
+begin
+  Result := (TMT19937.RR64(rnd, Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+end;
+
+class function TMT19937.RRF(const rnd: TMT19937Random; const min_, max_: Double): Double;
+begin
+  Result := (TMT19937.RR64(rnd, Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+end;
+
+class function TMT19937.RR(const min_, max_: Integer): Integer;
+var
+  mn, mx: Integer;
+begin
+  if min_ = max_ then
+    begin
+      Result := min_;
+      exit;
+    end;
+  mn := min_;
+  mx := max_;
+
+  if mn > mx then
+      inc(mn)
+  else
+      inc(mx);
+
+  if mn > mx then
+      Result := MT19937Rand32(mn - mx) + mx
+  else
+      Result := MT19937Rand32(mx - mn) + mn;
+end;
+
+class function TMT19937.RR64(const min_, max_: Int64): Int64;
+var
+  mn, mx: Int64;
+begin
+  if min_ = max_ then
+    begin
+      Result := min_;
+      exit;
+    end;
+  mn := min_;
+  mx := max_;
+
+  if mn > mx then
+      inc(mn)
+  else
+      inc(mx);
+
+  if mn > mx then
+      Result := MT19937Rand64(mn - mx) + mx
+  else
+      Result := MT19937Rand64(mx - mn) + mn;
+end;
+
+class function TMT19937.RRS(const min_, max_: Single): Single;
+begin
+  Result := (TMT19937.RR64(Trunc(min_ * 1000), Trunc(max_ * 1000))) * 0.001;
+end;
+
+class function TMT19937.RRD(const min_, max_: Double): Double;
+begin
+  Result := (TMT19937.RR64(Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+end;
+
+class function TMT19937.RRF(const min_, max_: Double): Double;
+begin
+  Result := (TMT19937.RR64(Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
 end;
 
 class procedure TMT19937.SaveToStream(stream: TCore_Stream);

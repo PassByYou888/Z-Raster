@@ -18,7 +18,9 @@ uses ZR.Core,
 type
   TZDB2_List_Json = class;
   TZDB2_Json = class;
-  TZDB2_Big_List_Json_Decl__ = TZR_BL<TZDB2_Json>;
+
+  TZDB2_Big_List_Json_Decl__ = class(TZR_BL<TZDB2_Json>)
+  end;
 
   TZDB2_Json = class(TCore_Object_Intermediate)
   private
@@ -78,9 +80,9 @@ type
     procedure ExtractTo(Stream_: TCore_Stream);
     procedure Progress;
     procedure Push_To_Recycle_Pool(obj_: TZDB2_Json; RemoveData_: Boolean); // remove from repeat
-    procedure Free_Recycle_Pool; // remove from repeat
+    procedure Free_Recycle_Pool;                                            // remove from repeat
     function Count: NativeInt;
-    function Repeat_: TZDB2_Big_List_Json_Decl__.TRepeat___; // flow simulate
+    function Repeat_: TZDB2_Big_List_Json_Decl__.TRepeat___;               // flow simulate
     function Invert_Repeat_: TZDB2_Big_List_Json_Decl__.TInvert_Repeat___; // flow simulate
 
     class procedure Test;

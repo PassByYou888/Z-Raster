@@ -1,6 +1,7 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Convenience H.264 writer facade.
+  TH264Writer___ binds TEncodingParameters, TH264_Encoder___ and a Z.Core stream or
+  file, converts TMRaster/Y4M frames to YV12 and stops after the configured
+  frame count. Flush only pushes the I/O cache; it does not finalize the stream. }
 unit ZR.h264;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -12,13 +13,13 @@ uses SysUtils, ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.UnicodeMixedLib,
   ZR.h264.Image_LIB, ZR.h264.Types, ZR.h264.Encoder, ZR.h264.Parameters, ZR.h264.Y4M;
 
 type
-  TH264Writer = class(TCore_Object_Intermediate)
+  TH264Writer___ = class(TCore_Object_Intermediate)
   private
     IOHandle: TIOHnd;
     FFrameCount: uint32_t;
     img: TPlanarImage;
     Param: TEncodingParameters;
-    Encoder: TFevh264Encoder;
+    Encoder: TH264_Encoder___;
     buffer: PByte;
   public
     constructor Create(const w, h, totalframe: int32_t; psf: Single; const FileName: TPascalString); overload;
@@ -39,7 +40,7 @@ type
 
 implementation
 
-constructor TH264Writer.Create(const w, h, totalframe: int32_t; psf: Single; const FileName: TPascalString);
+constructor TH264Writer___.Create(const w, h, totalframe: int32_t; psf: Single; const FileName: TPascalString);
 begin
   inherited Create;
   umlFileCreate(FileName, IOHandle);
@@ -48,11 +49,11 @@ begin
   Param := TEncodingParameters.Create;
   Param.SetStreamParams(w, h, totalframe, psf);
   Param.AnalysisLevel := 2;
-  Encoder := TFevh264Encoder.Create(Param);
+  Encoder := TH264_Encoder___.Create(Param);
   buffer := GetMemory(w * h * 4);
 end;
 
-constructor TH264Writer.Create(const w, h, totalframe: int32_t; psf: Single; const stream: TCore_Stream);
+constructor TH264Writer___.Create(const w, h, totalframe: int32_t; psf: Single; const stream: TCore_Stream);
 begin
   inherited Create;
   umlFileCreateAsStream(stream, IOHandle);
@@ -61,11 +62,11 @@ begin
   Param := TEncodingParameters.Create;
   Param.SetStreamParams(w, h, totalframe, psf);
   Param.AnalysisLevel := 2;
-  Encoder := TFevh264Encoder.Create(Param);
+  Encoder := TH264_Encoder___.Create(Param);
   buffer := GetMemory(w * h * 4);
 end;
 
-destructor TH264Writer.Destroy;
+destructor TH264Writer___.Destroy;
 begin
   FreeMemory(buffer);
   DisposeObject(Param);
@@ -75,7 +76,7 @@ begin
   inherited Destroy;
 end;
 
-procedure TH264Writer.WriteFrame(raster: TMZR);
+procedure TH264Writer___.WriteFrame(raster: TMZR);
 var
   oSiz: uint32_t;
 begin
@@ -87,7 +88,7 @@ begin
   inc(FFrameCount);
 end;
 
-procedure TH264Writer.WriteY4M(r: TY4MReader);
+procedure TH264Writer___.WriteY4M(r: TY4MReader);
 var
   i: int32_t;
   p_img: TPlanarImage;
@@ -104,27 +105,27 @@ begin
   DisposeObject(raster);
 end;
 
-procedure TH264Writer.Flush;
+procedure TH264Writer___.Flush;
 begin
   umlFileFlushWriteCache(IOHandle);
 end;
 
-function TH264Writer.H264Size: Int64_t;
+function TH264Writer___.H264Size: Int64_t;
 begin
   Result := umlFileSize(IOHandle);
 end;
 
-function TH264Writer.width: uint16_t;
+function TH264Writer___.width: uint16_t;
 begin
   Result := Param.FrameWidth;
 end;
 
-function TH264Writer.height: uint16_t;
+function TH264Writer___.height: uint16_t;
 begin
   Result := Param.FrameHeight;
 end;
 
-function TH264Writer.PerSecondFrame: Single;
+function TH264Writer___.PerSecondFrame: Single;
 begin
   Result := Param.FrameRate;
 end;

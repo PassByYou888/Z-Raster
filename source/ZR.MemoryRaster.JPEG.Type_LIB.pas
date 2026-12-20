@@ -108,6 +108,11 @@ type
   PZigZagArray = ^TZigZagArray;
   TIntArray64 = array [0 .. 63] of Integer;
 
+  // Forward declaration, see TJpegBlockMap below.  The resolved block map is
+  // cached inside every MCU block so the innermost coder loops never have to
+  // walk the (now TBigList based) container to reach it.
+  TJpegBlockMap = class;
+
   // Minimum Coded Unit block (MCU)
   TMCUBlock = record
     Values: PCoefBlock;
@@ -116,6 +121,11 @@ type
     ACTable: Integer;
     BlockIdx: Integer;
     MapIdx: Integer;
+    // Pointers resolved once per scan by the coder: the block map this block
+    // lives in, plus the entropy coders selected by DCTable / ACTable.
+    Map: TJpegBlockMap;
+    DC: TObject;
+    AC: TObject;
   end;
 
   PMCUBlock = ^TMCUBlock;
@@ -163,11 +173,15 @@ type
     procedure Transpose;
   end;
 
-  TQuantizationTableList = class(TCore_ObjectList)
+  // Quantization tables, indexed by the DQT destination id (0..3).
+  // The accessor keeps the historical auto-grow contract: touching index N
+  // grows the list to N+1 slots and creates an empty table in every slot that
+  // is still empty, so a DQT marker may arrive for table 2 before table 1.
+  TQuantizationTableList = class(TBig_Object_List<TQuantizationTable>)
   private
-    function GetItems(Index: Integer): TQuantizationTable;
+    function GetItem_(Index: NativeInt): TQuantizationTable;
   public
-    property Items[Index: Integer]: TQuantizationTable read GetItems; default;
+    property Items[Index: NativeInt]: TQuantizationTable read GetItem_; default;
   end;
 
   // Frame component specified in SOF marker
@@ -183,11 +197,12 @@ type
     FQTable: Integer;
   end;
 
-  TFrameComponentList = class(TCore_ObjectList)
+  // Frame components of the current SOF marker, auto creating on access.
+  TFrameComponentList = class(TBig_Object_List<TFrameComponent>)
   private
-    function GetItems(Index: Integer): TFrameComponent;
+    function GetItem_(Index: NativeInt): TFrameComponent;
   public
-    property Items[Index: Integer]: TFrameComponent read GetItems; default;
+    property Items[Index: NativeInt]: TFrameComponent read GetItem_; default;
   end;
 
   // Scan component specified in SOS marker
@@ -203,11 +218,12 @@ type
     FPredictor: SmallInt;
   end;
 
-  TScanComponentList = class(TCore_ObjectList)
+  // Scan components of the current SOS marker, auto creating on access.
+  TScanComponentList = class(TBig_Object_List<TScanComponent>)
   private
-    function GetItems(Index: Integer): TScanComponent;
+    function GetItem_(Index: NativeInt): TScanComponent;
   public
-    property Items[Index: Integer]: TScanComponent read GetItems; default;
+    property Items[Index: NativeInt]: TScanComponent read GetItem_; default;
   end;
 
   // Holds data for one image component in the frame, provides method
@@ -249,11 +265,14 @@ type
     property Frame: TFrameComponent read FFrame;
   end;
 
-  TBlockMapList = class(TCore_ObjectList)
+  // One block map per frame component, auto creating on access.  The coder
+  // walks this list with a repeat/Next iterator in all of its per component
+  // passes, so the map order must stay exactly equal to the frame order.
+  TBlockMapList = class(TBig_Object_List<TJpegBlockMap>)
   private
-    function GetItems(Index: Integer): TJpegBlockMap;
+    function GetItem_(Index: NativeInt): TJpegBlockMap;
   public
-    property Items[Index: Integer]: TJpegBlockMap read GetItems; default;
+    property Items[Index: NativeInt]: TJpegBlockMap read GetItem_; default;
   end;
 
   TJpegTile = class(TCore_Object_Intermediate)
@@ -265,12 +284,16 @@ type
     FPredictors: array of SmallInt;
   end;
 
-  TJpegTileList = class(TCore_ObjectList)
+  // Restart markers bookkeeping for lossless/restart decoding.  Entries are kept
+  // in ascending McuIndex order because IndexByMcuIndex does a binary search on
+  // the cached index array, so Add() must only be used for increasing indices.
+  TJpegTileList = class(TBig_Object_List<TJpegTile>)
   private
-    function GetItems(Index: Integer): TJpegTile;
+    function GetItem_(Index: NativeInt): TJpegTile;
   public
     function IndexByMcuIndex(McuIndex_: Integer): Integer;
-    property Items[Index: Integer]: TJpegTile read GetItems; default;
+    procedure Delete(Index: NativeInt);
+    property Items[Index: NativeInt]: TJpegTile read GetItem_; default;
   end;
 
   // Huffman table values + codes specified in DHT marker
@@ -285,11 +308,12 @@ type
     property Count: Integer read GetCount write SetCount;
   end;
 
-  THuffmanTableList = class(TCore_ObjectList)
+  // DC/AC huffman tables, indexed by the table destination id, auto creating.
+  THuffmanTableList = class(TBig_Object_List<THuffmanTable>)
   private
-    function GetItems(Index: Integer): THuffmanTable;
+    function GetItem_(Index: NativeInt): THuffmanTable;
   public
-    property Items[Index: Integer]: THuffmanTable read GetItems; default;
+    property Items[Index: NativeInt]: THuffmanTable read GetItem_; default;
   end;
 
   // Collected component data from markers
@@ -390,10 +414,12 @@ type
 
   TJpegMarkerClass = class of TJpegMarker;
 
-  TJpegMarkerList = class(TCore_ObjectList)
+  // Ordered list of markers.  Order is significant: markers are written back
+  // verbatim in list order, so Insert_At / InsertAfter preserve TList semantics.
+  TJpegMarkerList = class(TBig_Object_List<TJpegMarker>)
   private
     FOwner: TJPEG_Base_Object; // Reference to owner TJpegFormat
-    function GetItems(Index: Integer): TJpegMarker;
+    function GetItem_(Index: NativeInt): TJpegMarker;
   public
     constructor Create(Owner_: TJPEG_Base_Object);
     function ByTag(MarkerTag_: Byte): TJpegMarker;
@@ -401,8 +427,19 @@ type
     function HasMarker(Set_: TJpegMarkerSet): Boolean;
     procedure RemoveMarkers(Set_: TJpegMarkerSet);
     procedure InsertAfter(Set_: TJpegMarkerSet; Marker_: TJpegMarker);
-    procedure Add(Item_: TCore_Object);
-    property Items[Index: Integer]: TJpegMarker read GetItems; default;
+    // Appends a marker and stamps it with the owner, same as the old TList Add.
+    // The node pointer type is nested in the generic base class, so it has to
+    // be named through an instantiated class name here.
+    function Add(Item_: TJpegMarker): TBig_Object_List<TJpegMarker>.PQueueStruct;
+    // TList.Insert(Index, Item) replacement: inserts at position Index, Index
+    // equal to or greater than Num simply appends.
+    procedure Insert_At(Index: NativeInt; Item_: TJpegMarker);
+    // TList.Delete(Index) replacement: removes and frees the marker at Index.
+    procedure Delete(Index: NativeInt);
+    // TList.Extract(Item) replacement: unlinks the marker without freeing it,
+    // so the caller becomes responsible for the object.
+    function Extract(Item_: TJpegMarker): TJpegMarker;
+    property Items[Index: NativeInt]: TJpegMarker read GetItem_; default;
   end;
 
   TAPPnMarker = class(TJpegMarker)
@@ -993,11 +1030,12 @@ end;
 
 { TQuantizationTableList }
 
-function TQuantizationTableList.GetItems(Index: Integer): TQuantizationTable;
+function TQuantizationTableList.GetItem_(Index: NativeInt): TQuantizationTable;
 begin
-  if Index >= Count then
-      Count := Index + 1;
-  Result := TQuantizationTable(inherited Items[Index]);
+  // Grow first (TBigList has no settable Count), then materialise the slot.
+  while Num <= Index do
+      Add(nil);
+  Result := inherited Items[Index];
   if not assigned(Result) then
     begin
       Result := TQuantizationTable.Create;
@@ -1007,11 +1045,11 @@ end;
 
 { TFrameComponentList }
 
-function TFrameComponentList.GetItems(Index: Integer): TFrameComponent;
+function TFrameComponentList.GetItem_(Index: NativeInt): TFrameComponent;
 begin
-  if Index >= Count then
-      Count := Index + 1;
-  Result := TFrameComponent(inherited Items[Index]);
+  while Num <= Index do
+      Add(nil);
+  Result := inherited Items[Index];
   if not assigned(Result) then
     begin
       Result := TFrameComponent.Create;
@@ -1021,11 +1059,11 @@ end;
 
 { TScanComponentList }
 
-function TScanComponentList.GetItems(Index: Integer): TScanComponent;
+function TScanComponentList.GetItem_(Index: NativeInt): TScanComponent;
 begin
-  if Index >= Count then
-      Count := Index + 1;
-  Result := TScanComponent(inherited Items[Index]);
+  while Num <= Index do
+      Add(nil);
+  Result := inherited Items[Index];
   if not assigned(Result) then
     begin
       Result := TScanComponent.Create;
@@ -1230,11 +1268,11 @@ end;
 
 { TBlockMapList }
 
-function TBlockMapList.GetItems(Index: Integer): TJpegBlockMap;
+function TBlockMapList.GetItem_(Index: NativeInt): TJpegBlockMap;
 begin
-  if Index >= Count then
-      Count := Index + 1;
-  Result := TJpegBlockMap(inherited Items[Index]);
+  while Num <= Index do
+      Add(nil);
+  Result := inherited Items[Index];
   if not assigned(Result) then
     begin
       Result := TJpegBlockMap.Create;
@@ -1244,9 +1282,15 @@ end;
 
 { TJpegTileList }
 
-function TJpegTileList.GetItems(Index: Integer): TJpegTile;
+function TJpegTileList.GetItem_(Index: NativeInt): TJpegTile;
 begin
-  Result := TJpegTile(inherited Items[Index]);
+  Result := inherited Items[Index];
+end;
+
+procedure TJpegTileList.Delete(Index: NativeInt);
+begin
+  if (Index >= 0) and (Index < Num) then
+      Remove_P(List[Index]);
 end;
 
 function TJpegTileList.IndexByMcuIndex(McuIndex_: Integer): Integer;
@@ -1255,7 +1299,7 @@ var
 begin
   // Find position for insert - binary method
   Min := 0;
-  Max := Count;
+  Max := Num;
   while Min < Max do begin
       Result := (Min + Max) div 2;
       case CompareInteger(Items[Result].FMcuIndex, McuIndex_) of
@@ -1282,11 +1326,11 @@ begin
   SetLength(FItems, Value);
 end;
 
-function THuffmanTableList.GetItems(Index: Integer): THuffmanTable;
+function THuffmanTableList.GetItem_(Index: NativeInt): THuffmanTable;
 begin
-  if Index >= Count then
-      Count := Index + 1;
-  Result := THuffmanTable(inherited Items[Index]);
+  while Num <= Index do
+      Add(nil);
+  Result := inherited Items[Index];
   if not assigned(Result) then
     begin
       Result := THuffmanTable.Create;
@@ -1322,11 +1366,13 @@ end;
 constructor TJpegInfo.Create;
 begin
   inherited Create;
-  FDCHuffmanTables := THuffmanTableList.Create;
-  FACHuffmanTables := THuffmanTableList.Create;
-  FQuantizationTables := TQuantizationTableList.Create;
-  FFrames := TFrameComponentList.Create;
-  FScans := TScanComponentList.Create;
+  // All nested lists own their items, exactly like the previous TList based
+  // implementation (TCore_ObjectList defaulted to OwnsObjects = true).
+  FDCHuffmanTables := THuffmanTableList.Create(True);
+  FACHuffmanTables := THuffmanTableList.Create(True);
+  FQuantizationTables := TQuantizationTableList.Create(True);
+  FFrames := TFrameComponentList.Create(True);
+  FScans := TScanComponentList.Create(True);
 end;
 
 destructor TJpegInfo.Destroy;
@@ -1492,44 +1538,77 @@ end;
 
 { TJpegMarkerList }
 
-procedure TJpegMarkerList.Add(Item_: TCore_Object);
+function TJpegMarkerList.Add(Item_: TJpegMarker): TBig_Object_List<TJpegMarker>.PQueueStruct;
 begin
-  if not(Item_ is TJpegMarker) then
+  // Same contract as the previous TList based implementation: append the
+  // marker and stamp it with the list owner.
+  Result := inherited Add(Item_);
+  if Assigned(Item_) then
+      Item_.Owner := FOwner;
+end;
+
+procedure TJpegMarkerList.Insert_At(Index: NativeInt; Item_: TJpegMarker);
+begin
+  if Index >= Num then
+      Add(Item_)
+  else
+      Insert(Item_, List[Index]);
+end;
+
+procedure TJpegMarkerList.Delete(Index: NativeInt);
+begin
+  if (Index >= 0) and (Index < Num) then
+      Remove_P(List[Index]);
+end;
+
+function TJpegMarkerList.Extract(Item_: TJpegMarker): TJpegMarker;
+var
+  p: TBig_Object_List<TJpegMarker>.PQueueStruct;
+begin
+  Result := Item_;
+  p := Find_Data(Item_);
+  if Assigned(p) then
     begin
-      raise Exception.Create('not a TJpegMarker');
+      // Unlink without freeing: temporarily disable the auto free of the
+      // object list, exactly like TList.Extract did.
+      AutoFreeObject := False;
+      Remove_P(p);
+      AutoFreeObject := True;
     end;
-  inherited Add(Item_);
-  TJpegMarker(Item_).Owner := FOwner;
 end;
 
 function TJpegMarkerList.ByTag(MarkerTag_: Byte): TJpegMarker;
 var
-  i: Integer;
+  M: TJpegMarker;
 begin
   Result := nil;
-  for i := 0 to Count - 1 do
-    begin
-      if Items[i].MarkerTag = MarkerTag_ then
-        begin
-          Result := Items[i];
-          exit;
-        end;
-    end;
+  if Num > 0 then
+    with Repeat_ do
+      repeat
+        M := Queue^.Data;
+        if M.MarkerTag = MarkerTag_ then
+          begin
+            Result := M;
+            exit;
+          end;
+      until not Next;
 end;
 
 function TJpegMarkerList.ByClass(Class_: TJpegMarkerClass): TJpegMarker;
 var
-  i: Integer;
+  M: TJpegMarker;
 begin
   Result := nil;
-  for i := 0 to Count - 1 do
-    begin
-      if Items[i] is Class_ then
-        begin
-          Result := Items[i];
-          exit;
-        end;
-    end;
+  if Num > 0 then
+    with Repeat_ do
+      repeat
+        M := Queue^.Data;
+        if M is Class_ then
+          begin
+            Result := M;
+            exit;
+          end;
+      until not Next;
 end;
 
 constructor TJpegMarkerList.Create(Owner_: TJPEG_Base_Object);
@@ -1538,38 +1617,44 @@ begin
   FOwner := Owner_;
 end;
 
-function TJpegMarkerList.GetItems(Index: Integer): TJpegMarker;
+function TJpegMarkerList.GetItem_(Index: NativeInt): TJpegMarker;
 begin
-  Result := TJpegMarker(inherited Items[index]);
+  Result := inherited Items[Index];
 end;
 
 function TJpegMarkerList.HasMarker(Set_: TJpegMarkerSet): Boolean;
 var
-  i: Integer;
+  M: TJpegMarker;
 begin
   Result := false;
-  for i := 0 to Count - 1 do
-    begin
-      if Items[i].MarkerTag in Set_ then
-        begin
-          Result := true;
-          exit;
-        end;
-    end;
+  if Num > 0 then
+    with Repeat_ do
+      repeat
+        M := Queue^.Data;
+        if M.MarkerTag in Set_ then
+          begin
+            Result := true;
+            exit;
+          end;
+      until not Next;
 end;
 
 procedure TJpegMarkerList.InsertAfter(Set_: TJpegMarkerSet; Marker_: TJpegMarker);
 var
-  i: Integer;
+  M: TJpegMarker;
 begin
-  for i := Count - 1 downto 0 do
-    begin
-      if Items[i].MarkerTag in Set_ then
-        begin
-          Insert(i + 1, Marker_);
-          exit;
-        end;
-    end;
+  // Walk backwards so the marker goes after the *last* match, which is what
+  // the old "for i := Count - 1 downto 0" loop did.
+  if Num > 0 then
+    with Invert_Repeat_ do
+      repeat
+        M := Queue^.Data;
+        if M.MarkerTag in Set_ then
+          begin
+            Insert_At(I__ + 1, Marker_);
+            exit;
+          end;
+      until not Prev;
 
   // If none found, just add the marker
   Add(Marker_);
@@ -1577,11 +1662,13 @@ end;
 
 procedure TJpegMarkerList.RemoveMarkers(Set_: TJpegMarkerSet);
 var
-  i: Integer;
+  i: NativeInt;
 begin
-  for i := Count - 1 downto 0 do
-    if Items[i].MarkerTag in Set_ then
-        Delete(i);
+  // Reverse index walk keeps the remaining indices stable while deleting.
+  if Num > 0 then
+    for i := Num - 1 downto 0 do
+      if Items[i].MarkerTag in Set_ then
+          Delete(i);
 end;
 
 { TAPPnMarker }
@@ -1737,22 +1824,28 @@ var
   i, j, DataLen, MarkerCount: Integer;
   Markers: array of TICCProfileMarker;
   M: TICCProfileMarker;
+  M0: TJpegMarker;
   P: Pbyte;
 begin
   // Determine total length and get list of markers
   DataLen := 0;
   MarkerCount := 0;
-  SetLength(Markers, List_.Count);
-  for i := 0 to List_.Count - 1 do
-    if List_[i] is TICCProfileMarker then
-      begin
-        M := TICCProfileMarker(List_[i]);
-        if not M.IsValid then
-            continue;
-        inc(DataLen, M.DataLength);
-        Markers[MarkerCount] := M;
-        inc(MarkerCount);
-      end;
+  SetLength(Markers, List_.Num);
+  if List_.Num > 0 then
+    with List_.Repeat_ do
+      repeat
+        M0 := Queue^.Data;
+        if M0 is TICCProfileMarker then
+          begin
+            M := TICCProfileMarker(M0);
+            if M.IsValid then
+              begin
+                inc(DataLen, M.DataLength);
+                Markers[MarkerCount] := M;
+                inc(MarkerCount);
+              end;
+          end;
+      until not Next;
   if DataLen <= 0 then
       exit;
 
@@ -1819,9 +1912,9 @@ begin
       dec(Left, Chunk);
     end;
   // Insert them into the markerlist
-  Base := IntMin(List_.Count, 2);
+  Base := IntMin(List_.Num, 2);
   for i := Count - 1 downto 0 do
-      List_.Insert(Base, Markers[i]);
+      List_.Insert_At(Base, Markers[i]);
 end;
 
 function IntMin(i1, i2: Integer): Integer;

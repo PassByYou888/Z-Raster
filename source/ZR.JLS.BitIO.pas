@@ -1,14 +1,17 @@
-{ ****************************************************************************** }
-{ * JPEG-LS Codec https://github.com/zekiguven/pascal_jls                      * }
-{ ****************************************************************************** }
 {
-  JPEG-LS Codec
-  This code is based on http://www.stat.columbia.edu/~jakulin/jpeg-ls/mirror.htm
-  Converted from C to Pascal. 2017
+  Z.JLS.BitIO - entropy-coded bit stream reader/writer for JPEG-LS.
 
-  https://github.com/zekiguven/pascal_jls
+  JPEG-LS does not use the byte-stuffing of JPEG: ISO/IEC 14495-1, A.1 requires
+  that after an 0xFF byte the following byte carries only seven payload bits and
+  its most significant bit is forced to 0.  This guarantees that an 0xFF byte
+  inside the entropy-coded data can never be confused with a marker prefix, and
+  it is also how CharLS implements the rule.
 
-  author : Zeki Guven
+  The writer keeps a 32-bit register that is left aligned; bytes are extracted
+  from its top.  The reader mirrors the rule when it refills its bit cache.
+
+  Both classes raise EJlsError when the stream is malformed or truncated, so the
+  caller never has to deal with silently corrupted samples.
 }
 unit ZR.JLS.BitIO;
 
@@ -18,426 +21,519 @@ unit ZR.JLS.BitIO;
 interface
 
 uses
-  ZR.Core, ZR.JLS.Global;
-
-const
-  BufSize = ((16 * 1024) - NEGBUFFSIZE); { Size of input BYTE buffer }
-  BITBUFSIZE = (8 * SizeOf(Cardinal));
+  SysUtils, ZR.Core, ZR.JLS.Global;
 
 type
-  TJLSBitIO = class(TCore_Object_Intermediate)
+  {
+    TJlsBitWriter - writes entropy-coded data with JPEG-LS bit stuffing.
+    The instance must be attached to the stream that receives the scan data.
+  }
+  TJlsBitWriter = class(TCore_Object_Intermediate)
+  private
+    FStream: TCore_Stream;
+    FBuffer: array of Byte;
+    FBufferCount: Integer;
+    FReg: Cardinal;          // left aligned bit register
+    FFree: Integer;          // number of unused bits at the low end of FReg
+    FLastWasFF: Boolean;     // the last emitted byte was 0xFF (next byte has 7 bits)
+    FBytesWritten: Int64;
+    FBitsWritten: Int64;     // number of symbol bits handed to PutBits/PutOnes/PutZeros
+    FBitsEmitted: Int64;     // number of payload bits actually pushed into the bytes
+    procedure EmitByte(B: Byte);
+    procedure FlushRegister;
+    procedure FlushPending;
+    procedure FlushBuffer;
   public
-  var
-    FInputStream: TCore_Stream;
-    FOutputStream: TCore_Stream;
-    zeroLUT: array [0 .. 255] of Int; { table to find out number of leading zeros }
-    { BIT I/O variables }
-    reg: Cardinal; // ulong;     { BIT buffer for input/output }
-    {
-      'buff' is defined as 'rawbuff+4' in bitio.h, so that buff[-4]..buff[-1]
-      are well defined. Those locations are used to "return" data to
-      the byte buffer when flushing the input bit buffer .
-    }
+    constructor Create(AStream: TCore_Stream);
+    { Resets the accumulator.  Call once before the first symbol of a scan. }
+    procedure StartScan;
+    { Appends ACount bits (0..31) of AValue, most significant bit first. }
+    procedure PutBits(AValue: Cardinal; ACount: Integer);
+    { Appends ACount set bits. }
+    procedure PutOnes(ACount: Integer);
+    { Appends ACount cleared bits. }
+    procedure PutZeros(ACount: Integer);
+    { Pads the current byte and flushes everything, leaving the stream byte
+      aligned so that a marker can be written. }
+    procedure AlignForMarker;
+    { Terminates a scan: pads the last byte, writes the mandatory stuffing byte
+      when the last emitted byte was 0xFF and flushes the buffer. }
+    procedure EndScan;
+    { Flushes the accumulator and writes a two byte marker directly to the
+      stream.  Used for the restart markers that are embedded in scan data. }
+    procedure WriteMarker(AMarker: Word);
+    procedure FlushToStream;
+    { Ensures that the bytes produced so far really carry every symbol bit that
+      was handed to the writer; raises EJlsError otherwise.  Called by EndScan
+      and by AlignForMarker before the stream is byte aligned. }
+    procedure CheckBitAccounting;
+    property BytesWritten: Int64 read FBytesWritten;
+    { Diagnostics only: number of symbol bits written since StartScan.
+      Comparable with TJlsBitReader.BitsRead at line boundaries. }
+    property BitsWritten: Int64 read FBitsWritten;
+  end;
 
-    FP: Int; { index into byte buffer }
-    truebufsize: Int; { true size of byte buffer ( <= BUFSIZE) }
-    foundeof: Boolean;
+  {
+    TJlsBitReader - reads entropy-coded data of one scan from a memory buffer.
+    The buffer is the complete JPEG-LS file; AStart and ASize delimit the scan.
 
-    Bits: Int; { number of bits free in bit buffer (on output) }
-    { (number of bits free)-8 in bit buffer (on input) }
-
-    negbuff: array [0 .. BufSize + NEGBUFFSIZE - 1] of Byte; { byte I/O buffer, allowing for 4 "negative" locations }
-
-    constructor Create(AInputStream: TCore_Stream; AOutputStream: TCore_Stream);
-
-    procedure bitoinit;
-    procedure bufiinit;
-    procedure bitoflush;
-    procedure bitiflush;
-    function buff: PByteArray;
-    function fillinbuff(fil: TCore_Stream): Byte;
-    procedure myputc(c: Byte);
-    procedure FlushBuff;
-    procedure fclose(fil: TCore_Stream);
-    function ftell(fil: TCore_Stream): Int64;
-    function mygetc: Int;
-    procedure myungetc(x: Byte; fil: TCore_Stream);
-
-    procedure createzeroLUT;
-    procedure bitiinit;
-    procedure fillbuffer(no: Integer);
-    procedure putbits(x: Int; n: Int);
-    procedure put_ones(n: Int);
-    procedure put_zeros(n: Int);
+    The cache arithmetic is copied from CharLS (scan_decoder.hpp) on purpose:
+    a 64 bit cache, data consumed from the most significant bit downwards, at
+    most 56 bits kept pending, and an 0xFF byte contributes only seven valid
+    bits.  Any other bookkeeping produces a stream that a reference decoder can
+    read but this one cannot, which is exactly the kind of asymmetry that is
+    impossible to notice without an external reference.
+  }
+  TJlsBitReader = class(TCore_Object_Intermediate)
+  private
+    FBuffer: PByte;
+    FStart: Integer;
+    FSize: Integer;
+    FPos: Integer;           // offset (relative to FStart) of the next byte
+    FCache: UInt64;          // left aligned bit cache (Delphi has no QWord type)
+    FValid: Integer;         // number of valid bits at the top of FCache
+    FBitsRead: Int64;        // diagnostics: symbol bits delivered to the caller
+    procedure Fill;
+    function IsMarkerAt(Offset: Integer): Boolean;
+  public
+    procedure Attach(ABuffer: PByte; AStart, ASize: Integer);
+    function ReadBit: Integer;
+    function ReadValue(ABitCount: Integer): Integer;
+    function ReadUnaryCode: Integer;
+    { Discards the remaining cached bits and positions the reader on the next
+      marker prefix; padding bytes of the current scan are skipped. }
+    procedure SkipPaddingAndGotoMarker;
+    { Consumes a RSTn marker at the current position and re-arms the bit cache. }
+    function ConsumeRestartMarker(AExpectedMarker: Integer): Boolean;
+    function AtMarker: Boolean;
+    function MarkerOffset: Integer;
+    { Diagnostics only: number of symbol bits handed out since Attach.
+      Comparable with TJlsBitWriter.BitsWritten at line boundaries. }
+    property BitsRead: Int64 read FBitsRead;
   end;
 
 implementation
 
-procedure TJLSBitIO.fclose(fil: TCore_Stream);
-begin
+const
+  WRITER_BUFFER_SIZE = 4096;
+  { Width of the read cache and the maximum number of bits kept pending in it.
+    MAX_READABLE_CACHE_BITS leaves room for one complete byte, which is what
+    CharLS does (cache_t_bit_count - 8). }
+  READ_CACHE_BITS = 64;
+  MAX_READABLE_CACHE_BITS = READ_CACHE_BITS - 8;
 
+{ TJlsBitWriter }
+
+constructor TJlsBitWriter.Create(AStream: TCore_Stream);
+begin
+  inherited Create;
+  FStream := AStream;
+  SetLength(FBuffer, WRITER_BUFFER_SIZE);
+  FBufferCount := 0;
+  FBytesWritten := 0;
+  StartScan;
 end;
 
-function TJLSBitIO.ftell(fil: TCore_Stream): Int64;
+procedure TJlsBitWriter.StartScan;
 begin
-  Result := fil.Position;
+  FReg := 0;
+  FFree := 32;
+  FLastWasFF := False;
+  FBitsWritten := 0;
+  FBitsEmitted := 0;
 end;
 
-{ creates the bit counting look-up table. }
-procedure TJLSBitIO.createzeroLUT;
-var
-  i, j, k, L: Int;
+procedure TJlsBitWriter.EmitByte(B: Byte);
 begin
-  j := 1;
-  k := 1;
-  L := 8;
-  for i := 0 to pred(256) do
-    begin
-      zeroLUT[i] := L;
-      dec(k);
-      if (k = 0) then
-        begin
-          k := j;
-          dec(L);
-          j := j * 2;
-        end;
-    end;
-end;
+  if FBufferCount >= Length(FBuffer) then
+      FlushBuffer;
+  FBuffer[FBufferCount] := B;
+  Inc(FBufferCount);
 
-{ loads more data in the input buffer (inline code ) }
-procedure TJLSBitIO.fillbuffer(no: Integer);
-var
-  x: Byte;
-begin
-  Assert(no + Bits <= 24);
-  reg := reg shl no;
-  Bits := Bits + no;
-
-  while (Bits >= 0) do
-    begin
-      x := Byte(mygetc);
-      if (x = $FF) then
-        begin
-          if (Bits < 8) then
-            begin
-              myungetc($FF, FInputStream);
-              Break;
-            end
-          else begin
-
-              x := Byte(mygetc);
-
-              if (not IsTrue(x and $80)) then { non-marker: drop 0 }
-                begin
-                  reg := reg or ($FF shl Bits) or ((x and $7F) shl (Bits - 7));
-                  Bits := Bits - 15;
-                end
-              else begin
-                  { marker: hope we know what we're doing }
-                  { the "1" bit following ff is NOT dropped }
-                  reg := reg or ($FF shl Bits) or (x shl (Bits - 8));
-                  Bits := Bits - 16;
-                end;
-
-              Continue;
-            end;
-        end;
-
-      reg := reg or (x shl Bits);
-      Bits := Bits - 8;
-    end;
-end;
-
-{ Initializes the bit input routines }
-procedure TJLSBitIO.bitiinit;
-begin
-  Bits := 0;
-  reg := 0;
-  fillbuffer(24);
-end;
-
-function TJLSBitIO.buff: PByteArray;
-begin
-  Result := @negbuff[NEGBUFFSIZE];
-end;
-
-function TJLSBitIO.fillinbuff(fil: TCore_Stream): Byte;
-var
-  i: Int;
-begin
-  { remember 4 last bytes of current buffer (for "undo") }
-  for i := 0 to pred(NEGBUFFSIZE) do
-    begin
-      negbuff[i] := negbuff[Integer(FP + i)];
-    end;
-
-  truebufsize := fil.read(buff^[0], BufSize);
-
-  if (truebufsize < BufSize) then
-    begin
-      if (truebufsize <= 0) then
-        begin
-          if (foundeof) then
-            begin
-              { second attempt to read past EOF }
-              // fprintf(stderr,"*** Premature EOF in compressed file\n");
-              Result := 10;
-              Exit;
-            end
-          else
-            begin
-              { One attempt to read past EOF is OK }
-              foundeof := True;
-            end;
-        end;
-      { fill buffer with zeros }
-      FillChar(buff^[truebufsize], BufSize - truebufsize, 0);
-    end;
-
-  FP := 1;
-  Result := buff^[0];
-end;
-
-function TJLSBitIO.mygetc: Int;
-begin
-  Result := BUF_EOF;
-  if (FInputStream.Size = FInputStream.Position) and (FP >= BufSize) then
-      Exit;
-
-  if (FP >= BufSize)
-  then
-      Result := fillinbuff(FInputStream)
+  { Payload bookkeeping: a byte that follows an 0xFF carries only seven payload
+    bits, every other byte carries eight.  Keeping this sum lets EndScan verify
+    that no symbol bit was lost or duplicated on the way into the stream. }
+  if FLastWasFF then
+      Inc(FBitsEmitted, 7)
   else
-    begin
-      Result := buff^[FP];
-      inc(FP);
-    end;
-end;
-
-procedure TJLSBitIO.myungetc(x: Byte; fil: TCore_Stream);
-begin
-  dec(FP);
-  buff^[FP] := x;
-  // if  pByteArray(FDebugStream.Memory)[fp]<>buff^[fp]
-  // then raise Exception.Create('Error Message');
-end;
-
-{ ****************************************************************************
-  *  OUTPUT ROUTINES
-  **************************************************************************** }
-
-procedure TJLSBitIO.FlushBuff;
-begin
-  { fwrite must work correctly, even if fp is equal to 0 }
-  FOutputStream.write(buff^[0], FP);
-  FP := 0;
-end;
-
-procedure TJLSBitIO.myputc(c: Byte);
-begin
-  if (FP >= BufSize) then
-      FlushBuff;
-  buff^[FP] := c;
-  inc(FP);
+      Inc(FBitsEmitted, 8);
 end;
 
 {
-  Flush the input bit buffer TO A BYTE BOUNDARY. Return unused whole
-  bytes to the byte buffer
+  Verifies the writer's own invariant: the payload bits handed to it must be
+  covered by the bytes it produced.  A mismatch means bits were dropped, which
+  produces a stream that decodes to garbage far away from the defect - exactly
+  the failure mode that is hardest to diagnose later.
 }
-procedure TJLSBitIO.bitiflush;
+procedure TJlsBitWriter.CheckBitAccounting;
 var
-  filled, discard, dbytes, i, k, treg: Int;
-  bp: PByte;
+  Pending: Int64;
 begin
-{$IFDEF RangeCheck}{$R-}{$ENDIF}
-  k := 0;
-  treg := 0;
-  filled := 24 - Bits; { how many bits at the MS part of reg
-    have unused data. These correspond to
-    at most filled+2 bits from the input
-    stream, as at most 2 '0' bits might have
-    been dropped by marker processing }
+  { Pending bits still sit inside the register: they are not lost, they simply
+    have not reached a byte yet.  A shortfall therefore means real data loss;
+    a small surplus is the zero padding of the final partial byte (plus the
+    mandatory stuffing byte when the last byte was 0xFF). }
+  Pending := 32 - FFree;
 
-  dbytes := (filled + 2) div 8; { the coorrect number of bytes we need to
-    "unget" is either dbytes or dbytes-1 }
-  { this solution is more general than what is required here: it
-    will work correctly even if the end of a scan is not followed
-    by a marker, as will necessarily be the case with the standard JPEG
-    format }
+  if FBitsEmitted + Pending < FBitsWritten then
+      JlsError(Format('Bit stream writer lost symbol bits: %d written, %d emitted, %d pending',
+        [FBitsWritten, FBitsEmitted, Pending]));
 
-  while True do
+  if FBitsEmitted + Pending - FBitsWritten > 16 then
+      JlsError(Format('Bit stream writer emitted excess padding: %d written, %d emitted, %d pending',
+        [FBitsWritten, FBitsEmitted, Pending]));
+end;
+
+procedure TJlsBitWriter.FlushBuffer;
+begin
+  if FBufferCount > 0 then
     begin
-      bp := @(buff^[0]);
-      inc(bp, FP - dbytes); { back-in the buffer }
-      treg := 0;
-      k := 0;
-      for i := 0 to pred(dbytes) do
-        begin
-          if (i > 0) and (PByteArray(bp)^[i - 1] = $FF) and ((PByteArray(bp)^[i] and $80) = 0) then
-            begin
-              treg := treg or PByteArray(bp)^[i] shl (BITBUFSIZE - 7 - k);
-              k := k + 7;
-            end
-          else
-            begin
-              treg := treg or (PByteArray(bp)^[i] shl (BITBUFSIZE - 8 - k));
-              k := k + 8;
-            end;
-        end;
+      if FStream <> nil then
+          FStream.WriteBuffer(FBuffer[0], FBufferCount);
+      Inc(FBytesWritten, FBufferCount);
+      FBufferCount := 0;
+    end;
+end;
 
-      if (k <= filled) then
+{
+  Drains the register completely.
+
+  FlushRegister emits at most four bytes per call, which keeps the per call cost
+  bounded but means a single call does NOT empty a register that still holds a
+  full 32 bit backlog.  Every place that must end with no pending bits (end of
+  scan, before a marker, end of stream) has to go through here; using
+  FlushRegister alone silently drops the tail of the last symbol.
+}
+procedure TJlsBitWriter.FlushPending;
+begin
+  while FFree < 32 do
+      FlushRegister;
+end;
+
+procedure TJlsBitWriter.FlushToStream;
+begin
+  FlushPending;
+  FlushBuffer;
+end;
+
+{
+  Writes complete bytes from the top of the register.
+
+  When the previously emitted byte was 0xFF the next byte may only carry seven
+  payload bits; it is emitted as (FReg shr 25), which places the seven bits in
+  the low positions and keeps the most significant bit cleared.
+}
+procedure TJlsBitWriter.FlushRegister;
+var
+  i: Integer;
+  B: Byte;
+begin
+  for i := 0 to 3 do
+    begin
+      if FFree >= 32 then
+        begin
+          FFree := 32;
           Break;
-      dec(dbytes);
-    end;
-
-  { check consistency }
-  if (filled - k > 7) then
-    begin
-      // fprintf(stderr,"bitiflush: inconsistent bits=%d filled=%d k=%d\n",bits,filled,k);
-      // Result:=10
-      Exit;
-    end;
-
-  discard := filled - k;
-  if (treg <> Int((reg shl discard))) then
-    begin
-      // fprintf(stderr,"bitiflush: inconsistent bits=%d discard=%d reg=%08x treg=%08x\n",bits, discard, reg, treg);
-      Exit; // (10);
-    end;
-
-  // if IsTrue( reg and (((1 shl discard)-1) shl (BITBUFSIZE-discard)) )
-  // fprintf(stderr,"bitiflush: Warning: discarding nonzero bits; reg=%08x bits=%d discard=%d\n",reg,bits,discard);
-
-  FP := FP - dbytes; { do the unget }
-  if (buff^[FP - 1] = $FF) and (buff^[FP] = 0) then
-      inc(FP);
-
-  Bits := 0;
-  reg := 0;
-{$IFDEF RangeCheck}{$R+}{$ENDIF}
-end;
-
-{ Flushes the bit output buffer and the byte output buffer }
-procedure TJLSBitIO.bitoflush;
-var
-  outbyte: uint;
-begin
-  while (Bits < 32) do
-    begin
-      outbyte := shr_c(reg, 24);
-      myputc(outbyte);
-      if (outbyte = $FF) then
-        begin
-          Bits := Bits + 7;
-          reg := reg shl 7;
-          reg := reg and (not(1 shl (8 * SizeOf(reg) - 1))); { stuff a 0 at MSB }
-        end
-      else begin
-          Bits := Bits + 8;
-          reg := reg shl 8;
-        end;
-    end;
-  FlushBuff;
-  bitoinit();
-end;
-
-{ Initializes the bit output routines }
-procedure TJLSBitIO.bitoinit;
-begin
-  Bits := 32;
-  reg := 0;
-  FP := 0;
-end;
-
-procedure TJLSBitIO.bufiinit;
-begin
-  { argument is ignored }
-  FP := BufSize;
-  truebufsize := 0;
-  foundeof := False;
-end;
-
-constructor TJLSBitIO.Create(AInputStream, AOutputStream: TCore_Stream);
-begin
-  FInputStream := AInputStream;
-  FOutputStream := AOutputStream;
-end;
-
-procedure TJLSBitIO.putbits(x: Int; n: Int);
-var
-  outbyte: uint;
-begin
-  Assert((n <= 24) and (n >= 0) and ((1 shl n) > x));
-  Bits := Bits - n;
-  reg := reg or Cardinal(x shl Bits);
-  while (Bits <= 24) do
-    begin
-      if (FP >= BufSize) then
-        begin
-          FOutputStream.write(buff^[0], FP);
-          FP := 0;
         end;
 
-      buff^[FP] := shr_c(reg, 24);
-      outbyte := buff^[FP];
-      inc(FP);
-
-      if (outbyte = $FF) then
+      if FLastWasFF then
         begin
-          Bits := Bits + 7;
-          reg := reg shl 7;
-          { stuff a 0 at MSB }
-          reg := reg and (not(1 shl (8 * SizeOf(reg) - 1)));
+          B := Byte(FReg shr 25);
+          EmitByte(B);
+          FReg := FReg shl 7;
+          Inc(FFree, 7);
+          FLastWasFF := False;
         end
       else
         begin
-          Bits := Bits + 8;
-          reg := reg shl 8;
+          B := Byte(FReg shr 24);
+          EmitByte(B);
+          FReg := FReg shl 8;
+          Inc(FFree, 8);
+          FLastWasFF := (B = $FF);
         end;
     end;
 end;
 
-procedure TJLSBitIO.put_ones(n: Int);
+procedure TJlsBitWriter.PutBits(AValue: Cardinal; ACount: Integer);
+begin
+  if ACount <= 0 then
+      Exit;
+
+  Inc(FBitsWritten, ACount);
+
+  if ACount < 32 then
+      AValue := AValue and ((Cardinal(1) shl ACount) - 1);
+
+  Dec(FFree, ACount);
+  if FFree < 0 then
+    begin
+      FReg := FReg or (AValue shr (-FFree));
+      FlushRegister;
+
+      { A second flush may be required when the seven-bit path was taken and not
+        all bits could be written by the first pass. }
+      if FFree < 0 then
+        begin
+          FReg := FReg or (AValue shr (-FFree));
+          FlushRegister;
+        end;
+    end;
+
+  FReg := FReg or (AValue shl FFree);
+
+  { Invariant: every symbol bit is either already in a produced byte or still
+    pending inside the 32 bit register.  More pending bits than that means a bit
+    was overwritten instead of being emitted - a defect that would otherwise
+    surface as a corrupt stream far away from here. }
+  if FBitsWritten - FBitsEmitted > 32 then
+      JlsError(Format('Bit stream writer overflow: %d symbol bits written, %d emitted',
+        [FBitsWritten, FBitsEmitted]));
+end;
+
+procedure TJlsBitWriter.PutOnes(ACount: Integer);
 var
-  NN: uint;
+  N: Integer;
 begin
-  if (n < 24) then
+  N := ACount;
+  while N >= 24 do
     begin
-      putbits((1 shl n) - 1, n);
-    end
-  else
+      PutBits($00FFFFFF, 24);
+      Dec(N, 24);
+    end;
+  if N > 0 then
+      PutBits((Cardinal(1) shl N) - 1, N);
+end;
+
+procedure TJlsBitWriter.PutZeros(ACount: Integer);
+var
+  N: Integer;
+begin
+  N := ACount;
+  while N >= 24 do
     begin
-      NN := n;
+      PutBits(0, 24);
+      Dec(N, 24);
+    end;
+  if N > 0 then
+      PutBits(0, N);
+end;
 
-      while (NN >= 24) do
-        begin
-          putbits((1 shl 24) - 1, 24);
-          NN := NN - 24;
-        end;
+procedure TJlsBitWriter.AlignForMarker;
+begin
+  { Pads the trailing partial byte with zero bits and pushes every pending bit
+    into the stream; afterwards the stream is byte aligned. }
+  FlushPending;
+  CheckBitAccounting;
 
-      if IsTrue(NN)
-      then
-          putbits((1 shl NN) - 1, NN);
+  if FLastWasFF then
+    begin
+      { The stream expects a seven-bit byte after the 0xFF; emit it as zeros. }
+      PutBits(0, 7);
+      FlushPending;
+    end;
+
+  FlushBuffer;
+  StartScan;
+end;
+
+procedure TJlsBitWriter.EndScan;
+begin
+  { Drain the register completely first: the tail of the last symbol may still
+    sit inside it (see FlushPending). }
+  FlushPending;
+
+  if FLastWasFF then
+    begin
+      { ISO/IEC 14495-1, A.1: an 0xFF must be followed by a byte whose most
+        significant bit is 0.  Pad the pending seven-bit byte with zeros. }
+      PutBits(0, (FFree - 1) mod 8);
+      FlushPending;
+    end;
+
+  CheckBitAccounting;
+  FlushBuffer;
+  StartScan;
+end;
+
+procedure TJlsBitWriter.WriteMarker(AMarker: Word);
+var
+  M: array [0 .. 1] of Byte;
+begin
+  AlignForMarker;
+  M[0] := Byte(AMarker shr 8);
+  M[1] := Byte(AMarker and $FF);
+  if FStream <> nil then
+      FStream.WriteBuffer(M[0], 2);
+  Inc(FBytesWritten, 2);
+end;
+
+{ TJlsBitReader }
+
+procedure TJlsBitReader.Attach(ABuffer: PByte; AStart, ASize: Integer);
+begin
+  FBuffer := ABuffer;
+  FStart := AStart;
+  FSize := ASize;
+  FPos := 0;
+  FCache := 0;
+  FValid := 0;
+  FBitsRead := 0;
+end;
+
+function TJlsBitReader.IsMarkerAt(Offset: Integer): Boolean;
+begin
+  Result := False;
+  if (Offset < 0) or (Offset >= FSize) then
+      Exit;
+  if FBuffer[FStart + Offset] <> $FF then
+      Exit;
+  if Offset + 1 >= FSize then
+      Exit(True); { truncated stream: treat the trailing 0xFF as the end }
+  Result := (FBuffer[FStart + Offset + 1] and $80) <> 0;
+end;
+
+{
+  Refills the bit cache.  A new byte is inserted directly below the still valid
+  bits and the valid bit count is advanced.  After an 0xFF byte only seven bits
+  count, because ISO/IEC 14495-1 A.1 reserves the next bit for marker detection:
+  the dropped bit is the least significant one of the 0xFF byte, which is always
+  set, so nothing is lost.
+
+  Filling stops at a marker prefix or at the end of the scan; a caller that
+  still needs bits after that gets a hard error instead of silent garbage.
+}
+procedure TJlsBitReader.Fill;
+var
+  B: Byte;
+begin
+  repeat
+    if FPos >= FSize then
+      begin
+        if FValid <= 0 then
+            JlsError('Unexpected end of entropy-coded data');
+        Exit;
+      end;
+
+    if IsMarkerAt(FPos) then
+      begin
+        if FValid <= 0 then
+            JlsError('Unexpected end of entropy-coded data');
+        Exit;
+      end;
+
+    B := FBuffer[FStart + FPos];
+    FCache := FCache or (UInt64(B) shl (MAX_READABLE_CACHE_BITS - FValid));
+    Inc(FValid, 8);
+    Inc(FPos);
+
+    if B = $FF then
+        Dec(FValid);
+  until FValid >= MAX_READABLE_CACHE_BITS;
+end;
+
+function TJlsBitReader.ReadBit: Integer;
+begin
+  if FValid <= 0 then
+    begin
+      Fill;
+      if FValid <= 0 then
+          JlsError('Unexpected end of entropy-coded data');
+    end;
+
+  Result := Integer(FCache shr (READ_CACHE_BITS - 1));
+  FCache := FCache shl 1;
+  Dec(FValid);
+  Inc(FBitsRead);
+end;
+
+function TJlsBitReader.ReadValue(ABitCount: Integer): Integer;
+begin
+  if ABitCount <= 0 then
+      Exit(0);
+
+  if FValid < ABitCount then
+    begin
+      Fill;
+      if FValid < ABitCount then
+          JlsError('Unexpected end of entropy-coded data');
+    end;
+
+  if ABitCount >= 32 then
+    begin
+      Result := Integer(FCache shr (READ_CACHE_BITS - 32));
+      FCache := 0;
+      FValid := 0;
+      Inc(FBitsRead, 32);
+      Exit;
+    end;
+
+  Result := Integer(FCache shr (READ_CACHE_BITS - ABitCount));
+  FCache := FCache shl ABitCount;
+  Dec(FValid, ABitCount);
+  Inc(FBitsRead, ABitCount);
+end;
+
+function TJlsBitReader.ReadUnaryCode: Integer;
+begin
+  Result := 0;
+  while ReadBit = 0 do
+      Inc(Result);
+end;
+
+function TJlsBitReader.AtMarker: Boolean;
+begin
+  if FValid > 0 then
+      Exit(False);
+  Result := IsMarkerAt(FPos);
+end;
+
+function TJlsBitReader.MarkerOffset: Integer;
+begin
+  Result := FStart + FPos;
+end;
+
+procedure TJlsBitReader.SkipPaddingAndGotoMarker;
+begin
+  { Remaining cached bits are padding of the finished scan. }
+  FCache := 0;
+  FValid := 0;
+
+  while FPos < FSize do
+    begin
+      if IsMarkerAt(FPos) then
+          Break;
+      Inc(FPos);
     end;
 end;
 
-procedure TJLSBitIO.put_zeros(n: Int);
+function TJlsBitReader.ConsumeRestartMarker(AExpectedMarker: Integer): Boolean;
+var
+  B: Byte;
 begin
-  Bits := Bits - n;
-  while (Bits <= 24) do
-    begin
-      if (FP >= BufSize) then
-        begin
-          FOutputStream.write(buff^[0], FP);
-          FP := 0;
-        end;
+  Result := False;
+  SkipPaddingAndGotoMarker;
 
-      buff^[FP] := shr_c(reg, 24);
-      inc(FP);
-      reg := reg shl 8;
-      Bits := Bits + 8;
-    end;
+  if FPos >= FSize then
+      Exit;
+  if FBuffer[FStart + FPos] <> $FF then
+      Exit;
+
+  Inc(FPos);
+  { T.81, B.1.1.2: 0xFF fill bytes may precede the marker code. }
+  while (FPos < FSize) and (FBuffer[FStart + FPos] = $FF) do
+      Inc(FPos);
+  if FPos >= FSize then
+      Exit;
+
+  B := FBuffer[FStart + FPos];
+  Inc(FPos);
+  { AExpectedMarker is the full 16 bit marker (0xFFDx); the byte just consumed
+    is its marker code. }
+  Result := B = Byte(AExpectedMarker and $FF);
+
+  FCache := 0;
+  FValid := 0;
 end;
 
 end.

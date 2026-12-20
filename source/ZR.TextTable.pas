@@ -1,5 +1,5 @@
 { ****************************************************************************** }
-{ * Transform TextTable for zTranslate                                         * }
+{ * TextTable for zTranslate                                                   * }
 { ****************************************************************************** }
 
 unit ZR.TextTable;
@@ -9,8 +9,7 @@ unit ZR.TextTable;
 
 interface
 
-uses SysUtils, ZR.Core, ZR.DFE, ZR.ListEngine, ZR.UnicodeMixedLib,
-  ZR.MemoryStream, ZR.Parsing, ZR.PascalStrings, ZR.UPascalStrings;
+uses SysUtils, ZR.Core, ZR.DFE, ZR.ListEngine, ZR.UnicodeMixedLib, ZR.MemoryStream, ZR.Parsing, ZR.PascalStrings, ZR.UPascalStrings;
 
 type
   TTranlateStyle = (tsPascalText, tsPascalComment, tsCText, tsCComment, tsNormalText, tsDFMText);

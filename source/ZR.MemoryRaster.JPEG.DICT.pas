@@ -7,6 +7,8 @@ unit ZR.MemoryRaster.JPEG.DICT;
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
 
+{$R-}
+
 interface
 
 uses ZR.MemoryRaster.JPEG.Type_LIB;
@@ -143,6 +145,9 @@ procedure InverseDCTIntAccurate1x1(const Coef: TCoefBlock; out Sample: TSampleBl
 
 implementation
 
+uses
+  Math;
+
 const
   // For AA&N IDCT method, multipliers are equal to quantization
   // coefficients scaled by scalefactor[row]*scalefactor[col], where
@@ -217,6 +222,22 @@ const
   FIX_2_562915447AI = Round(cIAccConstScale * 2.562915447);
   FIX_3_072711026AI = Round(cIAccConstScale * 3.072711026);
 
+// Local helper functions for accurate DCT
+function DescaleMin(x: Integer): Integer; inline;
+begin
+  Result := x div (1 shl (cConstBits - cPass1Bits));
+end;
+
+function DescalePlus(x: Integer): Integer; inline;
+begin
+  Result := x div (1 shl (cConstBits + cPass1Bits));
+end;
+
+function DescalePass(x: Integer): Integer; inline;
+begin
+  Result := x div (1 shl cPass1Bits);
+end;
+
 procedure TJpegDCT.BuildQuantTableFrom(Table_: TQuantizationTable);
 // we must use the inverse zig-zag
 var
@@ -246,6 +267,26 @@ begin
     end;
 end;
 
+// Builds a 32 bit reciprocal so that the quantizer can replace a variable
+// "CVal div QVal" by a multiply and a shift.
+//
+// Why this is exact: with m = ceil(2^32 / d) and e = m*d - 2^32 (0 <= e < d), an
+// input x yields floor(x*m / 2^32) = floor(x/d) as long as x*e <= 2^32.  The
+// quantizer only divides values that are already >= d, they come from a 16 bit
+// signed coefficient block (|x| <= 32768) and d <= 255*8 = 2040, therefore
+// x*e <= 32768*2039 = 66'813'952 which is far below 2^32.  The reciprocal is
+// thus bit exact over the whole reachable input range, not merely "close enough".
+function MakeDivRecip(D: Cardinal): UInt64; inline;
+begin
+  Result := (((UInt64(1) shl 32) + D) - 1) div D;
+end;
+
+// Exact unsigned division by a precomputed reciprocal (see MakeDivRecip).
+function DivRecip(X: Cardinal; Recip: UInt64): Cardinal; inline;
+begin
+  Result := Cardinal((UInt64(X) * Recip) shr 32);
+end;
+
 procedure TJpegFDCT.PerformFDCT(Table_: TQuantizationTable);
 var
   i, j, k: Integer;
@@ -254,6 +295,9 @@ var
   Work: TIntArray64;
   FFDctMethod: TFDCTMethod;
   CVal, QVal: SmallInt;
+  // Reciprocals of the 64 quantizers; computed once per component instead of
+  // executing 64 hardware divisions for every 8x8 block.
+  QRecip: array [0 .. 63] of UInt64;
 begin
   // Quantization coefficients, unzigzagged
   for i := 0 to 63 do
@@ -261,6 +305,10 @@ begin
     // are multiplied by 8 (shl 3) versus what they should be according
     // to theoretical DCT.
       FQuant[cJpegInverseZigZag8x8[i]] := Table_.FQuant[i] * 8;
+
+  // Precompute the exact reciprocals once for the whole component.
+  for k := 0 to 63 do
+      QRecip[k] := MakeDivRecip(Cardinal(FQuant[k]));
 
   // Forward DCT method (we always use this one)
   FFDctMethod := ForwardDCTIntAccurate8x8;
@@ -284,7 +332,7 @@ begin
                   CVal := -CVal;
                   inc(CVal, QVal shr 1); // rounding
                   if CVal >= QVal then
-                      CVal := -(CVal div QVal)
+                      CVal := -SmallInt(DivRecip(Cardinal(CVal), QRecip[k]))
                   else
                       CVal := 0;
                 end
@@ -292,7 +340,7 @@ begin
                 begin
                   inc(CVal, QVal shr 1); // rounding
                   if CVal >= QVal then
-                      CVal := CVal div QVal
+                      CVal := SmallInt(DivRecip(Cardinal(CVal), QRecip[k]))
                   else
                       CVal := 0;
                 end;
@@ -345,7 +393,10 @@ begin
 end;
 
 // integer multiply with shift arithmetic right
-function MultiplyF(A, B: Integer): Integer;
+// Kept "inline": the 8x8 inverse DCT calls this 96 times per block (8 columns and
+// 8 rows x 6 butterflies), so an out-of-line call would cost more than the
+// multiply it performs.  FPC never inlines without the directive.
+function MultiplyF(A, B: Integer): Integer; inline;
 begin
   // Delphi seems to convert the "div" here to SAR just fine (DXE10.3), so we
   // don't use ASM but plain pascal
@@ -355,7 +406,7 @@ end;
 // Descale and range limit to byte domain. We shift right over
 // 13 bits: 10 bits to remove precision, and 3 bits to get rid of the additional
 // factor 8 introducted by the IDCT transform.
-function RangeLimitF(A: Integer): Integer;
+function RangeLimitF(A: Integer): Integer; inline;
 begin
   // Delphi seems to convert the "div" here to SAR just fine (DXE10.3), so we
   // don't use ASM but plain pascal
@@ -585,31 +636,8 @@ var
   w0, w1, w2, w3, w4, w5, w6, w7: PInteger;
   z1, z2, z3, z4, z5, z10, z11, z12, z13: Integer;
   tmp0, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp10, tmp11, tmp12, tmp13: Integer;
-
-  // local
-  function DescaleMin(x: Integer): Integer;
-  begin
-    // Delphi seems to convert the "div" here to SAR just fine (D7), so we
-    // don't use ASM but plain pascal
-    Result := x div (1 shl (cConstBits - cPass1Bits));
-  end;
-
-  function DescalePlus(x: Integer): Integer;
-  begin
-    // Delphi seems to convert the "div" here to SAR just fine (D7), so we
-    // don't use ASM but plain pascal
-    Result := x div (1 shl (cConstBits + cPass1Bits));
-  end;
-
-  function DescalePass(x: Integer): Integer;
-  begin
-    // Delphi seems to convert the "div" here to SAR just fine (D7), so we
-    // don't use ASM but plain pascal
-    Result := x div (1 shl cPass1Bits);
-  end;
-
-// main
 begin
+
   // Pass 1: process rows.
   // Note results are scaled up by sqrt(8) compared to a true DCT;
   // furthermore, we scale the results by 2**PASS1_BITS.
@@ -796,10 +824,13 @@ begin
       inc(w6);
       inc(w7);
     end;
+
 end;
 
 // integer multiply with shift arithmetic right
-function MultiplyA(A, B: Integer): Integer;
+// "inline" matters here: the accurate 8x8 transforms issue 48..96 of these per
+// block, so an out-of-line call costs more than the arithmetic it performs.
+function MultiplyA(A, B: Integer): Integer; inline;
 begin
   // Delphi seems to convert the "div" here to SAR just fine (D7), so we
   // don't use ASM but plain pascal
@@ -809,7 +840,7 @@ end;
 // Descale and range limit to byte domain. We shift right over
 // 12 bits: 9 bits to remove precision, and 3 bits to get rid of the additional
 // factor 8 introducted by the IDCT transform.
-function RangeLimitA(A: Integer): Integer;
+function RangeLimitA(A: Integer): Integer; inline;
 begin
   // Delphi seems to convert the "div" here to SAR just fine (D7), so we
   // don't use ASM but plain pascal

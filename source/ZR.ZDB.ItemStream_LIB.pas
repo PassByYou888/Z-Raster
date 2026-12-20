@@ -1,7 +1,44 @@
-{ ****************************************************************************** }
-{ * item mapping as Stream                                                     * }
-{ ****************************************************************************** }
-
+﻿{ *
+  * Z.ZDB.ItemStream_LIB �C Stream Interface for ZDB Items
+  *
+  * This unit provides a TStream descendant (TItemStream) that maps a ZDB Item
+  * (file-like object) to a standard Pascal stream interface. It allows reading,
+  * writing, seeking, and copying operations on ZDB items using familiar stream
+  * methods, making it easy to integrate with existing code that expects TStream.
+  *
+  * Architecture:
+  *   - TItemStream wraps a TObjectDataManager instance and a TItemHandle.
+  *     It delegates all I/O operations to the underlying ZDB engine via the
+  *     TObjectDataManager methods (ItemRead, ItemWrite, ItemSeek, etc.).
+  *   - The stream can be constructed from a database path/item name, an existing
+  *     item handle, or an item header position. It can optionally manage the
+  *     handle's lifetime (AutoFreeHnd).
+  *   - Helper methods are provided for TMS64 and TMem64 to load/save their
+  *     content directly to/from a ZDB item, simplifying data exchange.
+  *
+  * Dependencies:
+  *   - Z.ZDB (TObjectDataManager, TItemHandle)
+  *   - Z.ZDB.ObjectData_LIB (low-level record types)
+  *   - Z.MemoryStream (TMS64, TMem64)
+  *   - Z.Core (TCore_Stream, TCore_FileStream, etc.)
+  *
+  * Use Cases:
+  *   - Reading/writing large binary data stored as ZDB items.
+  *   - Treating a ZDB item as a file for serialization/deserialization.
+  *   - Streaming data between ZDB and other streams (e.g., file, memory).
+  *
+  * Historical Context:
+  *   This unit belongs to the legacy ZDB stack, which organizes data as
+  *   hierarchical fields and items. It provides a convenient stream wrapper
+  *   but is based on the same linked-list block traversal as the underlying
+  *   engine. For modern high-performance applications, the ZDB2 family
+  *   (Z.ZDB2, Z.ZDB2.Thread, etc.) is recommended, as it offers block-oriented
+  *   storage, parallel I/O, and advanced features better suited for large-scale
+  *   and HPC scenarios.
+  *
+  * This unit is stable and remains useful for legacy systems and moderate-sized
+  * data, but new projects should consider ZDB2 for future-proof performance.
+  * }
 unit ZR.ZDB.ItemStream_LIB;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -13,54 +50,82 @@ uses SysUtils, ZR.Core, Classes, ZR.UnicodeMixedLib, ZR.ZDB.ObjectData_LIB, ZR.Z
   ZR.PascalStrings, ZR.UPascalStrings;
 
 type
+  // TItemStream �C a stream class that maps a ZDB item (file) to a TCore_Stream.
+  // It allows reading, writing, and seeking on the item's data using standard stream methods.
   TItemStream = class(TCore_Stream)
   private
-    DB_Engine: TObjectDataManager;
-    ItemHnd_Ptr: PItemHandle;
-    AutoFreeHnd: Boolean;
+    DB_Engine: TObjectDataManager; // Owning database manager �C set by constructor.
+    ItemHnd_Ptr: PItemHandle; // Pointer to the item handle (owned or external) �C set by constructor.
+    AutoFreeHnd: Boolean; // If True, frees the handle when stream is destroyed �C set by constructor.
   protected
-    function GetSize: Int64; override;
+    function GetSize: Int64; override; // Returns the total size of the item's data �C delegates to DB_Engine.ItemGetSize.
   public
+    // Constructor: opens or creates an item at the given DBPath/DBItem, stores the handle internally.
     constructor Create(eng_: TObjectDataManager; DBPath, DBItem: SystemString); overload;
+    // Constructor: uses an existing item handle (caller manages lifetime unless AutoFreeHnd set).
     constructor Create(eng_: TObjectDataManager; var ItemHnd: TItemHandle); overload;
+    // Constructor: opens an item by its header position (fast open).
     constructor Create(eng_: TObjectDataManager; const ItemHeaderPos: Int64); overload;
     destructor Destroy; override;
 
+    // Save the entire stream content to a file.
     procedure SaveToFile(fn: SystemString);
+    // Load the stream content from a file (overwrites existing data).
     procedure LoadFromFile(fn: SystemString);
 
+    // Read up to Count bytes into buffer, returns actual bytes read (64-bit version).
     function Read64(var buffer; Count: Int64): Int64;
+    // Read method override (32-bit version).
     function Read(var buffer; Count: longint): longint; override;
 
+    // Write Count bytes from buffer, returns actual bytes written (64-bit).
     function Write64(const buffer; Count: Int64): Int64;
+    // Write method override (32-bit).
     function Write(const buffer; Count: longint): longint; override;
 
+    // Seek to a position (32-bit offset, legacy).
     function Seek(Offset: longint; origin: Word): longint; overload; override;
+    // Seek to a position (64-bit offset, new style).
     function Seek(const Offset: Int64; origin: TSeekOrigin): Int64; overload; override;
 
+    // Copy from Source stream to this stream (64-bit count, optimized).
     function CopyFrom64(const Source: TCore_Stream; Count: Int64): Int64;
 
+    // Shortcuts: seek to beginning or end.
     procedure SeekStart;
     procedure SeekLast;
+
+    // Update the item's metadata (e.g., modification time) to reflect changes.
     function UpdateHandle: Boolean;
+    // Close the item handle (releases resources).
     function CloseHandle: Boolean;
+
+    // Read-only access to the item handle pointer.
     property Hnd: PItemHandle read ItemHnd_Ptr;
   end;
 
+  // Helper for TMS64 (memory stream) to load/save directly from/to a ZDB item.
   TMS64_Helper__ = class helper for TMS64
   public
+    // Loads the content of a ZDB item (specified by path) into this memory stream.
     procedure LoadFrom_ZDB_File(eng_: TObjectDataManager; FileName: SystemString);
+    // Saves the content of this memory stream to a ZDB item (creates or overwrites).
     procedure SaveTo_ZDB_File(eng_: TObjectDataManager; FileName: SystemString);
   end;
 
+  // Helper for TMem64 (memory buffer) to load/save directly from/to a ZDB item.
   TMem64_Helper__ = class helper for TMem64
   public
+    // Loads the content of a ZDB item into this memory buffer.
     procedure LoadFrom_ZDB_File(eng_: TObjectDataManager; FileName: SystemString);
+    // Saves the content of this memory buffer to a ZDB item.
     procedure SaveTo_ZDB_File(eng_: TObjectDataManager; FileName: SystemString);
   end;
 
+  // Helper for TCore_Stream that adds a 64-bit CopyFrom method.
   TCore_Stream_Helper__ = class helper for TCore_Stream
   public
+    // Copies Count bytes from Source to this stream, handling large sizes (64-bit).
     function Helper_CopyFrom64__(const Source: TCore_Stream; Count: Int64): Int64;
   end;
 

@@ -1,6 +1,70 @@
-{ ****************************************************************************** }
-{ * solved for discontinuous space.                                            * }
-{ ****************************************************************************** }
+﻿{ ******************************************************************************
+  * Z.FragmentBuffer – Discontinuous Space Buffer Manager
+  *
+  * This unit implements a fragment‑based buffer management system for handling
+  * data stored in non‑contiguous blocks. It allows arbitrary‑position writes
+  * and reads, automatically merges overlapping fragments, and provides
+  * efficient lookups via a span‑based hash index.
+  *
+  * ===========================================================================
+  * Core components
+  * ===========================================================================
+  *   – TPart_Data             – a single contiguous data fragment
+  *   – TPart_Buffer_Tool      – sorted list of fragments
+  *   – TFragment_Space_Tool   – main fragment manager with span hashing
+  *   – TSafe_Flush_Stream     – file stream with crash‑recovery via history
+  *   – TFragment_Space_Tool_History – collection of snapshots for recovery
+  *
+  * ===========================================================================
+  * Key features
+  * ===========================================================================
+  *   – Fragmented storage      – data is held in non‑contiguous blocks.
+  *   – Automatic merging       – overlapping writes coalesce fragments.
+  *   – Span‑based indexing     – fast overlap detection via hash table.
+  *   – Optional read caching   – read data can be written back to the buffer.
+  *   – Serialisation           – save/load with MD5 integrity checks.
+  *   – Safe file flushing      – each flush creates a recovery snapshot.
+  *
+  * ===========================================================================
+  * Typical usage (in‑memory fragment buffer)
+  * ===========================================================================
+  *   var
+  *     FST: TFragment_Space_Tool;
+  *     data: TBytes;
+  *   begin
+  *     FST := TFragment_Space_Tool.Create;
+  *     FST.Space_Span := 1024;              // hash span granularity
+  *
+  *     // Write data at position 100
+  *     FST.Write_Buffer(100, @data[0], Length(data));
+  *
+  *     // Read data back from position 100
+  *     if FST.Read_Buffer(100, @buffer[0], 128) then ...
+  *
+  *     // Persist to stream
+  *     FST.Save_To_Stream(MyStream);
+  *   end;
+  *
+  * ===========================================================================
+  * Typical usage (safe file stream with crash recovery)
+  * ===========================================================================
+  *   var
+  *     FS: TSafe_Flush_Stream;
+  *   begin
+  *     // Create or open a file with recovery enabled
+  *     FS := TSafe_Flush_Stream.Create('data.bin', False, True, True);
+  *     FS.Fragment_Space_Span := 4096;
+  *     FS.Max_Flush_History_Num := 5;        // keep 5 recovery snapshots
+  *
+  *     // Write buffered data
+  *     FS.Write(data[0], Length(data));
+  *
+  *     // Commit to disk and create a history snapshot
+  *     FS.Flush;
+  *
+  *     FS.Free;
+  *   end;
+  ****************************************************************************** }
 unit ZR.FragmentBuffer;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -20,156 +84,450 @@ uses
   ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.MemoryStream;
 
 type
+  { Forward declarations for mutually dependent types. }
   TPart_Data = class;
   TFragment_Space_Tool = class;
 
+  { ----------------------------------------------------------------------------
+    TPart_Buffer_Tool_ – alias for a TBigList that stores TPart_Data instances.
+    This is the underlying collection type for fragment lists.
+  }
   TPart_Buffer_Tool_ = TZR_BL<TPart_Data>;
 
+  { ----------------------------------------------------------------------------
+    TPart_Data – a single contiguous data block within the fragment space.
+
+    Each fragment stores its starting offset (bPos), its data in a TMem64
+    stream, and its size. It also holds a pointer back to its owning queue
+    node for efficient removal.
+  }
   TPart_Data = class(TCore_Object_Intermediate)
   public
+    { Owner_Buffer points to the queue node that owns this fragment.
+      Used internally for list management. }
     Owner_Buffer: TPart_Buffer_Tool_.PQueueStruct;
+
+    { bPos is the starting byte offset of this fragment in the logical space. }
     bPos: Int64;
+
+    { Memory holds the actual data bytes for this fragment. }
     Memory: TMem64;
+
+    { Size is the length of the data in bytes. }
     Size: Int64;
+
     constructor Create;
     destructor Destroy; override;
+
+    { * Returns the exclusive end position (bPos + Size). }
     function ePos(): Int64;
+
+    { * Checks if this fragment overlaps with the interval [b, e). }
     function IsOverlap(b, e: Int64): Boolean;
+
+    { * Copies data from this fragment into the target buffer.
+      * The target buffer is assumed to be positioned at logical position b
+      * with length buff_size. The copy is clipped to the fragment's range.
+      * @param b          the logical start position of the target buffer
+      * @param buff_size  length of the target buffer in bytes
+      * @param p          destination pointer to write the data to
+    }
     procedure Copy_To_Ptr(b, buff_size: Int64; p: Pointer);
   end;
 
+  { ----------------------------------------------------------------------------
+    TPart_Buffer_Tool – a fragment list with sorting and extraction.
+
+    This class manages a collection of TPart_Data fragments. It provides
+    sorting by position and the ability to extract all fragment data into a
+    contiguous memory block. It is owned by a TFragment_Space_Tool.
+  }
   TPart_Buffer_Tool = class(TPart_Buffer_Tool_)
   private
+    { * Sorting comparator: orders fragments by bPos, then by Size. }
     function Do_Sort_bPos(var L, R: TPart_Data): Integer;
   public
+    { Owner is a back‑reference to the fragment space tool that owns this list. }
     Owner: TFragment_Space_Tool;
+
     constructor Create(Owner_: TFragment_Space_Tool);
     destructor Destroy; override;
+
+    { * Sorts the fragments by their starting position (bPos). }
     procedure Sort;
+
+    { * Extracts all fragment data into a contiguous TMem64 starting at Mem_Pos.
+      * The resulting memory stream contains merged data from all fragments,
+      * with the first fragment's bPos as the logical base offset.
+      * @param Memory   target TMem64 to receive the extracted data
+      * @param Mem_Pos  starting position within the target memory stream
+    }
     procedure Extract_To_Mem(Memory: TMem64; Mem_Pos: Int64);
   end;
 
+  { ----------------------------------------------------------------------------
+    TOn_Get_Fragment – callback for retrieving missing data during a read.
+
+    When reading a range that is not fully present in the fragment buffer,
+    this callback is invoked to supply the missing data. The handler should
+    fill buff_ with Size_ bytes starting at Position_.
+    @param Sender     the fragment space tool that triggered the callback
+    @param Position_  logical start offset of the missing data
+    @param buff_      pointer to the buffer to fill
+    @param Size_      number of bytes to read
+    @param successed  set to True if the data was successfully retrieved
+  }
   TOn_Get_Fragment = procedure(Sender: TFragment_Space_Tool; Position_: Int64; buff_: Pointer; Size_: Int64; var successed: Boolean) of object;
 
+  { ----------------------------------------------------------------------------
+    TFragment_Space_Tool – main fragmented buffer manager.
+
+    This class maintains a set of non‑overlapping data fragments. It supports:
+    - writing data at arbitrary positions (merging overlapping fragments)
+    - reading data with optional caching
+    - fast overlap detection via a span‑based hash table
+    - serialisation to/from streams with MD5 integrity checks
+
+    The span hash table (FSpace_Span_Tool) maps logical positions to a boolean
+    indicating whether that span has cached data, enabling O(1) lookups for
+    potential overlaps before performing a linear scan.
+
+    @Example:
+    var FST: TFragment_Space_Tool;
+    FST := TFragment_Space_Tool.Create;
+    FST.Space_Span := 4096; // 4KB span granularity
+    FST.Write_Buffer(0, @MyData, 1024);
+    if FST.Read_Buffer(0, @Buffer, 1024) then ...
+  }
   TFragment_Space_Tool = class(TCore_Object_Intermediate)
   private type
+    { TSpace_Span_Tool is a hash map mapping the base position of each span
+      (multiple of FSpace_Span) to a boolean indicating whether that span
+      contains any cached data. }
     TSpace_Span_Tool = TBig_Hash_Pair_Pool<Int64, Boolean>;
 
+    { TFragment_Space_Stream_Head is the header structure used when saving
+      the fragment set to a stream. It stores version, timestamp, MD5, and
+      fragment count. }
     TFragment_Space_Stream_Head = packed record
-      Edition: Byte;
-      TimeTick: TDateTime;
-      MD5: TMD5;
-      Num: Int64;
+      Edition: Byte; // format version (currently 1)
+      TimeTick: TDateTime; // timestamp of the save operation
+      MD5: TMD5; // MD5 checksum of the data section
+      Num: Int64; // number of fragments
     end;
   private
-    FSpace_Span_Tool: TSpace_Span_Tool;
-    FSpace_Span: Int64; // default 1024*1024
-    FBuffer: TPart_Buffer_Tool;
-    FRead_Buffer_Cache: Boolean;
-    FMin_Pos, FMax_Pos: Int64;
-    FFlushFileName: TPascalString;
-    FFLushTime: TDateTime;
-    FLoad_Error: Boolean;
-    FOn_Get_Fragment: TOn_Get_Fragment;
+    FSpace_Span_Tool: TSpace_Span_Tool; // hash table for span presence check
+    FSpace_Span: Int64; // granularity of span checking (default 1MB)
+    FBuffer: TPart_Buffer_Tool; // collection of fragments
+    FRead_Buffer_Cache: Boolean; // if True, reads also write back to buffer
+    FMin_Pos, FMax_Pos: Int64; // overall min and max position covered
+    FFlushFileName: TPascalString; // last file name used for flush/save
+    FFLushTime: TDateTime; // timestamp of the last flush
+    FLoad_Error: Boolean; // True if the last load failed (data corruption)
+    FOn_Get_Fragment: TOn_Get_Fragment; // callback for missing data on read
+
+    { * Called when a TPart_Data fragment is freed from FBuffer. }
     procedure DoFree(var Data: TPart_Data);
-    procedure Update_Space_Span(bPos, ePos: Int64; Is_Cache_: Boolean); // update hash span
-    function In_Space_Span(bPos, ePos: Int64): Boolean; // fast check hash span
+
+    { * Updates the span hash table for the given interval.
+      * Marks all spans within [bPos, ePos) as having cached data (or not).
+    }
+    procedure Update_Space_Span(bPos, ePos: Int64; Is_Cache_: Boolean);
+
+    { * Checks if any span within the interval is marked as cached.
+      * Returns True if at least one span has cached data.
+    }
+    function In_Space_Span(bPos, ePos: Int64): Boolean;
+
+    { * Quick check if the interval overlaps the overall min/max range.
+      * If not, there is definitely no overlap.
+    }
     function IsOverlap(b, e: Int64): Boolean;
+
+    { * Finds all fragments that overlap with the interval [bPos, bPos+Size).
+      * Returns nil if no overlap is found; otherwise returns a TPart_Buffer_Tool
+      * containing the overlapping fragments, sorted by position.
+    }
     function Found_Overlap(bPos, Size: Int64): TPart_Buffer_Tool;
+
+    { * Handles a write that overlaps existing fragments.
+      * Merges the new data with existing fragments, updating or replacing
+      * fragments as needed. Returns True if the write was processed.
+    }
     function Process_Overlap_Buffer(bPos: Int64; p: Pointer; Size: Int64): Boolean;
+
+    { * Internal read helper: invokes On_Get_Fragment if data is missing.
+      * Returns True if the data was successfully retrieved.
+    }
     function Get_Fragment(Position: Int64; buff: Pointer; Size: Int64): Boolean;
   public
     constructor Create;
     destructor Destroy; override;
+
+    { * Clears all fragments and span data, resetting the tool to empty. }
     procedure Clear;
+
+    { * Writes data at the specified logical position.
+      * If the write overlaps existing fragments, the overlapping portions are
+      * overwritten and fragments are merged as needed.
+      * @param bPos  logical start position
+      * @param p     pointer to the data to write
+      * @param Size  number of bytes to write
+    }
     procedure Write_Buffer(bPos: Int64; p: Pointer; Size: Int64);
+
+    { * Enables or disables read caching. When enabled, Read_Buffer will also
+      * write the read data back into the fragment buffer for future accesses.
+      * Default is False.
+    }
     property Read_Buffer_Cache: Boolean read FRead_Buffer_Cache write FRead_Buffer_Cache;
+
+    { * Reads data from the fragment buffer at the given position.
+      * If the data is not fully present, On_Get_Fragment is invoked to retrieve
+      * the missing portion. Returns True on success.
+      * @param bPos  logical start position
+      * @param p     destination pointer
+      * @param Size  number of bytes to read
+    }
     function Read_Buffer(bPos: Int64; p: Pointer; Size: Int64): Boolean;
+
+    { * Writes all fragments to the stream in order (by position) and then
+      * clears the buffer. This is a destructive operation: after this call,
+      * the buffer is empty and the data is in the stream.
+    }
     procedure Flush_To_Stream_And_Clear_Buffer(stream: TCore_Stream);
+
+    { * Returns the last file name used for flush or save operations. }
     property FlushFileName: TPascalString read FFlushFileName;
+
+    { * Returns the timestamp of the last flush operation. }
     property FLushTime: TDateTime read FFLushTime;
+
+    { * Saves the entire fragment set to a stream.
+      * The output includes a header with version, timestamp, MD5 checksum,
+      * and all fragment data. The MD5 covers the data section for integrity.
+    }
     procedure Save_To_Stream(stream: TCore_Stream);
+
+    { * Saves the fragment set to a file. Equivalent to opening the file
+      * and calling Save_To_Stream.
+    }
     procedure Save_To_File(FileName_: TPascalString);
+
+    { * Loads the fragment set from a stream.
+      * Verifies the MD5 checksum to detect corruption. Returns True on success.
+      * Sets Load_Error to True on failure.
+    }
     function Load_From_Stream(stream: TCore_Stream): Boolean;
+
+    { * Loads the fragment set from a file. Returns True on success. }
     function Load_From_File(FileName_: TPascalString): Boolean;
+
+    { * Indicates whether the last load operation failed (data corrupt). }
     property Load_Error: Boolean read FLoad_Error;
+
+    { * Sorts the fragments by starting position. }
     procedure Sort;
+
+    { * Returns the number of fragments currently stored. }
     function Num: NativeInt;
+
+    { * Returns the total memory occupied by all fragments (sum of sizes). }
     function Fragment_Memory: Int64;
+
+    { * Returns an iterator for forward traversal of all fragments. }
     function Repeat_: TPart_Buffer_Tool_.TRepeat___;
+
+    { * Returns the internal fragment list. }
     property Buffer: TPart_Buffer_Tool read FBuffer;
-    property Space_Span: Int64 read FSpace_Span write FSpace_Span; // default 1024*1024
+
+    { * The granularity of the span hash check. Smaller values increase
+      * the accuracy of overlap detection but use more hash memory.
+      * Default is 1,048,576 bytes (1 MB).
+    }
+    property Space_Span: Int64 read FSpace_Span write FSpace_Span;
+
+    { * Callback for retrieving missing data during reads. }
     property On_Get_Fragment: TOn_Get_Fragment read FOn_Get_Fragment write FOn_Get_Fragment;
   end;
 
+  { ----------------------------------------------------------------------------
+    TFragment_Space_Tool_Test – helper class for testing the fragment buffer.
+
+    It creates a mirror memory stream and provides a Do_Get_Fragment callback
+    that reads from the mirror, allowing verification of read/write correctness.
+  }
   TFragment_Space_Tool_Test = class(TCore_Object_Intermediate)
   public
-    tool: TFragment_Space_Tool;
-    mirror: TMem64;
+    tool: TFragment_Space_Tool; // the fragment tool being tested
+    mirror: TMem64; // reference data stored contiguously
+
     constructor Create;
     destructor Destroy; override;
+
+    { * Implements On_Get_Fragment: copies data from the mirror stream.
+      * @param Sender     the fragment space tool
+      * @param Position_  logical position to read from
+      * @param buff_      destination buffer
+      * @param Size_      number of bytes to read
+      * @param successed  set to True if the data was available
+    }
     procedure Do_Get_Fragment(Sender: TFragment_Space_Tool; Position_: Int64; buff_: Pointer; Size_: Int64; var successed: Boolean);
+
+    { * Runs the complete test suite for TFragment_Space_Tool. }
     class procedure Test();
   end;
 
+  { ----------------------------------------------------------------------------
+    TFragment_Space_Tool_History_ – alias for a TBig_Object_List that stores
+    TFragment_Space_Tool instances, used for managing multiple snapshots.
+  }
   TFragment_Space_Tool_History_ = TBig_Object_List<TFragment_Space_Tool>;
 
+  { ----------------------------------------------------------------------------
+    TFragment_Space_Tool_History – collection of fragment space snapshots.
+
+    This class manages history entries, typically used by TSafe_Flush_Stream
+    for recovery. It provides sorting by flush time.
+  }
   TFragment_Space_Tool_History = class(TFragment_Space_Tool_History_)
   private
+    { * Sorting comparator: orders history entries by flush time (ascending). }
     function do_sort(var L, R: TFragment_Space_Tool): Integer;
   public
+    { * Sorts the history entries by their flush time. }
     procedure Sort();
   end;
 
+  { ----------------------------------------------------------------------------
+    TSafe_Flush_Restore_Mode – recovery mode when opening a safe flush stream.
+
+    - sfLastHistory  : restore only the most recent history snapshot.
+    - sfAllHistory   : apply all history snapshots sequentially.
+    - sfIgnore       : ignore history and start fresh.
+  }
   TSafe_Flush_Restore_Mode = (sfLastHistory, sfAllHistory, sfIgnore);
 
+  { ----------------------------------------------------------------------------
+    TSafe_Flush_Stream – file stream with buffered writes and crash recovery.
+
+    This stream buffers writes in a TFragment_Space_Tool. When Flush() is called,
+    the buffered data is written to the underlying file and a history snapshot
+    (with a .~SafeFlush suffix) is created. If a crash occurs during flush,
+    the history can be used to recover the data on next open.
+
+    The stream is thread‑safe via an internal critical section. It supports
+    both read and write operations, with reads checking the buffer first.
+
+    @Example:
+    var FS: TSafe_Flush_Stream;
+    FS := TSafe_Flush_Stream.Create('myfile.dat', False, True);
+    FS.Write(Buffer, Size);
+    FS.Flush; // commits to disk and creates recovery snapshot
+  }
   TSafe_Flush_Stream = class(TCore_Stream)
   private
-    FCritical: TCritical;
-    FFileName: TPascalString;
-    FIsNew: Boolean;
-    FIsWrite: Boolean;
-    FWait_Hardware: Boolean;
-    Source_IO: TCore_Stream;
-    FFlush_Num: Int64;
-    FMax_Flush_History_Num: Int64;
-    FHistory: TFragment_Space_Tool_History;
-    FFragment_Space: TFragment_Space_Tool;
-    FFragment_Space_Span: Int64;
-    FFragment_Space_Read_Buffer_Cache: Boolean;
+    FCritical: TCritical; // protects internal state
+    FFileName: TPascalString; // underlying file path
+    FIsNew: Boolean; // True if file was created new
+    FIsWrite: Boolean; // True if writable
+    FWait_Hardware: Boolean; // if True, flush file buffers to disk
+    Source_IO: TCore_Stream; // the actual file stream
+    FFlush_Num: Int64; // counter for history file naming
+    FMax_Flush_History_Num: Int64; // maximum snapshots to keep
+    FHistory: TFragment_Space_Tool_History; // collection of recovery snapshots
+    FFragment_Space: TFragment_Space_Tool; // fragment buffer for writes
+    FFragment_Space_Span: Int64; // span size for fragment space
+    FFragment_Space_Read_Buffer_Cache: Boolean; // read caching flag
+
+    { * Callback for On_Get_Fragment: reads from the underlying file. }
     procedure Do_Get_Fragment(Sender: TFragment_Space_Tool; Position_: Int64; buff_: Pointer; Size_: Int64; var successed: Boolean);
-    procedure Fixed_From_Last_Flush_History; // restore last history
-    procedure Fixed_From_Sequence_Flush_History; // restore sequence history
+
+    { * Restores from the last history snapshot only. }
+    procedure Fixed_From_Last_Flush_History;
+
+    { * Restores from all history snapshots in sequence. }
+    procedure Fixed_From_Sequence_Flush_History;
+
   protected
+    { Overrides TStream.SetSize for 64‑bit and 32‑bit sizes. }
     procedure SetSize(const NewSize: Int64); overload; override;
     procedure SetSize(NewSize: longint); overload; override;
   public
+    { * Creates a safe flush stream.
+      * @param FileName_        file path
+      * @param IsNew_           if True, create a new file (overwrite)
+      * @param IsWrite_         if True, the stream is writable
+      * @param IsReliableFile_  if True, use TReliableFileStream for the file
+      * @param Wait_Hardware_   if True, flush OS buffers to disk
+      * @param RMode            recovery mode for existing history
+    }
     constructor Create(const FileName_: TPascalString; IsNew_, IsWrite_, IsReliableFile_, Wait_Hardware_: Boolean; RMode: TSafe_Flush_Restore_Mode); overload;
+
+    { * Simplified constructor: uses sfLastHistory recovery mode. }
     constructor Create(const FileName_: TPascalString; IsNew_, IsWrite_, IsReliableFile_: Boolean); overload;
+
+    { * Simplified constructor: uses sfLastHistory and no reliable file. }
     constructor Create(const FileName_: TPascalString; IsNew_, IsWrite_: Boolean); overload;
+
     destructor Destroy; override;
+
+    { * Returns True if the file was newly created. }
     property IsNew: Boolean read FIsNew;
+
+    { * Returns True if the stream is writable. }
     property IsWrite: Boolean read FIsWrite;
+
+    { * If True, flush file buffers to disk after each flush. }
     property Wait_Hardware: Boolean read FWait_Hardware write FWait_Hardware;
+
+    { * Returns True if the stream is read‑only. }
     function IsOnlyRead: Boolean;
+
+    { * Returns the underlying file name. }
     property FileName: TPascalString read FFileName;
+
+    { * Returns the internal fragment space tool for debugging/tuning. }
     property Fragment_Space: TFragment_Space_Tool read FFragment_Space;
+
+    { * Enables or disables read caching in the fragment space. }
     property Fragment_Space_Read_Buffer_Cache: Boolean read FFragment_Space_Read_Buffer_Cache write FFragment_Space_Read_Buffer_Cache;
+
+    { * Gets or sets the span size for the fragment space. }
     property Fragment_Space_Span: Int64 read FFragment_Space_Span write FFragment_Space_Span;
+
+    { * Returns the current flush counter (increments on each flush). }
     property Flush_Num: Int64 read FFlush_Num;
+
+    { * Maximum number of history snapshots to retain (older ones are deleted). }
     property Max_Flush_History_Num: Int64 read FMax_Flush_History_Num write FMax_Flush_History_Num;
+
+    { * Returns the history collection. }
     property History: TFragment_Space_Tool_History read FHistory;
+
+    { * Forces a flush of the fragment buffer to the file and creates a snapshot. }
     procedure Flush;
+
+    { * Writes data to the stream (buffered). }
     function Write(const Buffer; Count: longint): longint; override;
+
+    { * Reads data from the stream (checks fragment buffer first, then file). }
     function Read(var Buffer; Count: longint): longint; override;
+
+    { * Seeks to a position in the stream. }
     function Seek(const Offset: Int64; origin: TSeekOrigin): Int64; override;
 
+    { * Runs the unit test suite for TSafe_Flush_Stream. }
     class procedure Test();
   end;
 
+var
+  { diagnostic: number of TSafe_Flush_Stream.Flush calls that wrote a snapshot }
+  Safe_Flush_Write_Count: Int64;
+
 implementation
 
-uses ZR.Geometry2D, ZR.UnicodeMixedLib, ZR.Status;
+uses ZR.Int128, ZR.UnicodeMixedLib, ZR.Status;
 
 constructor TPart_Data.Create;
 begin
@@ -812,11 +1170,8 @@ begin
           Source_IO.Size := FHistory.Last^.Data.FMax_Pos;
       FHistory.Last^.Data.Flush_To_Stream_And_Clear_Buffer(Source_IO);
 
-{$IFDEF MSWINDOWS}
-      if FWait_Hardware then
-        if Source_IO is TCore_FileStream then
-            FlushFileBuffers(TCore_FileStream(Source_IO).Handle);
-{$ENDIF MSWINDOWS}
+    if FWait_Hardware then
+        umlStreamSyncHardware(Source_IO);
       with FHistory.Repeat_ do
         repeat
             Queue^.Data.Clear;
@@ -871,11 +1226,8 @@ begin
             end;
         until not Next;
 
-{$IFDEF MSWINDOWS}
-      if FWait_Hardware then
-        if Source_IO is TCore_FileStream then
-            FlushFileBuffers(TCore_FileStream(Source_IO).Handle);
-{$ENDIF MSWINDOWS}
+    if FWait_Hardware then
+        umlStreamSyncHardware(Source_IO);
       with FHistory.Repeat_ do
         repeat
             Queue^.Data.Clear;
@@ -904,7 +1256,7 @@ var
   mode_: Word;
 begin
   inherited Create;
-  FCritical := TCritical.Create;
+  FCritical := TCritical.Create('TSafe_Flush_Stream.FCritical');
 
   FFileName := FileName_;
   FIsNew := IsNew_;
@@ -983,6 +1335,7 @@ end;
 procedure TSafe_Flush_Stream.Flush;
 var
   bak_pos: Int64;
+  snap_name: TPascalString;
 begin
   if not FIsWrite then
       exit;
@@ -999,9 +1352,13 @@ begin
 
   FCritical.Lock;
   try
+    inc(Safe_Flush_Write_Count);
     // Save .~SafeFlush
     FFragment_Space.Sort();
-    FFragment_Space.Save_To_File(FFileName + PFormat('.~SafeFlush(%d)', [FFlush_Num]));
+    snap_name := FFileName + PFormat('.~SafeFlush(%d)', [FFlush_Num]);
+    FFragment_Space.Save_To_File(snap_name);
+    // snapshot must be durable before the main file is touched
+    umlFileSyncHardware(snap_name);
     inc(FFlush_Num);
 
     // write modifyciation
@@ -1012,11 +1369,8 @@ begin
     Source_IO.Position := bak_pos;
     FFragment_Space.Clear;
 
-{$IFDEF MSWINDOWS}
     if FWait_Hardware then
-      if Source_IO is TCore_FileStream then
-          FlushFileBuffers(TCore_FileStream(Source_IO).Handle);
-{$ENDIF MSWINDOWS}
+        umlStreamSyncHardware(Source_IO);
     // save to history
     FFragment_Space.On_Get_Fragment := nil;
     FHistory.Add(FFragment_Space);

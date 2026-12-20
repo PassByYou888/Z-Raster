@@ -8,11 +8,24 @@ unit ZR.GBKBig;
 
 interface
 
-uses ZR.Status, ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.MemoryStream, ZR.ListEngine, ZR.UnicodeMixedLib;
+uses ZR.Status, ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.MemoryStream, ZR.ListEngine, ZR.UnicodeMixedLib,
+  ZR.NLP.Tables;
 
+// Typed entry points.  These are what new projects should call: the analysis
+// histograms live in a TNLP_CountMap, so nothing on the hot path is boxed into
+// a Variant and a misspelt key cannot silently create a second table.
+//
+// BigKeyAnalysis_ : token -> occurrences over every bigKeyDict entry.
+// BigKeyValue_    : same histogram, restricted to the keys found in s.
+procedure BigKeyAnalysis_(const Analysis: TNLP_CountMap);
+function BigKeyValue_(const s: TUPascalString; const MatchSingleWord: Boolean; const Analysis: TNLP_CountMap): Integer;
+
+// Legacy overloads kept for projects written against Z.ListEngine.  They
+// convert the typed result at the boundary, so both APIs share one code path.
 procedure BigKeyAnalysis(const Analysis: THashVariantList);
-function BigKey(const s: TUPascalString; const MatchSingleWord: Boolean; const Unidentified, Completed: TListPascalString): Integer;
 function BigKeyValue(const s: TUPascalString; const MatchSingleWord: Boolean; const Analysis: THashVariantList): Integer;
+
+function BigKey(const s: TUPascalString; const MatchSingleWord: Boolean; const Unidentified, Completed: TListPascalString): Integer;
 function BigKeyWord(const s: TUPascalString; const MatchSingleWord: Boolean): TPascalString;
 
 function BigWord(const s: TUPascalString; const MatchSingleWord: Boolean; const Unidentified, Completed: TListPascalString): Integer; overload;
@@ -24,23 +37,41 @@ uses ZR.GBKMediaCenter, ZR.GBK, ZR.GBKVec;
 
 type
   TBigKeyAnalysis = class(TCore_Object_Intermediate)
-    output: THashVariantList;
+    output: TNLP_CountMap;
     procedure doProgress(Sender: THashStringList; Name: PSystemString; const v: SystemString);
   end;
 
 procedure TBigKeyAnalysis.doProgress(Sender: THashStringList; Name: PSystemString; const v: SystemString);
 begin
-  umlSeparatorText(v, output, ',;'#9);
+  // v is one dictionary entry's analysis text; ',;'#9 separates its fields.
+  NLP_SeparatorInto_(v, output, ',;'#9);
 end;
 
-procedure BigKeyAnalysis(const Analysis: THashVariantList);
+procedure BigKeyAnalysis_(const Analysis: TNLP_CountMap);
 var
   tmp: TBigKeyAnalysis;
 begin
+  if Analysis = nil then
+      exit;
   tmp := TBigKeyAnalysis.Create;
   tmp.output := Analysis;
   bigKeyDict.ProgressM(tmp.doProgress);
   DisposeObject(tmp);
+end;
+
+procedure BigKeyAnalysis(const Analysis: THashVariantList);
+var
+  typed: TNLP_CountMap;
+begin
+  if Analysis = nil then
+      exit;
+  typed := TNLP_CountMap.Create(NLP_HASH_WORD);
+  try
+    BigKeyAnalysis_(typed);
+    NLP_FlushToVariant_(typed, Analysis);
+  finally
+    DisposeObject(typed);
+  end;
 end;
 
 function BigKey(const s: TUPascalString; const MatchSingleWord: Boolean; const Unidentified, Completed: TListPascalString): Integer;
@@ -63,7 +94,7 @@ begin
           Successed := bigKeyDict.Exists(tmp);
           if Successed then
             begin
-              Completed.Add(tmp.Text);
+              Completed.Add(tmp);   // U -> byte container: keep the UTF-8 bytes, never route through .Text
               inc(Result);
               inc(i, j);
               Break;
@@ -88,20 +119,45 @@ begin
     end;
 end;
 
-function BigKeyValue(const s: TUPascalString; const MatchSingleWord: Boolean; const Analysis: THashVariantList): Integer;
+function BigKeyValue_(const s: TUPascalString; const MatchSingleWord: Boolean; const Analysis: TNLP_CountMap): Integer;
 var
   Unidentified: TListPascalString;
   Completed: TListPascalString;
   i: Integer;
 begin
+  Result := 0;
+  if Analysis = nil then
+      exit;
   Analysis.Clear;
   Unidentified := TListPascalString.Create;
   Completed := TListPascalString.Create;
-  Result := BigKey(s, MatchSingleWord, Unidentified, Completed);
-  if Result > 0 then
-    for i := 0 to Completed.Count - 1 do
-        umlSeparatorText(bigKeyDict.GetDefaultValue(Completed[i], ''), Analysis, ',;'#9);
-  DisposeObject([Unidentified, Completed]);
+  try
+    Result := BigKey(s, MatchSingleWord, Unidentified, Completed);
+    if Result > 0 then
+      for i := 0 to Completed.Count - 1 do
+          NLP_SeparatorInto_(bigKeyDict.GetDefaultValue(Completed[i], ''), Analysis, ',;'#9);
+  finally
+    DisposeObject([Unidentified, Completed]);
+  end;
+end;
+
+function BigKeyValue(const s: TUPascalString; const MatchSingleWord: Boolean; const Analysis: THashVariantList): Integer;
+var
+  typed: TNLP_CountMap;
+begin
+  Result := 0;
+  if Analysis = nil then
+      exit;
+  typed := TNLP_CountMap.Create(NLP_HASH_TAG);
+  try
+    Result := BigKeyValue_(s, MatchSingleWord, typed);
+    // BigKeyValue_ clears its table, so the legacy contract (the caller's table
+    // is emptied first) has to be replayed here before the flush accumulates.
+    Analysis.Clear;
+    NLP_FlushToVariant_(typed, Analysis);
+  finally
+    DisposeObject(typed);
+  end;
 end;
 
 function BigKeyWord(const s: TUPascalString; const MatchSingleWord: Boolean): TPascalString;
@@ -145,7 +201,7 @@ begin
           Successed := bigWordDict.Exists(tmp);
           if Successed then
             begin
-              Completed.Add(tmp.Text);
+              Completed.Add(tmp);   // U -> byte container: keep the UTF-8 bytes, never route through .Text
               inc(Result);
               inc(i, j);
               Break;

@@ -3031,6 +3031,12 @@ begin
     Info.height := AZR.height;
     Info.BitsPerSample := 8;
     Info.Components := 3;
+    { Full 8 bit range: the raster holds all 256 levels, so MAXVAL must be 255.
+      The thresholds below are the defaults for that range, which means no LSE
+      segment is written and the stream stays byte compatible with the reference
+      encoder.  The 3 component frames are coded line interleaved, matching the
+      RGBRGB layout produced by jls_RasterToRaw3. }
+    Info.Custom.MaxVal := 255;
     Info.Custom.t1 := 3;
     Info.Custom.t2 := 7;
     Info.Custom.t3 := 21;
@@ -3057,6 +3063,9 @@ begin
     Info.height := AZR.height;
     Info.BitsPerSample := 8;
     Info.Components := 1;
+    { Single component frames carry no colour, so MAXVAL is the plain 8 bit full
+      range and the defaults are used for the thresholds (no LSE segment). }
+    Info.Custom.MaxVal := 255;
     Info.Custom.t1 := 3;
     Info.Custom.t2 := 7;
     Info.Custom.t3 := 21;
@@ -3073,9 +3082,32 @@ procedure jls_RawToZR(const AStream: TMS64; var Info: TJlsParameters; const Outp
 var
   j, i: Integer;
   Src: PByte;
-  srcword: PWORD;
-  R, G, B, A: Byte;
+  SrcWord: PWord;
+  MaxSample: Integer;
+
+  { Maps a decoded high bit depth sample onto the 8 bit raster.
+
+    The 2017 port truncated a 10/12/15 bit Word to a Byte, which keeps only the
+    low eight bits of a sample and turns a smooth ramp into banding; it also read
+    16 bit grayscale as RGB565, which reinterprets the sample value as a packed
+    colour.  Both are silent data corruption, so the sample is scaled by the
+    declared maximum instead: the full dynamic range is preserved and the result
+    is still a faithful preview of the image. }
+  function SampleToByte(AValue: Word): Byte;
+  begin
+    if MaxSample <= 255 then
+        Result := Byte(AValue)
+    else
+        Result := Byte((Int64(AValue) * 255 + (MaxSample div 2)) div MaxSample);
+  end;
+
 begin
+  MaxSample := Info.Custom.MaxVal;
+  if MaxSample <= 0 then
+      MaxSample := (1 shl Info.BitsPerSample) - 1;
+  if MaxSample < 1 then
+      MaxSample := 255;
+
   case Info.Components of
     1: case Info.BitsPerSample of
         8:
@@ -3090,31 +3122,16 @@ begin
                   inc(Src);
                 end;
           end;
-        10, 12, 15:
+        10, 12, 15, 16:
           begin
             Output.SetSize(Info.width, Info.height);
-            srcword := AStream.Memory;
+            SrcWord := AStream.Memory;
 
             for j := 0 to Output.height - 1 do
               for i := 0 to Info.width - 1 do
                 begin
-                  Output.PixelGray[i, j] := srcword^;
-                  inc(srcword);
-                end;
-          end;
-        16:
-          begin
-            Output.SetSize(Info.width, Info.height);
-            srcword := AStream.Memory;
-
-            for j := 0 to Output.height - 1 do
-              for i := 0 to Info.width - 1 do
-                begin
-                  R := Word(((srcword^ and $F800) shr 8)); // to rgb888
-                  G := Word(((srcword^ and $07E0) shr 3));
-                  B := Word(((srcword^ and $001F) shl 3));
-                  Output.PixelGray[i, j] := ((R shl 1) + (G shl 2) + G + B) shr 3;
-                  inc(srcword);
+                  Output.PixelGray[i, j] := SampleToByte(SrcWord^);
+                  inc(SrcWord);
                 end;
           end;
         else
@@ -3129,13 +3146,35 @@ begin
           for j := 0 to Output.height - 1 do
             for i := 0 to Info.width - 1 do
               begin
-                R := Src^;
-                inc(Src);
-                G := Src^;
-                inc(Src);
-                B := Src^;
-                inc(Src);
-                Output.Pixel[i, j] := RColor(R, G, B, $FF);
+                with PRColorEntry(Output.PixelPtr[i, j])^ do
+                begin
+                  R := Src^; inc(Src);
+                  G := Src^; inc(Src);
+                  B := Src^; inc(Src);
+                  A := $FF;
+                end;
+              end;
+        end
+      else
+          RaiseInfo('decode error');
+    4:
+      if Info.BitsPerSample = 8 then
+        begin
+          { The codec handles four components natively, so an RGBA stream can be
+            decoded instead of being rejected: alpha is preserved when present. }
+          Output.SetSize(Info.width, Info.height);
+
+          Src := AStream.Memory;
+          for j := 0 to Output.height - 1 do
+            for i := 0 to Info.width - 1 do
+              begin
+                with PRColorEntry(Output.PixelPtr[i, j])^ do
+                begin
+                  R := Src^; inc(Src);
+                  G := Src^; inc(Src);
+                  B := Src^; inc(Src);
+                  A := Src^; inc(Src);
+                end;
               end;
         end
       else
@@ -3174,6 +3213,9 @@ begin
     Info.height := length(AZR^);
     Info.BitsPerSample := 8;
     Info.Components := 1;
+    { A PByteRaster always holds 8 bit samples, so MAXVAL is 255 and the default
+      thresholds apply. }
+    Info.Custom.MaxVal := 255;
     Info.Custom.t1 := 3;
     Info.Custom.t2 := 7;
     Info.Custom.t3 := 21;
@@ -3422,6 +3464,402 @@ begin
   Result := NormalizeDegAngle(SumAngles / length(BestLines));
 end;
 
+var
+  lookup_table_CCIR_601_1, lookup_table_ITU_BT_709: array [0 .. 3] of PInteger;
+
+
+procedure Build_YV12_Lut;
+const
+  UV_CSPC_CCIR_601_1: array [0 .. 3] of Single = (1.4020, -0.3441, -0.7141, 1.7720); // CCIR 601-1
+  UV_CSPC_ITU_BT_709: array [0 .. 3] of Single = (1.5701, -0.1870, -0.4664, 1.8556); // ITU.BT-709
+var
+  c, j: Integer;
+  v: Single;
+begin
+  for c := 0 to 3 do
+    begin
+      lookup_table_CCIR_601_1[c] := GetMemory(256 * 4);
+      lookup_table_ITU_BT_709[c] := GetMemory(256 * 4);
+    end;
+
+  for c := 0 to 255 do
+    begin
+      v := c - 128;
+      for j := 0 to 3 do
+        begin
+          lookup_table_CCIR_601_1[j, c] := Round(v * UV_CSPC_CCIR_601_1[j]);
+          lookup_table_ITU_BT_709[j, c] := Round(v * UV_CSPC_ITU_BT_709[j]);
+        end;
+    end;
+end;
+
+procedure Free_YV12_Lut;
+var
+  c: Integer;
+begin
+  for c := 0 to 3 do
+    begin
+      FreeMemory(lookup_table_CCIR_601_1[c]);
+      lookup_table_CCIR_601_1[c] := nil;
+
+      FreeMemory(lookup_table_ITU_BT_709[c]);
+      lookup_table_ITU_BT_709[c] := nil;
+    end;
+end;
+
+procedure YV12ToZR(const luma_ptr, u_ptr, v_ptr: PByte; const w, h, stride, stride_cr: Integer; const dest: TMZR; const forceITU_BT_709, lumaFull: Boolean);
+// conversion works on 2x2 pixels at once, since they share chroma info
+var
+  nw, nh, y, x: Integer;
+  p, pu, pv, t: PByte;
+  d: Integer;              // dest index for topleft pixel
+  r0, r1, r2, r4: Integer; // scaled yuv values for rgb calculation
+  t0, t1, t2, t3: PInteger;
+  row1, row2: PZRColorEntry;
+
+  function Clip(c: Integer): Byte; inline;
+  begin
+    if c > 255 then
+        Result := 255
+    else if c < 0 then
+        Result := 0
+    else
+        Result := c;
+  end;
+
+begin
+  nw := (w shr 1) * 2;
+  nh := (h shr 1) * 2;
+  dest.SetSize(nw, nh);
+
+  if forceITU_BT_709 then
+    begin
+      t0 := lookup_table_ITU_BT_709[0];
+      t1 := lookup_table_ITU_BT_709[1];
+      t2 := lookup_table_ITU_BT_709[2];
+      t3 := lookup_table_ITU_BT_709[3];
+    end
+  else
+    begin
+      t0 := lookup_table_CCIR_601_1[0];
+      t1 := lookup_table_CCIR_601_1[1];
+      t2 := lookup_table_CCIR_601_1[2];
+      t3 := lookup_table_CCIR_601_1[3];
+    end;
+
+  p := luma_ptr;
+  pu := u_ptr;
+  pv := v_ptr;
+
+  for y := 0 to dest.height shr 1 - 1 do
+    begin
+      row1 := PZRColorEntry(dest.ScanLine[y * 2]);
+      row2 := PZRColorEntry(dest.ScanLine[y * 2 + 1]);
+
+      for x := 0 to dest.width shr 1 - 1 do
+        begin
+
+          d := x * 2;
+          r0 := t0[(pv + x)^];
+          r1 := t1[(pu + x)^] + t2[(pv + x)^];
+          r2 := t3[(pu + x)^];
+          t := p + d;
+          r4 := t^;
+          if not lumaFull then
+              r4 := Round((255 / 219) * (r4 - 16));
+          row1[d].r := Clip(r4 + r0);
+          row1[d].g := Clip(r4 + r1);
+          row1[d].b := Clip(r4 + r2);
+          row1[d].a := 255;
+
+          r4 := (t + 1)^;
+          if not lumaFull then
+              r4 := Round((255 / 219) * (r4 - 16));
+          row1[d + 1].r := Clip(r4 + r0);
+          row1[d + 1].g := Clip(r4 + r1);
+          row1[d + 1].b := Clip(r4 + r2);
+          row1[d + 1].a := 255;
+          r4 := (t + stride)^;
+          if not lumaFull then
+              r4 := Round((255 / 219) * (r4 - 16));
+          row2[d].r := Clip(r4 + r0);
+          row2[d].g := Clip(r4 + r1);
+          row2[d].b := Clip(r4 + r2);
+          row2[d].a := 255;
+
+          r4 := (t + 1 + stride)^;
+          if not lumaFull then
+              r4 := Round((255 / 219) * (r4 - 16));
+          row2[d + 1].r := Clip(r4 + r0);
+          row2[d + 1].g := Clip(r4 + r1);
+          row2[d + 1].b := Clip(r4 + r2);
+          row2[d + 1].a := 255;
+        end;
+
+      inc(p, stride * 2);
+      inc(pu, stride_cr);
+      inc(pv, stride_cr);
+    end;
+end;
+
+procedure ZRToYV12(const sour: TMZR; const luma_ptr, u_ptr, v_ptr: PByte; const w, h, stride, stride_cr: Integer; const forceITU_BT_709, lumaFull: Boolean);
+const
+  // Inverse conversion coefficients for color spaces (standard values to ensure reversibility)
+  // CCIR 601-1 (SD: Standard Definition)
+  COEF_Y_CCIR601_0: Double = 0.256788;
+  COEF_Y_CCIR601_1: Double = 0.504129;
+  COEF_Y_CCIR601_2: Double = 0.097906;
+
+  COEF_U_CCIR601_0: Double = -0.148223;
+  COEF_U_CCIR601_1: Double = -0.290993;
+  COEF_U_CCIR601_2: Double = 0.439216;
+
+  COEF_V_CCIR601_0: Double = 0.439216;
+  COEF_V_CCIR601_1: Double = -0.367788;
+  COEF_V_CCIR601_2: Double = -0.071427;
+
+  // ITU BT.709 (HD: High Definition, standard coefficients)
+  COEF_Y_BT709_0: Double = 0.2126;
+  COEF_Y_BT709_1: Double = 0.7152;
+  COEF_Y_BT709_2: Double = 0.0722;
+
+  COEF_U_BT709_0: Double = -0.1146;
+  COEF_U_BT709_1: Double = -0.3854;
+  COEF_U_BT709_2: Double = 0.5000;
+
+  COEF_V_BT709_0: Double = 0.5000;
+  COEF_V_BT709_1: Double = -0.4542;
+  COEF_V_BT709_2: Double = -0.0458;
+
+  // LumaFull inverse conversion: 0-255 -> 16-235
+  LUMA_FULL_REV_COEF: Double = 219.0 / 255.0;
+  LUMA_FULL_OFFSET: Integer = 16;
+
+  // Video standard range limits
+  Y_MIN: Integer = 16;
+  Y_MAX: Integer = 235;
+  UV_MIN: Integer = 16;
+  UV_MAX: Integer = 240;
+
+var
+  nw, nh, y_idx, x_idx, i, j: Integer;
+  // Color space coefficients (Delphi7 does not support direct dynamic array assignment, use individual variables)
+  coef_Y0, coef_Y1, coef_Y2: Double;
+  coef_U0, coef_U1, coef_U2: Double;
+  coef_V0, coef_V1, coef_V2: Double;
+
+  pY: PByte;
+  pu, pv: PByte;
+  // 2x2 block cumulative values (improve precision)
+  sumU, sumV: Integer;
+  y_val, u_val, v_val: Double;
+  c: TZRColorEntry;
+  r, g, b: Integer;
+
+  // Compatible high-precision clipping function (no inline to avoid Delphi7 compatibility issues)
+  function ClipVideoRange(const val: Double; const min_val, max_val: Integer): Byte;
+  begin
+    if val < min_val then
+        Result := min_val
+    else if val > max_val then
+        Result := max_val
+    else
+        Result := Round(val); // Round instead of Trunc to improve precision
+  end;
+
+begin
+  // 1. Parameter validation (exception handling compatible with Delphi7/FPC)
+  if (sour = nil) or (luma_ptr = nil) or (u_ptr = nil) or (v_ptr = nil) then
+      RaiseInfo('RasterToYV12: Null pointer error');
+  if (w <= 0) or (h <= 0) or (stride < w) or (stride_cr < (w div 2)) then
+      RaiseInfo('RasterToYV12: Invalid size/stride');
+
+  // 2. Align resolution to multiples of 2 (YV12 4:2:0 requires even numbers)
+  nw := (w div 2) * 2;
+  nh := (h div 2) * 2;
+
+  // 3. Select color space coefficients (Delphi7 does not support direct dynamic array assignment, use individual variables)
+  if forceITU_BT_709 then
+    begin
+      coef_Y0 := COEF_Y_BT709_0;
+      coef_Y1 := COEF_Y_BT709_1;
+      coef_Y2 := COEF_Y_BT709_2;
+
+      coef_U0 := COEF_U_BT709_0;
+      coef_U1 := COEF_U_BT709_1;
+      coef_U2 := COEF_U_BT709_2;
+
+      coef_V0 := COEF_V_BT709_0;
+      coef_V1 := COEF_V_BT709_1;
+      coef_V2 := COEF_V_BT709_2;
+    end
+  else
+    begin
+      coef_Y0 := COEF_Y_CCIR601_0;
+      coef_Y1 := COEF_Y_CCIR601_1;
+      coef_Y2 := COEF_Y_CCIR601_2;
+
+      coef_U0 := COEF_U_CCIR601_0;
+      coef_U1 := COEF_U_CCIR601_1;
+      coef_U2 := COEF_U_CCIR601_2;
+
+      coef_V0 := COEF_V_CCIR601_0;
+      coef_V1 := COEF_V_CCIR601_1;
+      coef_V2 := COEF_V_CCIR601_2;
+    end;
+
+  // 4. Initialize pixel pointers
+  pY := luma_ptr;
+  pu := u_ptr;
+  pv := v_ptr;
+
+  sour.ReadyBits;
+
+  // 5. Process by 2x2 blocks (replace StepBy, manual stepping for Delphi7)
+  y_idx := 0;
+  while y_idx < nh do
+    begin
+      x_idx := 0;
+      while x_idx < nw do
+        begin
+          // Initialize chroma cumulative values for 2x2 block
+          sumU := 0;
+          sumV := 0;
+
+          // Traverse 4 pixels of 2x2 block (i=0/1 rows, j=0/1 columns)
+          for i := 0 to 1 do
+            begin
+              for j := 0 to 1 do
+                begin
+                  // Boundary check (avoid out-of-bounds)
+                  if (y_idx + i >= nh) or (x_idx + j >= nw) then
+                      Continue;
+                  c.BGRA := sour.DirectPixel[x_idx + j, y_idx + i];
+                  r := c.r;
+                  g := c.g;
+                  b := c.b;
+
+                  // Calculate Y value (luminance)
+                  y_val := coef_Y0 * r + coef_Y1 * g + coef_Y2 * b;
+                  if lumaFull then
+                      y_val := (y_val * LUMA_FULL_REV_COEF) + LUMA_FULL_OFFSET
+                  else
+                      y_val := y_val + 16;
+                  pY[(y_idx + i) * stride + (x_idx + j)] := ClipVideoRange(y_val, Y_MIN, Y_MAX);
+
+                  // Calculate UV values (chrominance) and accumulate
+                  u_val := coef_U0 * r + coef_U1 * g + coef_U2 * b + 128;
+                  v_val := coef_V0 * r + coef_V1 * g + coef_V2 * b + 128;
+                  sumU := sumU + Round(u_val);
+                  sumV := sumV + Round(v_val);
+                end;
+            end;
+
+          // 6. Chroma downsampling (2x2 block average, high precision)
+          pu[(y_idx div 2) * stride_cr + (x_idx div 2)] := ClipVideoRange(sumU / 4, UV_MIN, UV_MAX);
+          pv[(y_idx div 2) * stride_cr + (x_idx div 2)] := ClipVideoRange(sumV / 4, UV_MIN, UV_MAX);
+
+          // X-axis step by 2 (replace StepBy 2)
+          x_idx := x_idx + 2;
+        end;
+
+      // Y-axis step by 2 (replace StepBy 2)
+      y_idx := y_idx + 2;
+    end;
+
+  // 7. Fill padding for non-even resolution (compatible with irregular sizes)
+
+  if nw < w then
+    for y_idx := 0 to h - 1 do
+        pY[y_idx * stride + nw] := pY[y_idx * stride + nw - 1];
+
+  if nh < h then
+    begin
+
+      CopyPtr(@pY[(nh - 1) * stride], @pY[nh * stride], nw);
+
+      CopyPtr(@pu[((nh - 1) div 2) * stride_cr], @pu[(nh div 2) * stride_cr], nw div 2);
+      CopyPtr(@pv[((nh - 1) div 2) * stride_cr], @pv[(nh div 2) * stride_cr], nw div 2);
+
+      if nw < w then
+        for y_idx := nh to h - 1 do
+            pY[y_idx * stride + nw] := pY[y_idx * stride + nw - 1];
+    end;
+end;
+
+procedure RasterToYV12_OLD(const sour: TMZR; const luma_ptr, u_ptr, v_ptr: PByte; const w, h: Integer);
+  function Clip(c: Integer): Byte; inline;
+  begin
+    Result := Byte(c);
+    if c > 255 then
+        Result := 255
+    else if c < 0 then
+        Result := 0;
+  end;
+
+var
+  nw, nh, i, j: Integer;
+  c: TZRColorEntry;
+  y, u, v, uu, vv, cv, nv, cu, nu: PByte;
+  v01, v02, v11, v12, u01, u02, u11, u12: Byte;
+begin
+  nw := (w shr 1) * 2;
+  nh := (h shr 1) * 2;
+
+  y := luma_ptr;
+  uu := GetMemory(nw * nh * 2);
+  u := uu;
+  vv := @(uu[nw * nh]);
+  v := vv;
+
+  sour.ReadyBits;
+  for j := 0 to nh - 1 do
+    for i := 0 to nw - 1 do
+      begin
+        c.BGRA := sour.DirectPixel[i, j];
+        y^ := Clip(Trunc(0.256788 * c.r + 0.504129 * c.g + 0.097906 * c.b + 16));
+        inc(y);
+        u^ := Clip(Trunc(-0.148223 * c.r - 0.290993 * c.g + 0.439216 * c.b + 128));
+        inc(u);
+        v^ := Clip(Trunc(0.439216 * c.r - 0.367788 * c.g - 0.071427 * c.b + 128));
+        inc(v);
+      end;
+
+  u := u_ptr;
+  v := v_ptr;
+  j := 0;
+  while j < nh do
+    begin
+      cv := vv + j * nw;
+      nv := vv + (j + 1) * nw;
+      cu := uu + j * nw;
+      nu := uu + (j + 1) * nw;
+
+      i := 0;
+      while i < nw do
+        begin
+          v01 := (cv + i)^;
+          v02 := (cv + i + 1)^;
+          v11 := (nv + i)^;
+          v12 := (nv + i + 1)^;
+          v^ := (v01 + v02 + v11 + v12) div 4;
+
+          u01 := (cu + i)^;
+          u02 := (cu + i + 1)^;
+          u11 := (nu + i)^;
+          u12 := (nu + i + 1)^;
+          u^ := (u01 + u02 + u11 + u12) div 4;
+
+          inc(v);
+          inc(u);
+          inc(i, 2);
+        end;
+      inc(j, 2);
+    end;
+
+  FreeMemory(uu);
+end;
+
 procedure YV12ToZR_(sour: TCore_Stream; dest: TMZR);
 var
   head: TYV12Head;
@@ -3491,7 +3929,7 @@ begin
   inc(u_ptr, head.width * head.height);
   v_ptr := u_ptr;
   inc(v_ptr, (head.width * head.height) shr 2);
-  ZRToYV12(sour, luma_ptr, u_ptr, v_ptr, head.width, head.height);
+  ZRToYV12(sour, luma_ptr, u_ptr, v_ptr, head.width, head.height, head.width, head.width div 2, False, False);
 
   dest.write(head, SizeOf(head));
   if Boolean(head.Compessed) then

@@ -1,12 +1,14 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Fixed-width integer and pointer aliases for the H.264 units.
+  Uses Pascal built-ins with explicit signedness and width so bitstream and
+  pixel code does not depend on platform Integer sizes. No ownership semantics. }
 unit ZR.h264.Types;
 
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
 
 interface
+
+uses ZR.Core;
 
 type
   int8_t = ShortInt;

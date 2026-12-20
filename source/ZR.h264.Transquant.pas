@@ -1,10 +1,12 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ H.264 integer transform, quantization and inverse paths.
+  Implements forward/inverse 4x4 residual transforms with QP-dependent
+  scaling, plus 2x2/4x4 chroma DC transforms for I16x16. Blocks are 16-coefficient
+  int16 arrays in raster order; quant_start_idx skips already-coded DC positions. }
 unit ZR.h264.Transquant;
 
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
+{$I ZR.h264.Platform.inc}
 {$POINTERMATH ON}
 
 interface
@@ -23,6 +25,18 @@ procedure itransqt_dc_4x4(Block: int16_p; const qp: uint8_t);
 procedure itrans_dc(Block: int16_p);
 
 implementation
+
+uses
+  ZR.h264.Util;
+
+{$IF Defined(H264_X64_SIMD)}
+{ Resolved from the single h264_simd_x64.obj linked by Z.h264.Util. }
+{$IFNDEF FPC}
+{$L h264_simd_x64.obj}
+{$ENDIF}
+procedure h264_core_4x4_x64(Block: int16_p); external name 'h264_core_4x4_x64';
+procedure h264_icore_4x4_x64(Block: int16_p); external name 'h264_icore_4x4_x64';
+{$IFEND}
 
 const
   table_qp_div6: array [0 .. 51] of uint8_t =
@@ -45,24 +59,24 @@ const
   // V = Qstep*PF*64 rescaling factor
   // -> LevelScale (8-252)
   table_v_coefs: array [0 .. 5, 1 .. 3] of uint8_t = (
-    (10, 13, 16), // 0
+    (10, 13, 16),
     (11, 14, 18),
     (13, 16, 20),
     (14, 18, 23),
     (16, 20, 25),
-    (18, 23, 29) // 5
+    (18, 23, 29)
     );
 
   // (PF/Qstep) mult. factor
   // 1, 2, 3
   // -> LevelScale2 (8-293)
   table_mf_coefs: array [0 .. 5, 1 .. 3] of int16_t = (
-    (13107, 8066, 5243), // 0
+    (13107, 8066, 5243),
     (11916, 7490, 4660),
     (10082, 6554, 4194),
     (9362, 5825, 3647),
     (8192, 5243, 3355),
-    (7282, 4559, 2893) // 5
+    (7282, 4559, 2893)
     );
 
 type
@@ -72,6 +86,7 @@ type
 
 var
   resc_factor, mult_factor: array [0 .. 5, 0 .. 15] of int16_t;
+  g_simd_transform: Boolean = False;
 
 procedure init_tables;
 var
@@ -124,6 +139,15 @@ var
   E, f, g, h: array [0 .. 3] of int16_t;
   i: int32_t;
 begin
+{$IF Defined(H264_X64_SIMD)}
+  { The SIMD kernel implements the same int16 wrap points and intermediate
+    rounding as the scalar body below; see simd_kernels_test.pas. }
+  if g_simd_transform then
+    begin
+      h264_core_4x4_x64(Block);
+      Exit;
+    end;
+{$IFEND}
   CopyPtr(Block, @M, 16 * 2);
 
   { aaaa
@@ -204,6 +228,13 @@ var
   E, f, g, h: array [0 .. 3] of int16_t;
   i: int32_t;
 begin
+{$IF Defined(H264_X64_SIMD)}
+  if g_simd_transform then
+    begin
+      h264_icore_4x4_x64(Block);
+      Exit;
+    end;
+{$IFEND}
   CopyPtr(Block, @M, 16 * 2);
 
   for i := 0 to 3 do
@@ -230,7 +261,7 @@ begin
     end;
   for i := 0 to 3 do
     begin
-      M[0][i] := SAR16(E[i] + g[i] + 32, 6); // rescaling
+      M[0][i] := SAR16(E[i] + g[i] + 32, 6);
       M[1][i] := SAR16(f[i] + h[i] + 32, 6);
       M[2][i] := SAR16(f[i] - h[i] + 32, 6);
       M[3][i] := SAR16(E[i] - g[i] + 32, 6);
@@ -436,5 +467,6 @@ end;
 initialization
 
 init_tables;
+g_simd_transform := H264_SIMD_TRANSFORM_ENABLED;
 
 end.

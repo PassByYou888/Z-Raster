@@ -1,6 +1,55 @@
-{ ****************************************************************************** }
-{ * Media Center                                                               * }
-{ ****************************************************************************** }
+(*
+  *  Z.MediaCenter 每 Unified Media Resource Access Layer
+  *
+  *  This unit provides a centralized file I/O and resource lookup system for
+  *  media assets (sounds, images, tiles, brushes, fonts, AI data, models,
+  *  geometry, dictionaries, and user data). It defines a global singleton
+  *  TFileIO that searches multiple resource containers (file system, legacy
+  *  ZDB1.0 databases, and ZDB2 archives) in priority order.
+  *
+  *  Architecture:
+  *    - TFileIO maintains a search list (FList) of TSearchConfigInfo records,
+  *      each referencing a resource container (TObjectDataManager, TObjectDataHashField,
+  *      TObjectDataHashItem, TZDB2_File_Decoder, or a physical directory path).
+  *      Each entry has a priority (order in the list), an optional alias map,
+  *      and a recursion flag.
+  *    - The FileIOStream and FileIOStreamExists functions query this search list
+  *      to locate a file by name. The first match found is returned.
+  *    - The global variables (SoundLibrary, ArtLibrary, etc.) are pre-defined
+  *      resource containers of type TObjectDataHashField (legacy ZDB1.0) or
+  *      TZDB2_File_Decoder (ZDB2). They are initialized via InitGlobalMedia
+  *      and registered with FileIO.
+  *    - The GetResourceStream function attempts to locate a resource from the
+  *      application's resources (Win32), then falls back to FileIO.
+  *
+  *  Dependencies:
+  *    - Z.ZDB (TObjectDataManager, TItemStream, etc.) 每 legacy ZDB1.0 core.
+  *    - Z.ZDB.HashField_LIB, Z.ZDB.HashItem_LIB 每 legacy hash field/item wrappers.
+  *    - Z.ZDB2.FileEncoder (TZDB2_File_Decoder) 每 ZDB2 archive reader.
+  *    - Z.Core, Z.PascalStrings, Z.UnicodeMixedLib, Z.MemoryStream, etc.
+  *
+  *  Use Cases:
+  *    - Game engines or multimedia applications that need to load assets from
+  *      multiple sources (embedded resources, file system, databases).
+  *    - Centralized file lookup for configuration, localization, or theme data.
+  *    - Prototyping where resources are stored in different containers.
+  *
+  *  Historical Context:
+  *    This unit is part of the legacy ZDB1.0 ecosystem, designed around
+  *    hierarchical fields and items. It provides a convenient "search path"
+  *    abstraction but is built on the same traversal-based model as its
+  *    underlying engines. While it can work with ZDB2 archives via
+  *    TZDB2_File_Decoder, the overall architecture is not optimized for
+  *    modern HPC workloads.
+  *
+  *  Modern Alternatives:
+  *    For new projects that require high-performance, concurrent access to
+  *    large media collections, the ZDB2 family (Z.ZDB2.Thread, Z.ZDB2.Thread.LiteData,
+  *    Z.ZDB2.Thread.LargeData, Z.ZDB2.Thread.Pair_MD5_Stream, etc.) offers
+  *    block-oriented storage, parallel I/O, encryption, and scalability.
+  *    This unit is primarily maintained for legacy compatibility and small
+  *    to medium-sized resource management tasks.
+*)
 unit ZR.MediaCenter;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -22,78 +71,94 @@ uses Classes, Types,
 type
   PSearchConfigInfo = ^TSearchConfigInfo;
 
+  // Configuration record for a single search entry (priority container).
   TSearchConfigInfo = record
-    Recursion: Boolean;
-    Intf: TCore_Object;
-    Info: SystemString;
-    Alias: THashStringList;
+    Recursion: Boolean; // If True, search recursively within the container 每 set by user via AddSearchObj.
+    Intf: TCore_Object; // The container object (TObjectDataManager, TObjectDataHashField, TObjectDataHashItem, TZDB2_File_Decoder, or nil for file system) 每 set by user.
+    Info: SystemString; // Additional info: for file system, the root directory path; for database, the root field path 每 set by user.
+    Alias: THashStringList; // Optional mapping of external file names to internal keys (e.g., alias 'foo.png' -> 'bar') 每 set by user via SetSearchObjAlias.
   end;
 
   TSearchConfigInfo_List_Decl = TGenericsList<PSearchConfigInfo>;
 
+  // Main file I/O and resource lookup manager (singleton).
   TFileIO = class(TCore_Object_Intermediate)
   private
-    FCritical: TCritical;
-    FList: TSearchConfigInfo_List_Decl;
+    FCritical: TCritical; // Lock for thread-safe access 每 created by constructor.
+    FList: TSearchConfigInfo_List_Decl; // Ordered search list (higher priority first) 每 created by constructor, populated by AddSearchObj/AddPrioritySearchObj.
 
     function GetSearchItems(index: Integer): PSearchConfigInfo;
     procedure SetSearchItems(index: Integer; const Value: PSearchConfigInfo);
 
-    function SearchObjData(Root_, Name_: SystemString; Recursion: Boolean; Intf_: TObjectDataManager; var Hnd: TCore_Stream): Boolean;
-    function SearchLib(LibName, ItmName: SystemString; Intf_: TObjectDataHashField; var Hnd: TCore_Stream): Boolean;
-    function SearchStreamList(Name_: SystemString; Intf_: TObjectDataHashItem; var Hnd: TCore_Stream): Boolean;
-    function Search_ZDB2_File_Decoder(Name_: SystemString; Intf_: TZDB2_File_Decoder; var Hnd: TCore_Stream): Boolean;
+    // Internal search helpers for different container types.
+    function SearchObjData(Root_, Name_: SystemString; Recursion: Boolean; Intf_: TObjectDataManager; var Hnd: TCore_Stream): Boolean; // Search a TObjectDataManager (ZDB1.0 database).
+    function SearchLib(LibName, ItmName: SystemString; Intf_: TObjectDataHashField; var Hnd: TCore_Stream): Boolean; // Search a TObjectDataHashField (legacy hash field).
+    function SearchStreamList(Name_: SystemString; Intf_: TObjectDataHashItem; var Hnd: TCore_Stream): Boolean; // Search a TObjectDataHashItem (legacy hash item).
+    function Search_ZDB2_File_Decoder(Name_: SystemString; Intf_: TZDB2_File_Decoder; var Hnd: TCore_Stream): Boolean; // Search a TZDB2_File_Decoder (ZDB2 archive).
 
+    // Existence checks (same as above but without returning a stream).
     function ExistsObjData(Root_, Name_: SystemString; Recursion: Boolean; Intf_: TObjectDataManager): Boolean;
     function ExistsLib(LibName, ItmName: SystemString; Intf_: TObjectDataHashField): Boolean;
     function ExistsStreamList(Name_: SystemString; Intf_: TObjectDataHashItem): Boolean;
     function Exists_ZDB2_File_Decoder(Name_: SystemString; Intf_: TZDB2_File_Decoder): Boolean;
+
   public
     constructor Create;
     destructor Destroy; override;
+
+    // Main file open function: searches all containers and returns a stream (or nil if not found).
     function FileIOStream(FileName: SystemString; Mode: Word): TCore_Stream;
+    // Check if a file exists in any container.
     function FileIOStreamExists(FileName: SystemString): Boolean;
+
+    // Property access to search list.
     property SearchItems[index: Integer]: PSearchConfigInfo read GetSearchItems write SetSearchItems; default;
+    // Clear all search entries.
     procedure Clear;
+    // Number of search entries.
     function SearchCount: Integer;
+
+    // Add a search entry at the beginning (highest priority).
     procedure AddPrioritySearchObj(Recursion: Boolean; Intf_: TCore_Object; Info: SystemString);
+    // Add a search entry at the end (lowest priority).
     procedure AddSearchObj(Recursion: Boolean; Intf_: TCore_Object; Info: SystemString);
+    // Remove all entries referencing a specific container object.
     procedure DeleteSearchObj(Value: TCore_Object);
+    // Remove an entry by index.
     procedure DeleteSearchIndex(Value: Integer);
+
+    // Change priority: move the entry to the front and update Recursion/Info.
     function ChangePrioritySearchOption(Intf_: TCore_Object; Recursion: Boolean; Info: SystemString): Boolean;
+    // Set an alias mapping for a container (external name -> internal name).
     function SetSearchObjAlias(Intf_: TCore_Object; SourFileName, DestFileName: SystemString): Boolean;
+    // Set alias mappings from a hash list.
     function SetSearchObjAliasFromList(Intf_: TCore_Object; Alias: THashStringList): Boolean;
   end;
 
 var
-  FileIO: TFileIO = nil;
+  FileIO: TFileIO = nil; // Global singleton 每 initialized in initialization section.
 
-  // resource: sound.ox or "sound"
-  SoundLibrary: TObjectDataHashField = nil; // ZDB1.0
-  // resource: art.ox or "art"
-  ArtLibrary: TObjectDataHashField = nil; // ZDB1.0
-  // resource: tile.ox or "tile"
-  TileLibrary: TObjectDataHashField = nil; // ZDB1.0
-  // resource: brush.ox or "brush"
-  BrushLibrary: TObjectDataHashField = nil; // ZDB1.0
-  // resource: fonts.ox or "fonts"
-  FontsLibrary: TObjectDataHashField = nil; // ZDB1.0
-  // resource: ai.ox or "ai"
-  AILibrary: TObjectDataHashField = nil; // ZDB1.0
-  // resource: model.ox or "model"
-  ModelLibrary: TObjectDataHashField = nil; // ZDB1.0
-  // resource: geometry.ox or "geometry"
-  GeometryLibrary: TObjectDataHashField = nil; // ZDB1.0
-  // resource: dict.ox or "dict"
-  DictLibrary: TObjectDataHashField = nil; // ZDB1.0
-  // resource: user.ox or "user"
-  UserLibrary: TObjectDataHashField = nil; // ZDB1.0
-  // resource: user.OX2 or "user"
-  ZDB2_User_Library: TZDB2_File_Decoder = nil; // ZDB2.0
+  // Legacy ZDB1.0 media libraries (TObjectDataHashField wrappers).
+  SoundLibrary: TObjectDataHashField = nil; // Sound assets.
+  ArtLibrary: TObjectDataHashField = nil; // Image/art assets.
+  TileLibrary: TObjectDataHashField = nil; // Tile/map assets.
+  BrushLibrary: TObjectDataHashField = nil; // Brush/pattern assets.
+  FontsLibrary: TObjectDataHashField = nil; // Font assets.
+  AILibrary: TObjectDataHashField = nil; // AI/behavior data.
+  ModelLibrary: TObjectDataHashField = nil; // 3D model assets.
+  GeometryLibrary: TObjectDataHashField = nil; // Geometry data.
+  DictLibrary: TObjectDataHashField = nil; // Dictionary data.
+  UserLibrary: TObjectDataHashField = nil; // User data (legacy).
 
-function FileIOCreate(const FileName: SystemString): TCore_Stream;
-function FileIOOpen(const FileName: SystemString): TCore_Stream;
-function FileIOExists(const FileName: SystemString): Boolean;
+  // Modern ZDB2 media library (TZDB2_File_Decoder for compressed archives).
+  ZDB2_User_Library: TZDB2_File_Decoder = nil; // ZDB2 user data archive.
+
+  // Convenience functions to create/open file streams using the global FileIO.
+function FileIOCreate(const FileName: SystemString): TCore_Stream; // Create a file for writing (direct file system).
+function FileIOOpen(const FileName: SystemString): TCore_Stream; // Open a file for reading (searches all containers).
+function FileIOExists(const FileName: SystemString): Boolean; // Check existence (searches all containers).
+
+// Get a resource stream (try Win32 resource, then FileIO).
 function GetResourceStream(const FileName: SystemString): TStream;
 
 type
@@ -103,7 +168,10 @@ type
 const
   AllGlobalMediaTypes: TGlobalMediaTypes = ([gmtSound, gmtArt, gmtTile, gmtBrush, gmtFonts, gmtAI, gmtModel, gmtGeometry, gmtDict, gmtUser, gmt_ZDB2_User]);
 
+  // Initialize global media libraries based on the specified types.
+  // This will load the corresponding .ox or .OX2 resources and register them with FileIO.
 procedure InitGlobalMedia(t: TGlobalMediaTypes);
+// Free all global media libraries and unregister them from FileIO.
 procedure FreeGlobalMedia;
 
 implementation
@@ -294,8 +362,13 @@ end;
 constructor TFileIO.Create;
 begin
   inherited Create;
-  FCritical := TCritical.Create;
+  FCritical := TCritical.Create(ClassName + '.Critical');
   FList := TSearchConfigInfo_List_Decl.Create;
+{$IFDEF DELPHI}
+  AddSearchObj(True, nil, TPath.GetLibraryPath);
+{$ELSE DELPHI}
+  AddSearchObj(True, nil, umlGetCurrentPath);
+{$ENDIF DELPHI}
 end;
 
 destructor TFileIO.Destroy;
@@ -326,6 +399,13 @@ begin
       Result := TCore_FileStream.Create(FileName, fmCreate);
       Exit;
     end;
+
+  if umlMultipleMatch('?:\*', FileName) then
+    if umlFileExists(FileName) then
+      begin
+        Result := TCore_FileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
+        Exit;
+      end;
 
   n := umlGetFileName(FileName);
   Result := nil;
@@ -452,6 +532,13 @@ begin
       Result := False;
       Exit;
     end;
+
+  if umlMultipleMatch('?:\*', FileName) then
+    if umlFileExists(FileName) then
+      begin
+        Result := True;
+        Exit;
+      end;
 
   n := umlGetFileName(FileName);
   Result := False;

@@ -1,1868 +1,1241 @@
-{ ****************************************************************************** }
-{ * JPEG-LS Codec https://github.com/zekiguven/pascal_jls                      * }
-{ ****************************************************************************** }
 {
-  JPEG-LS Codec
-  This code is based on http://www.stat.columbia.edu/~jakulin/jpeg-ls/mirror.htm
-  Converted from C to Pascal. 2017
+  Z.JLS.Lossless - JPEG-LS scan encoder/decoder (lossless and near-lossless).
 
-  https://github.com/zekiguven/pascal_jls
+  One TJLSScanCodec instance handles exactly one scan.  Three coding modes share
+  the same context model:
 
-  author : Zeki Guven
+    * regular mode:     gradient based Golomb-Rice coding of prediction errors,
+    * run mode:         coding of runs of identical (within NEAR) samples,
+    * run interruption: coding of the first sample that breaks such a run.
+
+  The implementation follows ISO/IEC 14495-1 (A.3 .. A.8) and was verified
+  against the CharLS reference implementation.  Two details are easy to get
+  wrong and are therefore called out explicitly:
+
+    * the encoder must store the *reconstructed* sample in its line buffer, not
+      the source sample: near-lossless prediction depends on the reconstruction,
+    * the first sample of a line is predicted from the virtual sample
+      current_line[0] = previous_line[1] and the virtual previous_line[width+1]
+      = previous_line[width], exactly as the reference implementation does.
+
+  Buffer layout contract (shared with Z.JLS.Encoder/Decoder and Z.MemoryRaster):
+  samples are pixel-interleaved, row major, FrameComponentCount samples per
+  pixel, 16 bit samples are native endian words.  The interleave mode changes
+  only the order in which samples are coded, never the memory layout.
+
+  Restart intervals: this codec counts the interval in coded lines (one line is
+  one image row, or all components of one image row), which is also how CharLS
+  handles the DRI segment.  ISO/IEC 14495-1 formally counts MCUs; the difference
+  is only observable for multi component images with a non-zero restart
+  interval, and both sides of this codec agree on the line based interpretation.
 }
 unit ZR.JLS.Lossless;
 
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
 
+{ The scan codec indexes integer/byte buffers through raw pointers
+  (PInteger(ACurrent)[i]); Z.Define.inc switches pointer math off globally, so
+  units that need it re-enable it here. }
+{$POINTERMATH ON}
+
 interface
 
-uses ZR.JLS.Global, ZR.JLS.Jpegmark, ZR.JLS.Melcode, ZR.JLS.BitIO, ZR.Core;
+uses
+  ZR.Core, ZR.JLS.Global, ZR.JLS.BitIO, ZR.JLS.Jpegmark, ZR.JLS.Melcode;
 
 type
-  TJLSLossless = class(TCore_Object_Intermediate)
+  { Complete description of one scan. }
+  TJlsScanParams = record
+    Width: Integer;
+    Height: Integer;
+    { Number of components coded by this scan (1 for PLANE_INT, 1..4 otherwise). }
+    ComponentCount: Integer;
+    { Number of components of the frame, i.e. the pixel stride of the buffer. }
+    FrameComponentCount: Integer;
+    { Frame component index (0 based) of every scan component. }
+    ComponentIndex: array [0 .. JLS_MAX_COMPONENTS_IN_SCAN - 1] of Integer;
+    BitsPerSample: Integer;
+    MaxVal: Integer;
+    NearLossless: Integer;
+    Threshold1: Integer;
+    Threshold2: Integer;
+    Threshold3: Integer;
+    ResetValue: Integer;
+    { PLANE_INT, LINE_INT or PIXEL_INT. }
+    InterleaveMode: Integer;
+    { Restart interval in coded lines, 0 disables restart markers. }
+    RestartInterval: Integer;
+  end;
+
+  TJlsRegularContext = record
+    A: Integer;   { accumulated absolute errors }
+    B: Integer;   { accumulated signed errors }
+    C: Integer;   { error correction value }
+    N: Integer;   { number of processed samples }
+  end;
+
+  TJlsRunContext = record
+    RunInterruptionType: Integer; { 0 = |Ra-Rb| > NEAR, 1 = otherwise }
+    A: Integer;
+    N: Integer;
+    NN: Integer;
+  end;
+
+  PJlsRegularContext = ^TJlsRegularContext;
+  PJlsRunContext = ^TJlsRunContext;
+
+  { Diagnostics: called once after every coded line (image row of one scan
+    component).  AY is the row, AComponent the index inside the scan.  Both
+    EncodeScan and DecodeScan report the same sequence, so a caller can compare
+    the bit positions of the two sides line by line. }
+  TJlsLineDoneEvent = procedure(AY, AComponent: Integer) of object;
+
+  { Diagnostics: called after every sample position of a regular/run line with
+    the number of the last consumed index (1 based) of the scan component. }
+  TJlsSampleDoneEvent = procedure(AY, AComponent, AIndex: Integer) of object;
+
+  { Diagnostics snapshot of the sample that was just coded.  Filled in by all
+    four sample coding paths; reading it from a TJlsSampleDoneEvent handler
+    shows exactly which decision the codec took and how many bits it cost. }
+  TJlsDebugInfo = record
+    RunMode: Boolean;
+    ContextId: Integer;      // QS for regular mode, 0..2 for run interruption
+    Sign: Integer;
+    K: Integer;
+    Predicted: Integer;
+    SampleValue: Integer;    // encoder: source sample, decoder: reconstruction
+    ErrorValue: Integer;
+    MappedError: Integer;
+    BitsStart: Int64;
+    BitsEnd: Int64;
+    RunLength: Integer;      // run mode only
+  end;
+
+  {
+    TJLSScanCodec - encodes or decodes one JPEG-LS scan.
+    The caller owns the bit writer / reader and is responsible for writing the
+    SOS marker before EncodeScan and for parsing it before DecodeScan.
+  }
+  TJLSScanCodec = class(TCore_Object_Intermediate)
   private
-    FBitIO: TJLSBitIO;
-    FMelcode: TJLSMelcode;
-    FImageInfo: PImageInfo;
-    eor_limit: Int;
-    procedure Clip(var x: Int; alpha: Int);
+    FParams: TJlsScanParams;
+    FRange: Integer;
+    FQbpp: Integer;
+    FLimit: Integer;
+    FBytesPerSample: Integer;
+    FReg: array [0 .. CONTEXTS - 1] of TJlsRegularContext;
+    FRun: array [0 .. EOR_CONTEXTS - 1] of TJlsRunContext;
+    FRunIndex: array [0 .. JLS_MAX_COMPONENTS_IN_SCAN - 1] of Integer;
+    FPreviousLine: TArray<Integer>;
+    FCurrentLine: TArray<Integer>;
+    FLineLength: Integer;
+    FWriter: TJlsBitWriter;
+    FReader: TJlsBitReader;
+    FRestartCounter: Integer;
+    FOnLineDone: TJlsLineDoneEvent;
+    FOnSampleDone: TJlsSampleDoneEvent;
+    FCurY: Integer;
+    FCurC: Integer;
+    FLastInfo: TJlsDebugInfo;
+
+    procedure ResetState;
+    procedure ClearLines;
+    procedure SwapLines;
+    function Quantize(ADi: Integer): Integer;
+    function ContextId(AQ1, AQ2, AQ3: Integer): Integer;
+    function CorrectPrediction(AValue: Integer): Integer;
+    function PredictedValue(ARA, ARB, ARC: Integer): Integer;
+    function QuantizedError(AError: Integer): Integer;
+    function Reconstruct(APredicted, AError: Integer): Integer;
+    function ComputeKReg(const AContext: TJlsRegularContext): Integer;
+    function ComputeKRun(const AContext: TJlsRunContext): Integer;
+    function ErrorCorrection(const AContext: TJlsRegularContext; AK: Integer): Integer;
+    procedure UpdateRegContext(var AContext: TJlsRegularContext; AError: Integer);
+    procedure UpdateRunContext(var AContext: TJlsRunContext; AError, AMappedError: Integer);
+    function RunContextMap(const AContext: TJlsRunContext; AError, AK: Integer): Boolean;
+    function RunContextError(const AContext: TJlsRunContext; ATemp, AK: Integer): Integer;
+    procedure EncodeMappedValue(AK, AMappedValue, ALimit: Integer);
+    function DecodeMappedValue(AK, ALimit: Integer): Integer;
+    function EncodeRegular(AContextId, AValue, APredicted: Integer): Integer;
+    function DecodeRegular(AContextId, APredicted: Integer): Integer;
+    procedure EncodeRunPixels(ARunLength: Integer; AEndOfLine: Boolean; ASlot: Integer);
+    function DecodeRunPixels(APixelCount, ASlot: Integer): Integer;
+    function EncodeRunInterruptionPixel(AValue, ARA, ARB, ASlot: Integer): Integer;
+    function EncodeRunInterruptionComponent(AValue, ARA, ARB: Integer): Integer;
+    function DecodeRunInterruptionPixel(ARA, ARB, ASlot: Integer): Integer;
+    function DecodeRunInterruptionComponent(ARA, ARB: Integer): Integer;
+    procedure EncodeRunInterruptionError(AContextIndex: Integer; AError: Integer; ASlot: Integer);
+    function DecodeRunInterruptionError(AContextIndex: Integer; ASlot: Integer): Integer;
+    procedure IncRunIndex(ASlot: Integer);
+    procedure DecRunIndex(ASlot: Integer);
+    procedure EncodeSampleLine(APrevious, ACurrent: PInteger; ASlot: Integer);
+    procedure DecodeSampleLine(APrevious, ACurrent: PInteger; ASlot: Integer);
+    procedure EncodeTupleLine;
+    procedure DecodeTupleLine;
+    function EncodeRunMode(AIndex: Integer; APrevious, ACurrent: PInteger; ASlot: Integer): Integer;
+    function DecodeRunMode(AIndex: Integer; APrevious, ACurrent: PInteger; ASlot: Integer): Integer;
+    function EncodeRunModeTuple(AIndex: Integer): Integer;
+    function DecodeRunModeTuple(AIndex: Integer): Integer;
+    procedure LoadSourceLine(ASource: PByte; AY, AScanComponent: Integer);
+    procedure PrepareDecodeLine(AScanComponent: Integer);
+    procedure StoreDestLine(ADest: PByte; AY, AScanComponent: Integer);
+    procedure SequenceRestartEncode(AY: Integer);
+    procedure SequenceRestartDecode(AY: Integer);
+    function RowByteOffset(AY: Integer): Int64;
+    function ReadSourceSample(ASource: PByte; ARowOffset, AX, AComponent: Integer): Integer;
+    procedure WriteDestSample(ADest: PByte; ARowOffset, AX, AComponent, AValue: Integer);
   public
-    constructor Create(ABitIO: TJLSBitIO; AMelcode: TJLSMelcode; AImageInfo: PImageInfo);
-    function lossless_regular_mode_d(q, Sign, Px: Int): Int;
-    procedure lossless_regular_mode_e(q, Sign, Px: Int; xp: ppixel);
-    function lossless_end_of_run_d(RA, rb: Pixel; RItype: Int): Pixel;
-    procedure lossless_end_of_run_e(RA, rb, ix: Pixel; RItype: Int);
-    function lossless_undoscanline(psl: ppixelarray; { previous scanline }
-      SL: ppixelarray; { current scanline }
-      no: Int; COLOR: Int): Int;
-
-    procedure lossless_doscanline(psl: ppixelarray; { previous scanline }
-      SL: ppixelarray; { current scanline }
-      no, COLOR: Int); { number of values in it }
-    { For pixel interleaved mode for LOSSLESS encoding }
-
-    procedure lossless_doscanline_pixel(psl: ppixelarray; { previous scanline }
-      SL: ppixelarray; { current scanline }
-      no: Int); { number of values in it }
-
-    { For DEOCODING pixel interleavde mode for LOSSLESS images }
-    function lossless_undoscanline_pixel(psl: ppixelarray; { previous scanline }
-      SL: ppixelarray; { current scanline }
-      no: Int): Int; { number of values in it }
-
+    constructor Create(const AParams: TJlsScanParams); virtual;
+    procedure EncodeScan(ASource: PByte; AWriter: TJlsBitWriter);
+    procedure DecodeScan(ADest: PByte; AReader: TJlsBitReader);
+    { Optional diagnostics callback, see TJlsLineDoneEvent. }
+    property OnLineDone: TJlsLineDoneEvent read FOnLineDone write FOnLineDone;
+    { Optional diagnostics callback, see TJlsSampleDoneEvent. }
+    property OnSampleDone: TJlsSampleDoneEvent read FOnSampleDone write FOnSampleDone;
+    { Diagnostics snapshot of the most recently coded sample. }
+    property LastInfo: TJlsDebugInfo read FLastInfo;
   end;
 
 implementation
 
+{ TJLSScanCodec }
 
-{ clipping macro }
-procedure TJLSLossless.Clip(var x: Int; alpha: Int);
+constructor TJLSScanCodec.Create(const AParams: TJlsScanParams);
 begin
-  if IsTrue(x and FImageInfo^.highmask) then
+  inherited Create;
+  FParams := AParams;
+
+  if (FParams.Width < 1) or (FParams.Width > 65535) or
+     (FParams.Height < 1) or (FParams.Height > 65535) then
+      JlsError('Invalid image dimensions');
+  if (FParams.ComponentCount < 1) or (FParams.ComponentCount > JLS_MAX_COMPONENTS_IN_SCAN) then
+      JlsError('Invalid scan component count');
+  if (FParams.FrameComponentCount < FParams.ComponentCount) or
+     (FParams.FrameComponentCount > 255) then
+      JlsError('Invalid frame component count');
+  if (FParams.BitsPerSample < JLS_MIN_BITS_PER_SAMPLE) or
+     (FParams.BitsPerSample > JLS_MAX_BITS_PER_SAMPLE) then
+      JlsError('Invalid bits per sample');
+  if (FParams.MaxVal < 1) or (FParams.MaxVal > (1 shl FParams.BitsPerSample) - 1) then
+      JlsError('MAXVAL does not fit the declared precision');
+  if (FParams.NearLossless < 0) or
+     (FParams.NearLossless > JlsComputeMaximumNearLossless(FParams.MaxVal)) then
+      JlsError('NEAR is out of range for the active MAXVAL');
+  if (FParams.InterleaveMode < PLANE_INT) or (FParams.InterleaveMode > PIXEL_INT) then
+      JlsError('Invalid interleave mode');
+  if (FParams.InterleaveMode <> PLANE_INT) and
+     (FParams.ComponentCount <> FParams.FrameComponentCount) then
+      JlsError('Interleaved scans must code all frame components');
+
+  FRange := JlsComputeRange(FParams.MaxVal, FParams.NearLossless);
+  FQbpp := JlsLog2Ceil(FRange);
+  FLimit := JlsComputeLimit(FParams.BitsPerSample);
+
+  if FParams.BitsPerSample > 8 then
+      FBytesPerSample := 2
+  else
+      FBytesPerSample := 1;
+
+  FLineLength := FParams.Width + 2;
+  SetLength(FPreviousLine, FLineLength * FParams.ComponentCount);
+  SetLength(FCurrentLine, FLineLength * FParams.ComponentCount);
+
+  ClearLines;
+  ResetState;
+end;
+
+procedure TJLSScanCodec.ResetState;
+var
+  i: Integer;
+begin
+  for i := 0 to CONTEXTS - 1 do
     begin
-      if (x < 0) then
-          x := 0
+      FReg[i].A := JlsInitializationValueForA(FRange);
+      FReg[i].B := 0;
+      FReg[i].C := 0;
+      FReg[i].N := 1;
+    end;
+
+  for i := 0 to EOR_CONTEXTS - 1 do
+    begin
+      FRun[i].RunInterruptionType := i;
+      FRun[i].A := JlsInitializationValueForA(FRange);
+      FRun[i].N := 1;
+      FRun[i].NN := 0;
+    end;
+
+  for i := 0 to JLS_MAX_COMPONENTS_IN_SCAN - 1 do
+      FRunIndex[i] := 0;
+
+  { FRestartCounter is deliberately NOT reset here: ResetState is also called
+    after every restart marker, where the marker sequence must keep advancing
+    (RST0, RST1, ... RST7, RST0, ...).  It is initialised once per scan in
+    EncodeScan/DecodeScan.  Resetting it here made every marker RST0, which a
+    symmetric self test cannot detect but which makes the reference decoder
+    reject the stream with "missing expected restart marker". }
+end;
+
+procedure TJLSScanCodec.ClearLines;
+begin
+  if Length(FPreviousLine) > 0 then
+      FillChar(FPreviousLine[0], Length(FPreviousLine) * SizeOf(Integer), 0);
+  if Length(FCurrentLine) > 0 then
+      FillChar(FCurrentLine[0], Length(FCurrentLine) * SizeOf(Integer), 0);
+end;
+
+procedure TJLSScanCodec.SwapLines;
+var
+  Tmp: TArray<Integer>;
+begin
+  Tmp := FPreviousLine;
+  FPreviousLine := FCurrentLine;
+  FCurrentLine := Tmp;
+end;
+
+function TJLSScanCodec.Quantize(ADi: Integer): Integer;
+begin
+  Result := JlsQuantizeGradient(ADi, FParams.Threshold1, FParams.Threshold2,
+    FParams.Threshold3, FParams.NearLossless);
+end;
+
+function TJLSScanCodec.ContextId(AQ1, AQ2, AQ3: Integer): Integer;
+begin
+  Result := JlsComputeContextId(AQ1, AQ2, AQ3);
+end;
+
+function TJLSScanCodec.CorrectPrediction(AValue: Integer): Integer;
+begin
+  { ISO/IEC 14495-1, A.6.1: the prediction is clipped to [0 .. MAXVAL]. }
+  if AValue < 0 then
+      Result := 0
+  else if AValue > FParams.MaxVal then
+      Result := FParams.MaxVal
+  else
+      Result := AValue;
+end;
+
+function TJLSScanCodec.PredictedValue(ARA, ARB, ARC: Integer): Integer;
+begin
+  Result := JlsComputePredictedValue(ARA, ARB, ARC);
+end;
+
+{
+  ISO/IEC 14495-1, A.5.2 code segment A.12 plus the modulo reduction of A.4.5.
+  For NEAR > 0 the error is quantized first; the reduction keeps the result in
+  [-(RANGE div 2) .. (RANGE+1) div 2 - 1].
+}
+function TJLSScanCodec.QuantizedError(AError: Integer): Integer;
+begin
+  if FParams.NearLossless > 0 then
+    begin
+      if AError > 0 then
+          Result := (AError + FParams.NearLossless) div (2 * FParams.NearLossless + 1)
       else
-          x := alpha - 1;
+          Result := -((FParams.NearLossless - AError) div (2 * FParams.NearLossless + 1));
+    end
+  else
+      Result := AError;
+
+  if Result < 0 then
+      Inc(Result, FRange);
+  if Result >= (FRange + 1) div 2 then
+      Dec(Result, FRange);
+end;
+
+{
+  ISO/IEC 14495-1, A.6.2: inverse quantization, modulo reconstruction and the
+  final clip to [0 .. MAXVAL].
+}
+function TJLSScanCodec.Reconstruct(APredicted, AError: Integer): Integer;
+var
+  V: Integer;
+begin
+  V := APredicted + AError * (2 * FParams.NearLossless + 1);
+  if V < -FParams.NearLossless then
+      Inc(V, FRange * (2 * FParams.NearLossless + 1))
+  else if V > FParams.MaxVal + FParams.NearLossless then
+      Dec(V, FRange * (2 * FParams.NearLossless + 1));
+  Result := CorrectPrediction(V);
+end;
+
+function TJLSScanCodec.ComputeKReg(const AContext: TJlsRegularContext): Integer;
+begin
+  Result := 0;
+  { ISO/IEC 14495-1, A.5.2 code segment A.14. }
+  while (Int64(AContext.N) shl Result) < AContext.A do
+    begin
+      Inc(Result);
+      if Result > JLS_MAX_K then
+          JlsError('Golomb parameter exceeds the implementation limit');
     end;
 end;
 
-{ Do Golomb-Rice statistics and DECODING for LOSSLESS images }
-function TJLSLossless.lossless_regular_mode_d(q, Sign, Px: Int): Int;
+function TJLSScanCodec.ComputeKRun(const AContext: TJlsRunContext): Integer;
 var
-  at, Bt, Nt, nst, Errval, absErrval: Int;
-  Current, k: Int;
-  Temp: Int;
-  UTemp: ulong;
+  Temp, NTest: Integer;
 begin
-  { This function is called only for regular contexts.
-    End_of_run context is treated separately }
-
-  Nt := FImageInfo^.n[q];
-  at := FImageInfo^.a[q];
-
-  { Estimate k }
-  k := 0;
-  nst := Nt;
-  while (nst < at) do
+  { ISO/IEC 14495-1, A.7.2 code segment A.20. }
+  Temp := AContext.A + (AContext.N shr 1) * AContext.RunInterruptionType;
+  NTest := AContext.N;
+  Result := 0;
+  while NTest < Temp do
     begin
-      nst := nst * 2;
-      inc(k);
+      NTest := NTest shl 1;
+      Inc(Result);
+      if Result > JLS_MAX_K then
+          JlsError('Golomb parameter exceeds the implementation limit');
+    end;
+end;
+
+function TJLSScanCodec.ErrorCorrection(const AContext: TJlsRegularContext; AK: Integer): Integer;
+begin
+  { ISO/IEC 14495-1, A.5.2 code segment A.15.  The correction only applies when
+    the Golomb parameter is zero AND lossless coding is used: with NEAR > 0 the
+    quantisation already removes the bias, so CharLS tests `k | near_lossless`
+    before applying the correction.  Both encoder and decoder must agree, so the
+    NEAR term is checked here instead of at the call sites. }
+  if (AK <> 0) or (FParams.NearLossless <> 0) then
+      Result := 0
+  else
+      Result := JlsBitWiseSign(2 * AContext.B + AContext.N - 1);
+end;
+
+procedure TJLSScanCodec.UpdateRegContext(var AContext: TJlsRegularContext; AError: Integer);
+const
+  { ISO/IEC 14495-1 corruption guard: the statistics cannot exceed this bound. }
+  STAT_LIMIT = 65536 * 256;
+var
+  Temp: Integer;
+begin
+  { ISO/IEC 14495-1, A.5.2 code segment A.12 (variables update) and A.13 (bias). }
+  Inc(AContext.A, Abs(AError));
+  Inc(AContext.B, AError * (2 * FParams.NearLossless + 1));
+
+  if (AContext.A >= STAT_LIMIT) or (Abs(AContext.B) >= STAT_LIMIT) then
+      JlsError('Context statistics out of range');
+
+  if AContext.N = FParams.ResetValue then
+    begin
+      AContext.A := shr_c(AContext.A, 1);
+      AContext.B := shr_c(AContext.B, 1);
+      AContext.N := AContext.N shr 1;
     end;
 
-  { Get the number of leading zeros }
-  absErrval := 0;
-  while True do
-    begin
-      Temp := FBitIO.zeroLUT[shr_c(FBitIO.reg, 24)];
-      absErrval := absErrval + Temp;
-      if (Temp <> 8) then
-        begin
-          FBitIO.fillbuffer(Temp + 1);
-          Break;
-        end;
-      FBitIO.fillbuffer(8);
-    end;
+  Inc(AContext.N);
 
-  if (absErrval < FImageInfo^.Limit) then
+  { The three branches below are exclusive and must not be merged: when B is
+    already non-positive but B + N is positive, neither correction runs. }
+  Temp := AContext.B + AContext.N;
+  if Temp <= 0 then
     begin
-      { now add the binary part of the Rice code }
-      if IsTrue(k) then
-        begin
-          absErrval := absErrval shl k;
-          UTemp := shr_c(FBitIO.reg, (32 - k));
-          FBitIO.fillbuffer(k);
-          absErrval := absErrval + UTemp;
-        end;
+      Inc(AContext.B, AContext.N);
+      if AContext.B <= -AContext.N then
+          AContext.B := -AContext.N + 1;
+      if AContext.C > MIN_C then
+          Dec(AContext.C);
     end
-  else begin
-      { the original unary would have been too long:
-        (mapped value)-1 was sent verbatim }
-      absErrval := shr_c(FBitIO.reg, 32 - (FImageInfo^.qbpp));
-      FBitIO.fillbuffer(FImageInfo^.qbpp);
+  else if AContext.B > 0 then
+    begin
+      Dec(AContext.B, AContext.N);
+      if AContext.B > 0 then
+          AContext.B := 0;
+      if AContext.C < MAX_C then
+          Inc(AContext.C);
+    end;
+end;
 
-      inc(absErrval);
+procedure TJLSScanCodec.UpdateRunContext(var AContext: TJlsRunContext; AError, AMappedError: Integer);
+begin
+  { ISO/IEC 14495-1, A.7.2 code segment A.21. }
+  if AError < 0 then
+      Inc(AContext.NN);
+  Inc(AContext.A, (AMappedError + 1 - AContext.RunInterruptionType) shr 1);
+
+  if AContext.N = FParams.ResetValue then
+    begin
+      AContext.A := AContext.A shr 1;
+      AContext.N := AContext.N shr 1;
+      AContext.NN := AContext.NN shr 1;
     end;
 
-  { Do the Rice mapping }
-  if IsTrue(absErrval and 1) then
-    begin { negative }
-      absErrval := (absErrval + 1) div 2;
-      Errval := -absErrval;
+  Inc(AContext.N);
+end;
+
+function TJLSScanCodec.RunContextMap(const AContext: TJlsRunContext; AError, AK: Integer): Boolean;
+begin
+  { ISO/IEC 14495-1, A.7.2 code segment A.22. }
+  Result := False;
+  if (AK = 0) and (AError > 0) and (2 * AContext.NN < AContext.N) then
+      Result := True
+  else if (AError < 0) and (2 * AContext.NN >= AContext.N) then
+      Result := True
+  else if (AError < 0) and (AK <> 0) then
+      Result := True;
+end;
+
+function TJLSScanCodec.RunContextError(const AContext: TJlsRunContext; ATemp, AK: Integer): Integer;
+var
+  Map: Integer;
+  AbsValue: Integer;
+begin
+  { ISO/IEC 14495-1, A.7.2 code segment A.19. }
+  Map := ATemp and 1;
+  AbsValue := (ATemp + Map) shr 1;
+  if ((AK <> 0) or (2 * AContext.NN >= AContext.N)) = (Map <> 0) then
+      Result := -AbsValue
+  else
+      Result := AbsValue;
+end;
+
+{
+  ISO/IEC 14495-1, A.4.5 code segment A.6 with the escape of A.4.5 step 3.
+  AMappedValue uses a Golomb-Rice code of parameter AK while the unary part stays
+  below LIMIT - qbpp - 1; above that a fixed length escape is written.
+}
+procedure TJLSScanCodec.EncodeMappedValue(AK, AMappedValue, ALimit: Integer);
+var
+  HighBits, GLimit: Integer;
+begin
+  HighBits := AMappedValue shr AK;
+  GLimit := ALimit - FQbpp - 1;
+
+  if GLimit < 1 then
+      JlsError('Invalid Golomb escape limit');
+
+  if HighBits < GLimit then
+    begin
+      FWriter.PutZeros(HighBits);
+      FWriter.PutBits(1, 1);
+      if AK > 0 then
+          FWriter.PutBits(Cardinal(AMappedValue) and ((Cardinal(1) shl AK) - 1), AK);
     end
   else
     begin
-      absErrval := absErrval div 2;
-      Errval := absErrval;
+      FWriter.PutZeros(GLimit);
+      FWriter.PutBits(1, 1);
+      FWriter.PutBits(Cardinal(AMappedValue - 1) and ((Cardinal(1) shl FQbpp) - 1), FQbpp);
     end;
+end;
 
-  Bt := FImageInfo^.b[q];
+function TJLSScanCodec.DecodeMappedValue(AK, ALimit: Integer): Integer;
+var
+  Unary: Integer;
+begin
+  if ALimit - FQbpp - 1 < 1 then
+      JlsError('Invalid Golomb escape limit');
 
-  if ((k = 0) and (2 * Bt <= -Nt)) then
+  Unary := FReader.ReadUnaryCode;
+  if Unary < ALimit - FQbpp - 1 then
     begin
-      { special case: see encoder side }
-      Errval := -(Errval + 1);
-
-      if (Errval < 0)
-      then
-          absErrval := -Errval
+      if AK = 0 then
+          Result := Unary
       else
-          absErrval := Errval;
-    end;
-
-  { center, clip if necessary, and mask final error }
-  if (Sign = -1) then
-    begin
-      Px := Px - FImageInfo^.c[q];
-      Clip(Px, FImageInfo^.alpha);
-      { this is valid if alpha is a power of 2 }
-      Current := (Px - Errval) and (FImageInfo^.alpha - 1);
-    end
-  else begin
-      Px := Px + FImageInfo^.c[q];
-      Clip(Px, FImageInfo^.alpha);
-      { valid if alpha is a power of 2 }
-      Current := (Px + Errval) and (FImageInfo^.alpha - 1);
-    end;
-
-  { update bias stats }
-  Bt := Bt + Errval;
-  FImageInfo^.b[q] := Bt;
-
-  { update Golomb-Rice stats }
-  FImageInfo^.a[q] := FImageInfo^.a[q] + absErrval;
-
-  { check reset (joint for Rice-Golomb and bias cancelation) }
-  if (Nt = FImageInfo^.Reset) then
-    begin
-      Nt := shr_c(Nt, 1);
-      FImageInfo^.n[q] := Nt;
-      FImageInfo^.a[q] := shr_c(FImageInfo^.a[q], 1);
-      Bt := shr_c(Bt, 1);
-      FImageInfo^.b[q] := Bt;
-    end;
-
-  { Do bias estimation for NEXT pixel }
-  inc(Nt);
-  FImageInfo^.n[q] := Nt;
-  if (Bt <= -Nt) then
-    begin
-
-      if (FImageInfo^.c[q] > MIN_C) then
-          dec(FImageInfo^.c[q]);
-      FImageInfo^.b[q] := FImageInfo^.b[q] + Nt;
-      Bt := FImageInfo^.b[q];
-
-      if (Bt <= -Nt) then
-          FImageInfo^.b[q] := -Nt + 1;
-
+          Result := (Unary shl AK) + FReader.ReadValue(AK);
     end
   else
-    if (Bt > 0) then
-    begin
-
-      if (FImageInfo^.c[q] < MAX_C) then
-          inc(FImageInfo^.c[q]);
-      FImageInfo^.b[q] := FImageInfo^.b[q] - Nt;
-      Bt := FImageInfo^.b[q];
-
-      if (Bt > 0) then
-          FImageInfo^.b[q] := 0;
-    end;
-
-  Result := Current;
+      Result := FReader.ReadValue(FQbpp) + 1;
 end;
 
-{ Do end of run DECODING for LOSSLESS images }
-function TJLSLossless.lossless_end_of_run_d(RA, rb: Pixel; RItype: Int): Pixel;
+{
+  Regular mode encoding, ISO/IEC 14495-1, A.3.5 / A.4.5.
+  Returns the reconstructed sample, which differs from AValue when NEAR > 0.
+}
+function TJLSScanCodec.EncodeRegular(AContextId, AValue, APredicted: Integer): Integer;
 var
-  ix,
-    Errval,
-    absErrval,
-    MErrval,
-    k,
-    q,
-    oldmap,
-    Nt,
-    at: Int;
-  Temp: Int;
-  UTemp: ulong;
+  Sign, K, Predicted, ErrorValue, MappedError: Integer;
+  Context: PJlsRegularContext;
 begin
-  q := EOR_0 + RItype;
-  Nt := FImageInfo^.n[q];
-  at := FImageInfo^.a[q];
+  Sign := JlsBitWiseSign(AContextId);
+  Context := @FReg[JlsApplySignForIndex(AContextId, Sign)];
 
-  if IsTrue(RItype) then
-      at := at + Nt div 2;
+  K := ComputeKReg(Context^);
+  Predicted := CorrectPrediction(APredicted + JlsApplySign(Context^.C, Sign));
 
-  { Estimate k }
-  k := 0;
-  while (Nt < at) do
+  ErrorValue := QuantizedError(JlsApplySign(AValue - Predicted, Sign));
+  MappedError := JlsMapErrorValue(ErrorCorrection(Context^, K) xor ErrorValue);
+
+  FLastInfo.RunMode := False;
+  FLastInfo.ContextId := AContextId;
+  FLastInfo.Sign := Sign;
+  FLastInfo.K := K;
+  FLastInfo.Predicted := Predicted;
+  FLastInfo.SampleValue := AValue;
+  FLastInfo.ErrorValue := ErrorValue;
+  FLastInfo.MappedError := MappedError;
+  FLastInfo.RunLength := 0;
+  FLastInfo.BitsStart := FWriter.BitsWritten;
+
+  EncodeMappedValue(K, MappedError, FLimit);
+  UpdateRegContext(Context^, ErrorValue);
+
+  FLastInfo.BitsEnd := FWriter.BitsWritten;
+
+  Result := Reconstruct(Predicted, JlsApplySign(ErrorValue, Sign));
+end;
+
+function TJLSScanCodec.DecodeRegular(AContextId, APredicted: Integer): Integer;
+var
+  Sign, K, Predicted, MappedError, ErrorValue: Integer;
+  Context: PJlsRegularContext;
+begin
+  Sign := JlsBitWiseSign(AContextId);
+  Context := @FReg[JlsApplySignForIndex(AContextId, Sign)];
+
+  K := ComputeKReg(Context^);
+  Predicted := CorrectPrediction(APredicted + JlsApplySign(Context^.C, Sign));
+
+  FLastInfo.RunMode := False;
+  FLastInfo.ContextId := AContextId;
+  FLastInfo.Sign := Sign;
+  FLastInfo.K := K;
+  FLastInfo.Predicted := Predicted;
+  FLastInfo.RunLength := 0;
+  FLastInfo.BitsStart := FReader.BitsRead;
+
+  MappedError := DecodeMappedValue(K, FLimit);
+  ErrorValue := JlsUnmapErrorValue(MappedError);
+  if K = 0 then
+      ErrorValue := ErrorValue xor ErrorCorrection(Context^, K);
+  if Abs(ErrorValue) > 65535 then
+      JlsError('Decoded prediction error is out of range');
+
+  FLastInfo.BitsEnd := FReader.BitsRead;
+  FLastInfo.ErrorValue := ErrorValue;
+  FLastInfo.MappedError := MappedError;
+
+  UpdateRegContext(Context^, ErrorValue);
+
+  ErrorValue := JlsApplySign(ErrorValue, Sign);
+  Result := Reconstruct(Predicted, ErrorValue);
+  FLastInfo.SampleValue := Result;
+end;
+
+procedure TJLSScanCodec.IncRunIndex(ASlot: Integer);
+begin
+  if FRunIndex[ASlot] < JLS_RUN_INDEX_MAX then
+      Inc(FRunIndex[ASlot]);
+end;
+
+procedure TJLSScanCodec.DecRunIndex(ASlot: Integer);
+begin
+  if FRunIndex[ASlot] > 0 then
+      Dec(FRunIndex[ASlot]);
+end;
+
+{
+  ISO/IEC 14495-1, A.7.1 code segment A.18: codes the length of a run.
+  AEndOfLine selects the "run reaches the end of the line" form; otherwise the
+  run is known to be terminated by a sample that differs by more than NEAR.
+}
+procedure TJLSScanCodec.EncodeRunPixels(ARunLength: Integer; AEndOfLine: Boolean; ASlot: Integer);
+var
+  J: Integer;
+begin
+  while ARunLength >= (1 shl JLS_J[FRunIndex[ASlot]]) do
     begin
-      Nt := Nt * 2;
-      inc(k)
+      FWriter.PutBits(1, 1);
+      Dec(ARunLength, 1 shl JLS_J[FRunIndex[ASlot]]);
+      IncRunIndex(ASlot);
     end;
 
-  { read and decode the Golomb code }
-  { Get the number of leading zeros }
-  MErrval := 0;
-  while True do
+  J := JLS_J[FRunIndex[ASlot]];
+  if AEndOfLine then
     begin
-      Temp := FBitIO.zeroLUT[shr_c(FBitIO.reg, 24)];
-      MErrval := MErrval + Temp;
-      if (Temp <> 8) then
-        begin
-          FBitIO.fillbuffer(Temp + 1);
+      if ARunLength <> 0 then
+          FWriter.PutBits(1, 1);
+    end
+  else
+      FWriter.PutBits(Cardinal(ARunLength), J + 1);
+end;
+
+function TJLSScanCodec.DecodeRunPixels(APixelCount, ASlot: Integer): Integer;
+var
+  Index, Count, J: Integer;
+begin
+  Index := 0;
+  while FReader.ReadBit <> 0 do
+    begin
+      J := JLS_J[FRunIndex[ASlot]];
+      Count := 1 shl J;
+      if Count > APixelCount - Index then
+          Count := APixelCount - Index;
+      Inc(Index, Count);
+      if Count = (1 shl J) then
+          IncRunIndex(ASlot);
+      if Index = APixelCount then
           Break;
-        end;
-
-      FBitIO.fillbuffer(8);
     end;
 
-  eor_limit := FImageInfo^.Limit - FImageInfo^.limit_reduce;
-
-  if (MErrval < eor_limit) then
+  if Index <> APixelCount then
     begin
-      { now add the binary part of the Golomb code }
-      if IsTrue(k) then
-        begin
-          MErrval := MErrval shl k;
-          UTemp := shr_c(FBitIO.reg, 32 - (k));
-          FBitIO.fillbuffer(k);
-          MErrval := MErrval + UTemp;
-        end;
-    end
-  else
-    begin
-      { the original unary would have been too long:
-        (mapped value)-1 was sent verbatim }
-      MErrval := shr_c(FBitIO.reg, 32 - (FImageInfo^.qbpp));
-      FBitIO.fillbuffer(FImageInfo^.qbpp);
-
-      inc(MErrval);
+      J := JLS_J[FRunIndex[ASlot]];
+      if J > 0 then
+          Inc(Index, FReader.ReadValue(J));
     end;
 
-  if ((k = 0) and IsTrue(RItype or MErrval) and (2 * FImageInfo^.b[q] < Nt)) then
-      oldmap := 1
-  else
-      oldmap := 0;
-  {
-    Note: the Boolean variable 'oldmap' is not
-    identical to the variable 'map' in the
-    JPEG-LS draft. We have
-    oldmap = (qdiff<0) ? (1-map) : map;
-  }
+  if Index > APixelCount then
+      JlsError('Run length exceeds the coded line');
 
-  MErrval := MErrval + (RItype + oldmap);
-
-  if IsTrue(MErrval and 1) then
-    begin { negative }
-      Errval := oldmap - (MErrval + 1) div 2;
-      absErrval := -Errval - RItype;
-      inc(FImageInfo^.b[q]);
-    end
-  else begin { nonnegative }
-      Errval := MErrval div 2;
-      absErrval := Errval - RItype;
-    end;
-
-  if (rb < RA) then
-      ix := (rb - Errval) and (FImageInfo^.alpha - 1)
-  else { includes case a==b }
-      ix := (rb + Errval) and (FImageInfo^.alpha - 1);
-
-  { update stats }
-  FImageInfo^.a[q] := FImageInfo^.a[q] + absErrval;
-  if (FImageInfo^.n[q] = FImageInfo^.Reset) then
-    begin
-      FImageInfo^.n[q] := shr_c(FImageInfo^.n[q], 1);
-      FImageInfo^.a[q] := shr_c(FImageInfo^.a[q], 1);
-      FImageInfo^.b[q] := shr_c(FImageInfo^.b[q], 1);
-    end;
-
-  inc(FImageInfo^.n[q]); { for next pixel }
-
-  Result := ix;
+  Result := Index;
 end;
 
-function TJLSLossless.lossless_undoscanline(psl: ppixelarray; { previous scanline }
-  SL: ppixelarray; { current scanline }
-  no: Int; COLOR: Int): Int;
+procedure TJLSScanCodec.EncodeRunInterruptionError(AContextIndex: Integer; AError: Integer; ASlot: Integer);
 var
-  i, psfix: Int;
-  Diff: Int;
-  RA, rb, RC, Rd: Pixel;
-  Sign: Int;
-  cont: Int;
-  Px: Pixel;
-  n, M: Int;
-  MinX, MaxX: Pixel;
+  Context: PJlsRunContext;
+  K, MappedError: Integer;
 begin
-  psfix := 0;
+  { ISO/IEC 14495-1, A.7.2 code segment A.21. }
+  Context := @FRun[AContextIndex];
+  K := ComputeKRun(Context^);
+  MappedError := 2 * Abs(AError) - Context^.RunInterruptionType -
+    Ord(RunContextMap(Context^, AError, K));
 
-  { **********************************************/
-    /* Do for all pixels in the row in 8-bit mode */
-    /********************************************** }
-  if (FImageInfo^.bpp16 = False) then
-    begin
-
-      RC := psl^[0];
-      rb := psl^[1];
-      RA := SL^[0];
-
-      i := 1;
-
-      repeat
-
-        Rd := psl^[i + 1];
-
-        { Quantize the gradient }
-        cont := FImageInfo^.vLUT[0][Rd - rb + LUTMAX8] +
-          FImageInfo^.vLUT[1][rb - RC + LUTMAX8] +
-          FImageInfo^.vLUT[2][RC - RA + LUTMAX8];
-
-        if (cont = 0) then
-          begin
-            { *********** RUN STATE ********** }
-
-            { get length of the run }
-            { arg is # of pixels left }
-            M := FMelcode.process_run_dec(no - i + 1, COLOR);
-            n := M;
-
-            if (M > 0) then
-              begin { run of nonzero length, otherwise
-                  we go directly to the end-of-run
-                  state }
-                repeat
-                  SL^[i] := RA;
-                  inc(i);
-                  dec(n);
-                until not(n > 0);
-
-                if (i > no) then { end of line }
-                  begin
-                    Result := 0;
-                    Exit;
-                  end;
-                { update context pixels }
-                rb := psl^[i];
-                Rd := psl^[i + 1];
-              end;
-
-            { Do end of run encoding for LOSSLESS images }
-            if (RA = rb) then
-                RA := lossless_end_of_run_d(RA, rb, 1)
-            else
-                RA := lossless_end_of_run_d(RA, rb, 0);
-
-          end { Run state block }
-        else
-          begin
-            { ************ REGULAR CONTEXT ********** }
-
-            Px := predict(rb, RA, RC);
-
-            { map symmetric contexts }
-            cont := FImageInfo^.classmap[cont];
-
-            if (cont < 0) then
-              begin
-                Sign := -1;
-                cont := -cont;
-              end
-            else
-                Sign := +1;
-
-            { decode a Rice code of a given context }
-            RA := lossless_regular_mode_d(cont, Sign, Px);
-
-          end;
-        SL^[i] := RA;
-        RC := rb;
-        rb := Rd;
-        inc(i);
-
-      until not(i <= no);
-
-    end
-  else
-
-    { ***********************************************/
-      /* Do for all pixels in the row in 16-bit mode */
-      /*********************************************** }
-    begin
-
-      RC := ENDIAN16(psl^[0]);
-      rb := ENDIAN16(psl^[1]);
-      RA := ENDIAN16(SL^[0]);
-
-      i := 1;
-      repeat
-
-        Rd := ENDIAN16(psl^[i + 1]);
-
-        { Quantize the gradient }
-
-        { Following segment assumes that T3 <= LUTMAX16 }
-        { This condition should have been checked when the
-          lookup tables were built }
-        Diff := Rd - rb;
-
-        if (Diff < 0) then
-          begin
-            if (Diff > -LUTMAX16)
-            then
-                cont := FImageInfo^.vLUT[0][Diff + LUTMAX16]
-            else
-                cont := 7 * CREGIONS * CREGIONS
-          end
-        else
-          begin
-            if (Diff < LUTMAX16)
-            then
-                cont := FImageInfo^.vLUT[0][Diff + LUTMAX16]
-            else
-                cont := 8 * CREGIONS * CREGIONS;
-          end;
-
-        Diff := rb - RC;
-        if (Diff < 0) then
-          begin
-            if (Diff > -LUTMAX16)
-            then
-                cont := cont + FImageInfo^.vLUT[1][Diff + LUTMAX16]
-            else
-                cont := cont + 7 * CREGIONS;
-          end
-        else
-          begin
-            if (Diff < LUTMAX16)
-            then
-                cont := cont + FImageInfo^.vLUT[1][Diff + LUTMAX16]
-            else
-                cont := cont + 8 * CREGIONS;
-          end;
-
-        Diff := RC - RA;
-        if (Diff < 0) then
-          begin
-            if (Diff > -LUTMAX16)
-            then
-                cont := cont + FImageInfo^.vLUT[2][Diff + LUTMAX16]
-            else
-                cont := cont + 7;
-          end
-        else
-          begin
-            if (Diff < LUTMAX16)
-            then
-                cont := cont + FImageInfo^.vLUT[2][Diff + LUTMAX16]
-            else
-                cont := cont + 8;
-          end;
-
-        if (cont = 0) then
-          begin
-
-            { ********** RUN STATE ********** }
-
-            { get length of the run }
-            { arg is # of pixels left }
-            n := FMelcode.process_run_dec(no - i + 1, COLOR);
-            M := n;
-
-            if (M > 0) then
-              begin { run of nonzero length, otherwise
-                  we go directly to the end-of-run
-                  state }
-
-                repeat
-
-                  SL^[i] := ENDIAN16(RA);
-                  inc(i);
-                  dec(n);
-                until not(n > 0);
-
-                if (i > no) then
-                  { end of line }
-                  begin
-                    Result := 0;
-                    Exit;
-                  end;
-
-                { update context pixels }
-                rb := ENDIAN16(psl^[i]);
-                Rd := ENDIAN16(psl^[i + 1]);
-              end;
-
-            { Do end of run encoding for LOSSLESS images }
-            if (RA = rb) then
-                RA := lossless_end_of_run_d(RA, rb, 1)
-            else
-                RA := lossless_end_of_run_d(RA, rb, 0);
-
-          end
-        else
-          begin
-            { ********** REGULAR CONTEXT ********** }
-
-            Px := predict(rb, RA, RC);
-
-            { map symmetric contexts }
-            cont := FImageInfo^.classmap[cont];
-
-            if (cont < 0) then
-              begin
-                Sign := -1;
-                cont := -cont;
-              end
-            else
-                Sign := +1;
-
-            { decode a Rice code of a given context }
-            RA := lossless_regular_mode_d(cont, Sign, Px);
-
-          end;
-        SL^[i] := ENDIAN16(RA);
-
-        // if  FDebugCounter<> ENDIAN16(Ra)
-        // then raise Exception.Create('Error Message Pos : '+IntToStr(FDebugStream.Position-18)+' Pos Val: '+IntToStr(FDebugCounter)+'<> (Ra) i: '+IntTostr(ENDIAN16(Ra))+' i: '+IntToStr(i));
-
-        RC := rb;
-        rb := Rd;
-        inc(i);
-
-      until not(i <= no);
-    end; { End "if 8/16 bit" }
-
-  Result := 0;
-
+  EncodeMappedValue(K, MappedError, FLimit - JLS_J[FRunIndex[ASlot]] - 1);
+  UpdateRunContext(Context^, AError, MappedError);
 end;
 
-function TJLSLossless.lossless_undoscanline_pixel(psl, SL: ppixelarray;
-  no: Int): Int;
+function TJLSScanCodec.DecodeRunInterruptionError(AContextIndex: Integer; ASlot: Integer): Integer;
 var
-  i, psfix, n_c, COLOR, enter_run, break_run, was_in_run, test_run: Int;
-  Sign: Int;
-  cont: Int;
-  c_cont: array [0 .. MAX_COMPONENTS - 1] of Int;
-  n, M: Int;
-  RA, rb, RC, Rd, Px: Pixel;
-  c_aa: array [0 .. MAX_COMPONENTS - 1] of Pixel;
-  c_bb: array [0 .. MAX_COMPONENTS - 1] of Pixel;
-  c_cc: array [0 .. MAX_COMPONENTS - 1] of Pixel;
-  c_dd: array [0 .. MAX_COMPONENTS - 1] of Pixel;
-  c_xx: array [0 .. MAX_COMPONENTS - 1] of Pixel;
-  Diff: Int;
+  Context: PJlsRunContext;
+  K, MappedError, Temp: Integer;
 begin
-  enter_run := 0;
-  was_in_run := 0;
-  psfix := 0;
+  { ISO/IEC 14495-1, A.7.2 code segments A.19 and A.21. }
+  Context := @FRun[AContextIndex];
+  K := ComputeKRun(Context^);
+  MappedError := DecodeMappedValue(K, FLimit - JLS_J[FRunIndex[ASlot]] - 1);
+  Temp := MappedError + Context^.RunInterruptionType;
+  Result := RunContextError(Context^, Temp, K);
+  UpdateRunContext(Context^, Result, MappedError);
+end;
 
-  { **********************************************
-    * Do for all pixels in the row in 8-bit mode *
-    ********************************************** }
-  if (FImageInfo^.bpp16 = False) then
+function TJLSScanCodec.EncodeRunInterruptionPixel(AValue, ARA, ARB, ASlot: Integer): Integer;
+var
+  Sign, ErrorValue: Integer;
+begin
+  if Abs(ARA - ARB) <= FParams.NearLossless then
     begin
+      ErrorValue := QuantizedError(AValue - ARA);
+      EncodeRunInterruptionError(1, ErrorValue, ASlot);
+      Result := Reconstruct(ARA, ErrorValue);
+    end
+  else
+    begin
+      { The run is interrupted by a sample that is not close to Rb; the error is
+        measured against Rb and normalized with the sign of (Rb - Ra). }
+      Sign := JlsSign(ARB - ARA);
+      ErrorValue := QuantizedError((AValue - ARB) * Sign);
+      EncodeRunInterruptionError(0, ErrorValue, ASlot);
+      Result := Reconstruct(ARB, ErrorValue * Sign);
+    end;
+end;
 
-      for n_c := 0 to pred(FImageInfo^.Components) do
+function TJLSScanCodec.EncodeRunInterruptionComponent(AValue, ARA, ARB: Integer): Integer;
+var
+  Sign, ErrorValue: Integer;
+begin
+  { Multi component scans always use run interruption context 0, see
+    ISO/IEC 14495-1, A.7.2. }
+  Sign := JlsSign(ARB - ARA);
+  ErrorValue := QuantizedError((AValue - ARB) * Sign);
+  EncodeRunInterruptionError(0, ErrorValue, 0);
+  Result := Reconstruct(ARB, ErrorValue * Sign);
+end;
+
+function TJLSScanCodec.DecodeRunInterruptionPixel(ARA, ARB, ASlot: Integer): Integer;
+var
+  Sign, ErrorValue: Integer;
+begin
+  if Abs(ARA - ARB) <= FParams.NearLossless then
+    begin
+      ErrorValue := DecodeRunInterruptionError(1, ASlot);
+      Result := Reconstruct(ARA, ErrorValue);
+    end
+  else
+    begin
+      Sign := JlsSign(ARB - ARA);
+      ErrorValue := DecodeRunInterruptionError(0, ASlot);
+      Result := Reconstruct(ARB, ErrorValue * Sign);
+    end;
+end;
+
+function TJLSScanCodec.DecodeRunInterruptionComponent(ARA, ARB: Integer): Integer;
+var
+  Sign, ErrorValue: Integer;
+begin
+  Sign := JlsSign(ARB - ARA);
+  ErrorValue := DecodeRunInterruptionError(0, 0);
+  Result := Reconstruct(ARB, ErrorValue * Sign);
+end;
+
+{ ---------------------------------------------------------------------------
+  Line level coding.  APrevious points to the virtual line of the previous row,
+  ACurrent to the line that is being coded; index 0 and Width+1 are the virtual
+  edge samples. }
+
+procedure TJLSScanCodec.EncodeSampleLine(APrevious, ACurrent: PInteger; ASlot: Integer);
+var
+  Index, RA, RB, RC, RD, QS: Integer;
+begin
+  Index := 1;
+  while Index <= FParams.Width do
+    begin
+      RA := ACurrent[Index - 1];
+      RB := APrevious[Index];
+      RC := APrevious[Index - 1];
+      RD := APrevious[Index + 1];
+
+      QS := ContextId(Quantize(RD - RB), Quantize(RB - RC), Quantize(RC - RA));
+      if QS <> 0 then
         begin
-          c_cc[n_c] := psl^[n_c];
-          c_bb[n_c] := psl^[FImageInfo^.Components + n_c];
-          c_aa[n_c] := SL^[n_c];
-        end;
+          ACurrent[Index] := EncodeRegular(QS, ACurrent[Index], PredictedValue(RA, RB, RC));
+          Inc(Index);
+        end
+      else
+          Inc(Index, EncodeRunMode(Index, APrevious, ACurrent, ASlot));
 
-      i := FImageInfo^.Components;
-      COLOR := -1;
+      if Assigned(FOnSampleDone) then
+          FOnSampleDone(FCurY, FCurC, Index - 1);
+    end;
+end;
 
-      repeat
+procedure TJLSScanCodec.DecodeSampleLine(APrevious, ACurrent: PInteger; ASlot: Integer);
+var
+  Index, RA, RB, RC, RD, QS: Integer;
+begin
+  Index := 1;
+  while Index <= FParams.Width do
+    begin
+      RA := ACurrent[Index - 1];
+      RB := APrevious[Index];
+      RC := APrevious[Index - 1];
+      RD := APrevious[Index + 1];
 
-        if not IsTrue(was_in_run) then
-            COLOR := (COLOR + 1) mod FImageInfo^.Components
-        else
-            COLOR := 0;
+      QS := ContextId(Quantize(RD - RB), Quantize(RB - RC), Quantize(RC - RA));
+      if QS <> 0 then
+        begin
+          ACurrent[Index] := DecodeRegular(QS, PredictedValue(RA, RB, RC));
+          Inc(Index);
+        end
+      else
+          Inc(Index, DecodeRunMode(Index, APrevious, ACurrent, ASlot));
 
-        if (COLOR = 0) then
+      if Assigned(FOnSampleDone) then
+          FOnSampleDone(FCurY, FCurC, Index - 1);
+    end;
+end;
 
-          for n_c := 0 to pred(FImageInfo^.Components) do
+function TJLSScanCodec.EncodeRunMode(AIndex: Integer; APrevious, ACurrent: PInteger; ASlot: Integer): Integer;
+var
+  CountRemain, RA, RunLength: Integer;
+begin
+  CountRemain := FParams.Width - (AIndex - 1);
+  RA := ACurrent[AIndex - 1];
+  RunLength := 0;
+
+  while RunLength < CountRemain do
+    begin
+      if Abs(ACurrent[AIndex + RunLength] - RA) > FParams.NearLossless then
+          Break;
+      ACurrent[AIndex + RunLength] := RA;
+      Inc(RunLength);
+    end;
+
+  FLastInfo.RunMode := True;
+  FLastInfo.ContextId := Ord(RunLength <> CountRemain);
+  FLastInfo.Sign := 0;
+  FLastInfo.K := ComputeKRun(FRun[0]);
+  FLastInfo.Predicted := RA;
+  FLastInfo.SampleValue := ACurrent[AIndex + RunLength];
+  FLastInfo.RunLength := RunLength;
+  FLastInfo.BitsStart := FWriter.BitsWritten;
+
+  EncodeRunPixels(RunLength, RunLength = CountRemain, ASlot);
+
+  if RunLength = CountRemain then
+    begin
+      FLastInfo.BitsEnd := FWriter.BitsWritten;
+      Exit(RunLength);
+    end;
+
+  ACurrent[AIndex + RunLength] :=
+    EncodeRunInterruptionPixel(ACurrent[AIndex + RunLength], RA, APrevious[AIndex + RunLength], ASlot);
+  DecRunIndex(ASlot);
+  FLastInfo.BitsEnd := FWriter.BitsWritten;
+  Result := RunLength + 1;
+end;
+
+function TJLSScanCodec.DecodeRunMode(AIndex: Integer; APrevious, ACurrent: PInteger; ASlot: Integer): Integer;
+var
+  CountRemain, RA, RunLength, i: Integer;
+begin
+  CountRemain := FParams.Width - (AIndex - 1);
+  RA := ACurrent[AIndex - 1];
+
+  FLastInfo.RunMode := True;
+  FLastInfo.Sign := 0;
+  FLastInfo.K := ComputeKRun(FRun[0]);
+  FLastInfo.Predicted := RA;
+  FLastInfo.BitsStart := FReader.BitsRead;
+
+  RunLength := DecodeRunPixels(CountRemain, ASlot);
+  for i := 0 to RunLength - 1 do
+      ACurrent[AIndex + i] := RA;
+
+  FLastInfo.RunLength := RunLength;
+  FLastInfo.ContextId := Ord(RunLength <> CountRemain);
+  FLastInfo.SampleValue := ACurrent[AIndex];
+
+  if RunLength = CountRemain then
+    begin
+      FLastInfo.BitsEnd := FReader.BitsRead;
+      Exit(RunLength);
+    end;
+
+  ACurrent[AIndex + RunLength] :=
+    DecodeRunInterruptionPixel(RA, APrevious[AIndex + RunLength], ASlot);
+  DecRunIndex(ASlot);
+  FLastInfo.BitsEnd := FReader.BitsRead;
+  FLastInfo.SampleValue := ACurrent[AIndex + RunLength];
+  Result := RunLength + 1;
+end;
+
+{ ---------------------------------------------------------------------------
+  Sample interleaved (PIXEL_INT) coding: every position codes all components. }
+
+function TJLSScanCodec.EncodeRunModeTuple(AIndex: Integer): Integer;
+var
+  CountRemain, RunLength, c, i: Integer;
+  RA: array [0 .. JLS_MAX_COMPONENTS_IN_SCAN - 1] of Integer;
+  IsNear: Boolean;
+begin
+  CountRemain := FParams.Width - (AIndex - 1);
+  for c := 0 to FParams.ComponentCount - 1 do
+      RA[c] := FCurrentLine[c * FLineLength + AIndex - 1];
+
+  RunLength := 0;
+  while RunLength < CountRemain do
+    begin
+      IsNear := True;
+      for c := 0 to FParams.ComponentCount - 1 do
+          if Abs(FCurrentLine[c * FLineLength + AIndex + RunLength] - RA[c]) > FParams.NearLossless then
             begin
-              c_dd[n_c] := psl^[i + FImageInfo^.Components + n_c];
-
-              { Quantize the gradient }
-              c_cont[n_c] := FImageInfo^.vLUT[0][c_dd[n_c] - c_bb[n_c] + LUTMAX8] +
-                FImageInfo^.vLUT[1][c_bb[n_c] - c_cc[n_c] + LUTMAX8] +
-                FImageInfo^.vLUT[2][c_cc[n_c] - c_aa[n_c] + LUTMAX8];
+              IsNear := False;
+              Break;
             end;
 
-        RA := c_aa[COLOR];
-        rb := c_bb[COLOR];
-        RC := c_cc[COLOR];
-        Rd := c_dd[COLOR];
-        cont := c_cont[COLOR];
+      if not IsNear then
+          Break;
 
-        enter_run := 0;
-        was_in_run := 0;
-        test_run := 0;
+      for c := 0 to FParams.ComponentCount - 1 do
+          FCurrentLine[c * FLineLength + AIndex + RunLength] := RA[c];
+      Inc(RunLength);
+    end;
 
-        if (COLOR = 0) then
-          begin
-            test_run := 1;
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              begin
-                if (c_cont[n_c] <> 0) then
-                  begin
-                    test_run := 0;
-                    Break;
-                  end;
-              end;
-          end;
+  EncodeRunPixels(RunLength, RunLength = CountRemain, 0);
 
-        if IsTrue(test_run) then
-          begin
-            { ********** RUN STATE ********* }
-            enter_run := 0;
-            was_in_run := 1;
+  if RunLength = CountRemain then
+      Exit(RunLength);
 
-            { get length of the run }
-            { arg is # of pixels left }
-            n := FMelcode.process_run_dec((no + FImageInfo^.Components - 1 - i + 1) div FImageInfo^.Components, 0);
-            M := n;
-
-            if (M > 0) then
-              begin { run of nonzero length, otherwise
-                  we go directly to the end-of-run
-                  state }
-                repeat
-                  for n_c := 0 to pred(FImageInfo^.Components) do
-                    begin
-                      SL^[i] := c_aa[n_c];
-                      inc(i);
-                    end;
-                  dec(n);
-                until not(n > 0);
-
-                if (i > no + FImageInfo^.Components - 1) then { end of line }
-                  begin
-                    Result := 0;
-                    Exit;
-                  end;
-                { update context pixels }
-                for n_c := 0 to pred(FImageInfo^.Components) do
-                  begin
-                    c_bb[n_c] := psl^[i + n_c];
-                    c_dd[n_c] := psl^[i + FImageInfo^.Components + n_c];
-                  end;
-
-              end;
-
-            { here we handle the "end-of-run" stat }
-
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              begin
-                { The end of run is processed for each component }
-                RA := c_aa[n_c];
-                rb := c_bb[n_c];
-                c_xx[n_c] := lossless_end_of_run_d(RA, rb, 0);
-                c_aa[n_c] := c_xx[n_c];
-              end; { Components loop }
-
-          end { Run state block }
-        else
-          begin
-
-            { ******* REGULAR CONTEXT ******* }
-            Px := predict(rb, RA, RC);
-
-            cont := FImageInfo^.classmap[cont];
-
-            if (cont < 0) then
-              begin
-                Sign := -1;
-                cont := -cont;
-              end
-            else
-                Sign := +1;
-
-            { decode a Rice code of a given context }
-            RA := lossless_regular_mode_d(cont, Sign, Px);
-            c_aa[COLOR] := RA;
-          end;
-
-        if not IsTrue(was_in_run) then
-          begin
-            SL^[i] := RA;
-            c_cc[COLOR] := rb;
-            c_bb[COLOR] := Rd;
-            inc(i);
-          end
-        else
-          begin
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              begin
-                SL^[i + n_c] := c_aa[n_c];
-                c_cc[n_c] := c_bb[n_c];
-                c_bb[n_c] := c_dd[n_c];
-              end;
-            inc(i, FImageInfo^.Components);
-          end;
-
-      until not(i <= (no + FImageInfo^.Components - 1));
-
-    end
-  else
+  for c := 0 to FParams.ComponentCount - 1 do
     begin
-      { ***********************************************
-        * Do for all pixels in the row in 16-bit mode *
-        *********************************************** }
+      i := c * FLineLength + AIndex + RunLength;
+      FCurrentLine[i] := EncodeRunInterruptionComponent(FCurrentLine[i], RA[c], FPreviousLine[i]);
+    end;
 
-      for n_c := 0 to pred(FImageInfo^.Components) do
+  DecRunIndex(0);
+  Result := RunLength + 1;
+end;
+
+function TJLSScanCodec.DecodeRunModeTuple(AIndex: Integer): Integer;
+var
+  CountRemain, RunLength, c, i: Integer;
+  RA: array [0 .. JLS_MAX_COMPONENTS_IN_SCAN - 1] of Integer;
+begin
+  CountRemain := FParams.Width - (AIndex - 1);
+  for c := 0 to FParams.ComponentCount - 1 do
+      RA[c] := FCurrentLine[c * FLineLength + AIndex - 1];
+
+  RunLength := DecodeRunPixels(CountRemain, 0);
+  for c := 0 to FParams.ComponentCount - 1 do
+    for i := 0 to RunLength - 1 do
+        FCurrentLine[c * FLineLength + AIndex + i] := RA[c];
+
+  if RunLength = CountRemain then
+      Exit(RunLength);
+
+  for c := 0 to FParams.ComponentCount - 1 do
+    begin
+      i := c * FLineLength + AIndex + RunLength;
+      FCurrentLine[i] := DecodeRunInterruptionComponent(RA[c], FPreviousLine[i]);
+    end;
+
+  DecRunIndex(0);
+  Result := RunLength + 1;
+end;
+
+{
+  Sample interleaved (PIXEL_INT) coding.
+
+  When at least one component has a non-zero context id the whole pixel is coded
+  in regular mode; a component whose own context id is zero is then coded in
+  context 0, exactly like the reference implementation.
+}
+procedure TJLSScanCodec.EncodeTupleLine;
+var
+  Index, RA, RB, RC, RD, QS, c, Sum: Integer;
+  Q: array [0 .. JLS_MAX_COMPONENTS_IN_SCAN - 1] of Integer;
+begin
+  Index := 1;
+  while Index <= FParams.Width do
+    begin
+      Sum := 0;
+      for c := 0 to FParams.ComponentCount - 1 do
         begin
-          c_cc[n_c] := ENDIAN16(psl^[n_c]);
-          c_bb[n_c] := ENDIAN16(psl^[FImageInfo^.Components + n_c]);
-          c_aa[n_c] := ENDIAN16(SL^[n_c]);
+          RA := FCurrentLine[c * FLineLength + Index - 1];
+          RB := FPreviousLine[c * FLineLength + Index];
+          RC := FPreviousLine[c * FLineLength + Index - 1];
+          RD := FPreviousLine[c * FLineLength + Index + 1];
+          Q[c] := ContextId(Quantize(RD - RB), Quantize(RB - RC), Quantize(RC - RA));
+          Inc(Sum, Abs(Q[c]));
         end;
 
-      i := FImageInfo^.Components;
-      COLOR := -1;
-
-      repeat
-
-        if not IsTrue(was_in_run)
-        then
-            COLOR := (COLOR + 1) mod FImageInfo^.Components
-        else
-            COLOR := 0;
-
-        if (COLOR = 0) then
-          begin
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              begin
-
-                c_dd[n_c] := ENDIAN16(psl^[i + FImageInfo^.Components + n_c]);
-
-                { Quantize the gradient }
-
-                { Following segment assumes that T3 <= LUTMAX16 }
-                { This condition should have been checked when the
-                  lookup tables were built }
-                Diff := c_dd[n_c] - c_bb[n_c];
-                if (Diff < 0) then
-                  begin
-                    if (Diff > -LUTMAX16) then
-                        c_cont[n_c] := FImageInfo^.vLUT[0][Diff + LUTMAX16]
-                    else
-                        c_cont[n_c] := 7 * CREGIONS * CREGIONS;
-                  end
-                else
-                  begin
-                    if (Diff < LUTMAX16) then
-                        c_cont[n_c] := FImageInfo^.vLUT[0][Diff + LUTMAX16]
-                    else
-                        c_cont[n_c] := 8 * CREGIONS * CREGIONS;
-                  end;
-
-                Diff := c_bb[n_c] - c_cc[n_c];
-                if (Diff < 0) then
-                  begin
-                    if (Diff > -LUTMAX16) then
-                        c_cont[n_c] := c_cont[n_c] + FImageInfo^.vLUT[1][Diff + LUTMAX16]
-                    else
-                        c_cont[n_c] := c_cont[n_c] + 7 * CREGIONS;
-                  end
-                else
-                  begin
-                    if (Diff < LUTMAX16) then
-                        c_cont[n_c] := c_cont[n_c] + FImageInfo^.vLUT[1][Diff + LUTMAX16]
-                    else
-                        c_cont[n_c] := c_cont[n_c] + 8 * CREGIONS;
-                  end;
-
-                Diff := c_cc[n_c] - c_aa[n_c];
-                if (Diff < 0) then
-                  begin
-                    if (Diff > -LUTMAX16) then
-                        c_cont[n_c] := c_cont[n_c] + FImageInfo^.vLUT[2][Diff + LUTMAX16]
-                    else
-                        c_cont[n_c] := c_cont[n_c] + 7;
-                  end
-                else
-                  begin
-                    if (Diff < LUTMAX16) then
-                        c_cont[n_c] := c_cont[n_c] + FImageInfo^.vLUT[2][Diff + LUTMAX16]
-                    else
-                        c_cont[n_c] := c_cont[n_c] + 8;
-                  end;
-
-              end;
-          end;
-
-        RA := c_aa[COLOR];
-        rb := c_bb[COLOR];
-        RC := c_cc[COLOR];
-        Rd := c_dd[COLOR];
-        cont := c_cont[COLOR];
-
-        enter_run := 0;
-        was_in_run := 0;
-        test_run := 0;
-
-        if (COLOR = 0) then
-          begin
-            test_run := 1;
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              if (c_cont[n_c] <> 0) then
-                begin
-                  test_run := 0;
-                  Break;
-                end;
-          end;
-
-        if IsTrue(test_run) then
-          begin
-
-            { ********* RUN STATE ********* }
-            enter_run := 1;
-            was_in_run := 1;
-
-            { get length of the run }
-            { arg is # of pixels left }
-            n := FMelcode.process_run_dec((no + FImageInfo^.Components - 1 - i + 1) div FImageInfo^.Components, 0);
-            M := n;
-            if (M > 0) then
-              begin { run of nonzero length, otherwise
-                  we go directly to the end-of-run
-                  state }
-
-                repeat
-
-                  SL^[i] := ENDIAN16(c_aa[n_c]);
-                  inc(i);
-                  dec(n);
-                until not(n > 0);
-
-                if (i > no) then
-                  { end of line }
-                  begin
-                    Result := 0;
-                    Exit;
-                  end;
-
-                { update context pixels }
-                c_bb[n_c] := ENDIAN16(psl^[i + n_c]);
-                c_dd[n_c] := ENDIAN16(psl^[i + FImageInfo^.Components + n_c]);
-              end;
-
-            { here we handle the "end-of-run" state }
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              begin
-                { The end of run is processed for each component }
-                RA := c_aa[n_c];
-                rb := c_bb[n_c];
-                c_xx[n_c] := lossless_end_of_run_d(RA, rb, 0);
-                c_aa[n_c] := c_xx[n_c];
-              end; { Components loop }
-
-          end { Run state block }
-        else
-          begin
-
-            { ******** REGULAR CONTEXT ******** }
-
-            Px := predict(rb, RA, RC);
-
-            cont := FImageInfo^.classmap[cont];
-
-            if (cont < 0) then
-              begin
-                Sign := -1;
-                cont := -cont;
-              end
-            else
-                Sign := +1;
-
-            { decode a Rice code of a given context }
-            RA := lossless_regular_mode_d(cont, Sign, Px);
-            c_aa[COLOR] := RA;
-
-          end;
-
-        if not IsTrue(was_in_run) then
-          begin
-            SL^[i] := ENDIAN16(RA);
-            c_cc[COLOR] := rb;
-            c_bb[COLOR] := Rd;
-            inc(i);
-          end
-        else begin
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              begin
-                SL^[i + n_c] := ENDIAN16(c_aa[n_c]);
-                c_cc[n_c] := c_bb[n_c];
-                c_bb[n_c] := c_dd[n_c];
-              end;
-            i := i + FImageInfo^.Components;
-          end;
-
-      until not(i <= (no + FImageInfo^.Components - 1));
-
-    end; { ends "if 8/16 bit }
-
-  Result := 0;
-end;
-
-{ Do end of run encoding for LOSSLESS images }
-procedure TJLSLossless.lossless_end_of_run_e(RA, rb, ix: Pixel; RItype: Int);
-var
-  Errval,
-    MErrval,
-    q,
-    absErrval,
-    oldmap,
-    k,
-    at,
-    unary: Int;
-  Nt: Int;
-begin
-  q := EOR_0 + RItype;
-  Nt := FImageInfo^.n[q];
-  at := FImageInfo^.a[q];
-
-  Errval := ix - rb;
-  if IsTrue(RItype) then
-      at := at + shr_c(Nt, 1)
-  else begin
-      if (rb < RA) then
-          Errval := -Errval;
-    end;
-
-  { Estimate k }
-  k := 0;
-  while (Nt < at) do
-    begin
-      Nt := Nt shl 1;
-      inc(k);
-    end;
-
-  if (Errval < 0) then
-      Errval := Errval + FImageInfo^.alpha;
-  if (Errval >= FImageInfo^.ceil_half_alpha) then
-      Errval := Errval - FImageInfo^.alpha;
-
-  if ((k = 0) and IsTrue(Errval) and ((FImageInfo^.b[q] shl 1) < Nt)) then
-      oldmap := 1
-  else
-      oldmap := 0;
-
-  { Note: the Boolean variable 'oldmap' is not
-    identical to the variable 'map' in the
-    JPEG-LS draft. We have
-    oldmap = (Errval<0) ? (1-map) : map;
-  }
-
-  { Error mapping for run-interrupted sample (Figure A.22) }
-  if (Errval < 0) then
-    begin
-      MErrval := -(Errval shl 1) - 1 - RItype + oldmap;
-      inc(FImageInfo^.b[q]);
-    end
-  else
-      MErrval := (Errval shl 1) - RItype - oldmap;
-
-  absErrval := shr_c((MErrval + 1 - RItype), 1);
-
-  { Update variables for run-interruped sample (Figure A.23) }
-  FImageInfo^.a[q] := FImageInfo^.a[q] + absErrval;
-
-  if (FImageInfo^.n[q] = FImageInfo^.Reset) then
-    begin
-      FImageInfo^.n[q] := shr_c(FImageInfo^.n[q], 1);
-      FImageInfo^.a[q] := shr_c(FImageInfo^.a[q], 1);
-      FImageInfo^.b[q] := shr_c(FImageInfo^.b[q], 1);
-    end;
-
-  inc(FImageInfo^.n[q]); { for next pixel }
-
-  { Do the actual Golomb encoding: }
-  eor_limit := FImageInfo^.Limit - FImageInfo^.limit_reduce;
-  unary := shr_c(MErrval, k);
-  if (unary < eor_limit) then
-    begin
-      FBitIO.put_zeros(unary);
-      FBitIO.putbits((1 shl k) + (MErrval and ((1 shl k) - 1)), k + 1);
-    end
-  else begin
-      FBitIO.put_zeros(eor_limit);
-      FBitIO.putbits((1 shl FImageInfo^.qbpp) + MErrval - 1, FImageInfo^.qbpp + 1);
-    end;
-end;
-
-{ Do Golomb statistics and ENCODING for LOSS-LESS images }
-procedure TJLSLossless.lossless_regular_mode_e(q, Sign, Px: Int; xp: ppixel);
-var
-  at, Nt, nst, Bt, absErrval, Errval, MErrval, ix: Int;
-  unary: Int;
-  Temp: Int;
-  k: Byte;
-
-begin
-  ix := xp^; { current pixel }
-
-  Nt := FImageInfo^.n[q];
-  at := FImageInfo^.a[q];
-
-  { Prediction correction (A.4.2), compute prediction error (A.4.3)
-    , and error quantization (A.4.4) }
-  Px := Px + (Sign) * FImageInfo^.c[q];
-  Clip(Px, FImageInfo^.alpha);
-  Errval := Sign * (ix - Px);
-
-  { Modulo reduction of predication error (A.4.5) }
-  if (Errval < 0) then
-      Errval := Errval + FImageInfo^.alpha; { Errval is now in [0.. alpha-1] }
-
-  { Estimate k - Golomb coding variable computation (A.5.1) }
-
-  nst := Nt;
-  k := 0;
-  while (nst < at) do begin nst := nst shl 1;
-      inc(k);
-    end;
-
-  { Do Rice mapping and compute magnitude of Errval }
-  Bt := FImageInfo^.b[q];
-
-  { Error Mapping (A.5.2) }
-  if (k = 0) and ((Bt shl 1) <= -Nt)
-  then
-      Temp := 1
-  else
-      Temp := 0;
-
-  if (Errval >= FImageInfo^.ceil_half_alpha) then
-    begin
-      Errval := Errval - FImageInfo^.alpha;
-      absErrval := -Errval;
-      MErrval := (absErrval shl 1) - 1 - Temp;
-    end
-  else begin
-      absErrval := Errval;
-      MErrval := (Errval shl 1) + Temp;
-    end;
-
-  { update bias stats (after correction of the difference) (A.6.1) }
-  Bt := Bt + Errval;
-  FImageInfo^.b[q] := Bt;
-
-  { update Golomb stats }
-  FImageInfo^.a[q] := FImageInfo^.a[q] + absErrval;
-
-  { check for reset }
-  if (Nt = FImageInfo^.Reset) then
-    begin
-      { reset for Golomb and bias cancelation at the same time }
-      Nt := shr_c(Nt, 1);
-      FImageInfo^.n[q] := Nt;
-      FImageInfo^.a[q] := shr_c(FImageInfo^.a[q], 1);
-      Bt := shr_c(Bt, 1);
-      FImageInfo^.b[q] := Bt;
-    end;
-
-  inc(Nt);
-  FImageInfo^.n[q] := Nt;
-
-  { Do bias estimation for NEXT pixel }
-  { Bias cancelation tries to put error in (-1,0] (A.6.2) }
-  if (Bt <= -Nt) then
-    begin
-      if (FImageInfo^.c[q] > MIN_C) then
-          dec(FImageInfo^.c[q]);
-      FImageInfo^.b[q] := FImageInfo^.b[q] + Nt;
-      if (FImageInfo^.b[q] <= -Nt) then
-          FImageInfo^.b[q] := -Nt + 1;
-
-    end
-  else if (Bt > 0) then
-    begin
-
-      if (FImageInfo^.c[q] < MAX_C) then
-          inc(FImageInfo^.c[q]);
-      FImageInfo^.b[q] := FImageInfo^.b[q] - Nt;
-      if (FImageInfo^.b[q] > 0) then
-          FImageInfo^.b[q] := 0;
-    end;
-
-  { Actually output the code: Mapped Error Encoding (Appendix G) }
-  unary := shr_c(MErrval, k);
-  if (unary < FImageInfo^.Limit) then
-    begin
-      FBitIO.put_zeros(unary);
-      FBitIO.putbits((1 shl k) + (MErrval and ((1 shl k) - 1)), k + 1);
-    end
-  else begin
-      FBitIO.put_zeros(FImageInfo^.Limit);
-      FBitIO.putbits((1 shl FImageInfo^.qbpp) + MErrval - 1, FImageInfo^.qbpp + 1);
-    end;
-end;
-
-{ For line and plane interleaved mode in LOSS-LESS mode }
-constructor TJLSLossless.Create(ABitIO: TJLSBitIO; AMelcode: TJLSMelcode; AImageInfo: PImageInfo);
-begin
-  FBitIO := ABitIO;
-  FMelcode := AMelcode;
-  FImageInfo := AImageInfo;
-end;
-
-procedure TJLSLossless.lossless_doscanline(psl: ppixelarray; { previous scanline }
-  SL: ppixelarray; { current scanline }
-  no, COLOR: Int); { number of values in it }
-var
-  i: Int;
-  RA, rb, RC, Rd, { context pixels }
-  ix, { current pixel }
-  Px: Pixel; { predicted current pixel }
-
-  Sign: Int; { sign of current context }
-  cont: Int; { context }
-
-  RUNcnt: Int;
-  Diff: Int;
-begin
-  { *** watch it! actual pixels in the scan line are numbered 1 to no .
-    pixels with indices < 1 or > no are dummy "border" pixels }
-
-  i := 1; { pixel indices in a scan line go from 1 to no }
-
-  { **********************************************/
-    /* Do for all pixels in the row in 8-bit mode */
-    /********************************************** }
-  if (FImageInfo^.bpp16 = False) then
-    begin
-
-      RC := psl^[0];
-      rb := psl^[1];
-      RA := SL^[0];
-
-      { For 8-bit Image }
-
-      repeat
-
-        ix := SL^[i];
-        Rd := psl^[i + 1];
-
-        { Context determination }
-
-        { Quantize the gradient }
-        { partial context number: if (b-e) is used then its
-          contribution is added after determination of the run state.
-          Also, sign flipping, if any, occurs after run
-          state determination }
-
-        cont := FImageInfo^.vLUT[0][Rd - rb + LUTMAX8] +
-          FImageInfo^.vLUT[1][rb - RC + LUTMAX8] +
-          FImageInfo^.vLUT[2][RC - RA + LUTMAX8];
-
-        if (cont = 0) then
-          begin
-            { *************** RUN STATE *************************** }
-
-            RUNcnt := 0;
-
-            if (ix = RA) then
-              begin
-                while (True) do
-                  begin
-
-                    inc(RUNcnt);
-                    inc(i);
-                    if (i > no) then
-                      begin
-                        { Run-lenght coding when reach end of line (A.7.1.2) }
-                        FMelcode.process_run_enc(RUNcnt, EOLINE, COLOR);
-                        Exit; { end of line }
-                      end;
-
-                    ix := SL^[i];
-
-                    if (ix <> RA) then { Run is broken }
-                      begin
-                        Rd := psl^[i + 1];
-                        rb := psl^[i];
-                        Break; { out of while loop }
-                      end;
-                    { Run continues }
-                  end;
-              end;
-
-            { we only get here if the run is broken by
-              a non-matching symbol }
-
-            { Run-lenght coding when end of line not reached (A.7.1.2) }
-            FMelcode.process_run_enc(RUNcnt, NOEOLINE, COLOR);
-
-            { This is the END_OF_RUN state }
-            if (RA = rb)
-            then
-                lossless_end_of_run_e(RA, rb, ix, 1)
-            else
-                lossless_end_of_run_e(RA, rb, ix, 0);
-
-          end
-        else
-          begin
-
-            { *************** REGULAR CONTEXT ******************* }
-
-            Px := predict(rb, RA, RC);
-
-            { do symmetric context merging }
-            cont := FImageInfo^.classmap[cont];
-
-            if (cont < 0) then
-              begin
-                Sign := -1;
-                cont := -cont;
-              end
-            else
-                Sign := +1;
-
-            { output a rice code }
-            lossless_regular_mode_e(cont, Sign, Px, @ix);
-          end;
-
-        { context for next pixel: }
-        SL^[i] := ix;
-
-        RA := ix;
-        RC := rb;
-        rb := Rd;
-        inc(i);
-      until not(i <= no);
-
-    end
-  else
-    begin
-
-      { *********************************************** }
-      { * Do for all pixels in the row in 16-bit mode * }
-      { *********************************************** }
-
-      RC := ENDIAN16(psl^[0]);
-      rb := ENDIAN16(psl^[1]);
-      RA := ENDIAN16(SL^[0]);
-
-      { For 16-bit Image }
-
-      repeat
-
-        ix := ENDIAN16(SL^[i]);
-        Rd := ENDIAN16(psl^[i + 1]);
-
-        { Context determination }
-
-        { Quantize the gradient }
-        { partial context number: if (b-e) is used then its
-          contribution is added after determination of the run state.
-          Also, sign flipping, if any, occurs after run
-          state determination }
-
-        { Following segment assumes that T3 <= LUTMAX16 }
-        { This condition should have been checked when the
-          lookup tables were built }
-        Diff := Rd - rb;
-
-        if (Diff < 0) then
-          begin
-            if (Diff > -LUTMAX16)
-            then
-                cont := FImageInfo^.vLUT[0][Diff + LUTMAX16]
-            else
-                cont := 7 * CREGIONS * CREGIONS;
-          end
-        else
-          begin
-            if (Diff < LUTMAX16)
-            then
-                cont := FImageInfo^.vLUT[0][Diff + LUTMAX16]
-            else
-                cont := 8 * CREGIONS * CREGIONS;
-          end;
-
-        Diff := rb - RC;
-
-        if (Diff < 0) then
-          begin
-            if (Diff > -LUTMAX16)
-            then
-                cont := cont + FImageInfo^.vLUT[1][Diff + LUTMAX16]
-            else
-                cont := cont + 7 * CREGIONS;
-          end
-        else
-          begin
-            if (Diff < LUTMAX16)
-            then
-                cont := cont + FImageInfo^.vLUT[1][Diff + LUTMAX16]
-            else
-                cont := cont + 8 * CREGIONS;
-          end;
-
-        Diff := RC - RA;
-
-        if (Diff < 0) then
-          begin
-            if (Diff > -LUTMAX16)
-            then
-                cont := cont + FImageInfo^.vLUT[2][Diff + LUTMAX16]
-            else
-                cont := cont + 7;
-          end
-        else
-          begin
-            if (Diff < LUTMAX16)
-            then
-                cont := cont + FImageInfo^.vLUT[2][Diff + LUTMAX16]
-            else
-                cont := cont + 8;
-          end;
-
-        if (cont = 0) then { Run state? }
-          begin
-            { *************** RUN STATE *************************** }
-
-            RUNcnt := 0;
-
-            if (ix = RA) then
-              begin
-                while True do
-                  begin
-
-                    inc(RUNcnt);
-                    inc(i);
-                    if (i > no) then
-                      begin
-                        { Run-lenght coding when reach end of line (A.7.1.2) }
-                        FMelcode.process_run_enc(RUNcnt, EOLINE, COLOR);
-                        Exit; { end of line }
-                      end;
-
-                    ix := ENDIAN16(SL^[i]);
-
-                    if (ix <> RA) then { Run is broken }
-                      begin
-                        Rd := ENDIAN16(psl^[i + 1]);
-                        rb := ENDIAN16(psl^[i]);
-                        Break; { out of while loop }
-                      end;
-                    { Run continues }
-                  end;
-              end;
-
-            { we only get here if the run is broken by
-              a non-matching symbol }
-
-            { Run-lenght coding when end of line not reached (A.7.1.2) }
-            FMelcode.process_run_enc(RUNcnt, NOEOLINE, COLOR);
-
-            { This is the END_OF_RUN state }
-            if (RA = rb)
-            then
-                lossless_end_of_run_e(RA, rb, ix, 1)
-            else
-                lossless_end_of_run_e(RA, rb, ix, 0);
-
-          end
-        else begin
-
-            { *************** REGULAR CONTEXT ******************* }
-
-            Px := predict(rb, RA, RC);
-
-            { do symmetric context merging }
-
-            cont := FImageInfo^.classmap[cont];
-
-            if (cont < 0) then
-              begin
-                Sign := -1;
-                cont := -cont;
-              end
-            else
-                Sign := +1;
-
-            { output a rice code }
-            lossless_regular_mode_e(cont, Sign, Px, @ix);
-          end;
-
-        { context for next pixel: }
-        SL^[i] := ENDIAN16(ix);
-        RA := ix;
-        RC := rb;
-        rb := Rd;
-        inc(i);
-      until not(i <= no);
-    end;
-
-end;
-
-procedure TJLSLossless.lossless_doscanline_pixel(psl, SL: ppixelarray;
-  no: Int);
-var
-  i, n_c, enter_run, break_run, was_in_run, test_run: Int;
-  COLOR: Int; { Index to the component, 0..COMPONENTS-1 }
-  c_aa: array [0 .. MAX_COMPONENTS - 1] of Pixel;
-  c_bb: array [0 .. MAX_COMPONENTS - 1] of Pixel;
-  c_cc: array [0 .. MAX_COMPONENTS - 1] of Pixel;
-  c_dd: array [0 .. MAX_COMPONENTS - 1] of Pixel;
-  c_xx: array [0 .. MAX_COMPONENTS - 1] of Pixel;
-  RA, rb, RC, Rd, { context pixels }
-  ix, { current pixel }
-  Px: Pixel; { predicted current pixel }
-  Sign: Int; { sign of current context }
-  cont: Int;
-  c_cont: array [0 .. MAX_COMPONENTS - 1] of Int; { context }
-  RUNcnt: Int;
-  Diff: Int;
-begin
-
-  enter_run := 0;
-  was_in_run := 0;
-
-  if (FImageInfo^.bpp16 = False) then
-    begin
-      { **********************************************
-        * Do for all pixels in the row in 8-bit mode *
-        ********************************************** }
-
-      for n_c := 0 to pred(FImageInfo^.Components) do
+      if Sum = 0 then
+          Inc(Index, EncodeRunModeTuple(Index))
+      else
         begin
-          c_cc[n_c] := ENDIAN8(psl^[n_c]);
-          c_bb[n_c] := ENDIAN8(psl^[FImageInfo^.Components + n_c]);
-          c_aa[n_c] := ENDIAN8(SL^[n_c]);
-        end;
-
-      i := FImageInfo^.Components; { pixel indices in a scan line go from COMPONENTS to no }
-      COLOR := -1;
-
-      repeat
-
-        if not IsTrue(was_in_run) then
-            COLOR := (COLOR + 1) mod FImageInfo^.Components
-        else
-            COLOR := 0;
-
-        ix := ENDIAN8(SL^[i]);
-
-        for n_c := 0 to pred(FImageInfo^.Components) do
-            c_xx[n_c] := ENDIAN8(SL^[i + n_c]);
-
-        if (COLOR = 0) then
-          for n_c := 0 to pred(FImageInfo^.Components) do
+          for c := 0 to FParams.ComponentCount - 1 do
             begin
-              c_dd[n_c] := ENDIAN8(psl^[i + FImageInfo^.Components + n_c]);
-
-              { Context determination }
-
-              { Quantize the gradient }
-              { partial context number: if (b-e) is used
-                then its contribution is added after
-                determination of the run state.
-                Also, sign flipping, if any, occurs after run
-                state determination }
-
-              c_cont[n_c] := FImageInfo^.vLUT[0][c_dd[n_c] - c_bb[n_c] + LUTMAX8] +
-                FImageInfo^.vLUT[1][c_bb[n_c] - c_cc[n_c] + LUTMAX8] +
-                FImageInfo^.vLUT[2][c_cc[n_c] - c_aa[n_c] + LUTMAX8];
+              RA := FCurrentLine[c * FLineLength + Index - 1];
+              RB := FPreviousLine[c * FLineLength + Index];
+              RC := FPreviousLine[c * FLineLength + Index - 1];
+              FCurrentLine[c * FLineLength + Index] :=
+                EncodeRegular(Q[c], FCurrentLine[c * FLineLength + Index],
+                  PredictedValue(RA, RB, RC));
             end;
+          Inc(Index);
+        end;
+    end;
+end;
 
-        RA := c_aa[COLOR];
-        rb := c_bb[COLOR];
-        RC := c_cc[COLOR];
-        Rd := c_dd[COLOR];
-        cont := c_cont[COLOR];
-
-        enter_run := 0;
-        was_in_run := 0;
-        test_run := 0;
-
-        if (COLOR = 0) then
-          begin
-            test_run := 1;
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              if (c_cont[n_c] <> 0) then
-                begin
-                  test_run := 0;
-                  Break;
-                end;
-          end;
-
-        { Run state? }
-        if IsTrue(test_run) then
-          begin
-            { *************** RUN STATE *************************** }
-
-            enter_run := 1;
-            was_in_run := 1;
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              if (ENDIAN8(SL^[i + n_c]) <> c_bb[n_c]) then
-                  enter_run := 0;
-            RUNcnt := 0;
-            if IsTrue(enter_run) then
-              begin
-                while True do
-                  begin
-                    inc(RUNcnt);
-                    i := i + FImageInfo^.Components;
-                    if ((i) > (no + FImageInfo^.Components - 1)) then
-                      begin
-                        FMelcode.process_run_enc(RUNcnt, EOLINE, 0);
-                        Exit; { end of line }
-                      end;
-
-                    for n_c := 0 to pred(FImageInfo^.Components) do
-                        c_xx[n_c] := ENDIAN8(SL^[i + n_c]);
-
-                    break_run := 0;
-
-                    for n_c := 0 to pred(FImageInfo^.Components) do
-                      if (c_xx[n_c] <> c_aa[n_c]) then
-                          break_run := 1;
-
-                    if IsTrue(break_run) then { Run is broken }
-                      begin
-                        for n_c := 0 to pred(FImageInfo^.Components) do
-                          begin
-                            c_dd[n_c] := ENDIAN8(psl^[i + FImageInfo^.Components + n_c]);
-                            c_bb[n_c] := ENDIAN8(psl^[i + n_c]);
-                          end;
-                        Break; { out of while loop }
-                      end;
-                    { Run continues }
-                  end;
-              end;
-
-            { we only get here if the run is broken by
-              a non-matching symbol }
-
-            FMelcode.process_run_enc(RUNcnt, NOEOLINE, 0);
-
-            { This is the END_OF_RUN state }
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              begin
-                { The end of run is done for each component }
-                ix := c_xx[n_c];
-                RA := c_aa[n_c];
-                rb := c_bb[n_c];
-
-                lossless_end_of_run_e(RA, rb, ix, 0);
-
-              end; { loop for components }
-
-          end { Run state block }
-        else
-          begin
-
-            { *************** REGULAR CONTEXT ******************* }
-            Px := predict(rb, RA, RC);
-
-            { map symmetric contexts }
-            cont := FImageInfo^.classmap[cont];
-
-            if (cont < 0) then
-              begin
-                Sign := -1;
-                cont := -cont;
-              end
-            else
-                Sign := +1;
-
-            { output a rice code }
-
-            lossless_regular_mode_e(cont, Sign, Px, @ix);
-          end;
-
-        { context for next pixel: }
-        if not IsTrue(was_in_run) then
-          begin
-            c_aa[COLOR] := ix;
-            c_cc[COLOR] := rb;
-            c_bb[COLOR] := Rd;
-            inc(i);
-          end
-        else
-          begin
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              begin
-                c_aa[n_c] := c_xx[n_c];
-                c_cc[n_c] := c_bb[n_c];
-                c_bb[n_c] := c_dd[n_c];
-              end;
-            i := i + FImageInfo^.Components;
-          end;
-
-      until not(i <= (no + FImageInfo^.Components - 1));
-
-    end
-  else
+procedure TJLSScanCodec.DecodeTupleLine;
+var
+  Index, RA, RB, RC, RD, QS, c, Sum: Integer;
+  Q: array [0 .. JLS_MAX_COMPONENTS_IN_SCAN - 1] of Integer;
+begin
+  Index := 1;
+  while Index <= FParams.Width do
     begin
-
-      { **********************************************
-        * Do for all pixels in the row in 16-bit mode*
-        ********************************************** }
-
-      for n_c := 0 to pred(FImageInfo^.Components) do
+      Sum := 0;
+      for c := 0 to FParams.ComponentCount - 1 do
         begin
-          c_cc[n_c] := ENDIAN16(psl^[n_c]);
-          c_bb[n_c] := ENDIAN16(psl^[FImageInfo^.Components + n_c]);
-          c_aa[n_c] := ENDIAN16(SL^[n_c]);
+          RA := FCurrentLine[c * FLineLength + Index - 1];
+          RB := FPreviousLine[c * FLineLength + Index];
+          RC := FPreviousLine[c * FLineLength + Index - 1];
+          RD := FPreviousLine[c * FLineLength + Index + 1];
+          Q[c] := ContextId(Quantize(RD - RB), Quantize(RB - RC), Quantize(RC - RA));
+          Inc(Sum, Abs(Q[c]));
         end;
 
-      i := FImageInfo^.Components; { pixel indices in a scan line go from COMPONENTS to no }
-      COLOR := -1;
-
-      repeat
-
-        if not IsTrue(was_in_run) then
-            COLOR := (COLOR + 1) mod FImageInfo^.Components
-        else
-            COLOR := 0;
-
-        ix := ENDIAN16(SL^[i]);
-
-        for n_c := 0 to pred(FImageInfo^.Components) do
-            c_xx[n_c] := ENDIAN16(SL^[i + n_c]);
-
-        if (COLOR = 0) then
-          for n_c := 0 to pred(FImageInfo^.Components) do
+      if Sum = 0 then
+          Inc(Index, DecodeRunModeTuple(Index))
+      else
+        begin
+          for c := 0 to FParams.ComponentCount - 1 do
             begin
-              c_dd[n_c] := ENDIAN16(psl^[i + FImageInfo^.Components + n_c]);
-
-              { Context determination }
-
-              { Quantize the gradient }
-              { partial context number: if (b-e) is used
-                then its contribution is added after
-                determination of the run state.
-                Also, sign flipping, if any, occurs after run
-                state determination }
-
-              { Following segment assumes that Sc <= LUTMAX16 }
-              { This condition should have been checked when the
-                lookup tables were built }
-              Diff := c_dd[n_c] - c_bb[n_c];
-              if (Diff < 0) then
-                begin
-                  if (Diff > -LUTMAX16) then
-                      c_cont[n_c] := FImageInfo^.vLUT[0][Diff + LUTMAX16]
-                  else
-                      c_cont[n_c] := 7 * CREGIONS * CREGIONS;
-                end
-              else
-                begin
-                  if (Diff < LUTMAX16) then
-                      c_cont[n_c] := FImageInfo^.vLUT[0][Diff + LUTMAX16]
-                  else
-                      c_cont[n_c] := 8 * CREGIONS * CREGIONS;
-                end;
-
-              Diff := c_bb[n_c] - c_cc[n_c];
-              if (Diff < 0) then
-                begin
-                  if (Diff > -LUTMAX16) then
-                      c_cont[n_c] := c_cont[n_c] + FImageInfo^.vLUT[1][Diff + LUTMAX16]
-                  else
-                      c_cont[n_c] := c_cont[n_c] + 7 * CREGIONS;
-                end
-              else
-                begin
-                  if (Diff < LUTMAX16) then
-                      c_cont[n_c] := c_cont[n_c] + FImageInfo^.vLUT[1][Diff + LUTMAX16]
-                  else
-                      c_cont[n_c] := c_cont[n_c] + 8 * CREGIONS;
-                end;
-
-              Diff := c_cc[n_c] - c_aa[n_c];
-              if (Diff < 0) then
-                begin
-                  if (Diff > -LUTMAX16) then
-                      c_cont[n_c] := c_cont[n_c] + FImageInfo^.vLUT[2][Diff + LUTMAX16]
-                  else
-                      c_cont[n_c] := c_cont[n_c] + 7;
-                end
-              else
-                begin
-                  if (Diff < LUTMAX16) then
-                      c_cont[n_c] := c_cont[n_c] + FImageInfo^.vLUT[2][Diff + LUTMAX16]
-                  else
-                      c_cont[n_c] := c_cont[n_c] + 8;
-                end;
+              RA := FCurrentLine[c * FLineLength + Index - 1];
+              RB := FPreviousLine[c * FLineLength + Index];
+              RC := FPreviousLine[c * FLineLength + Index - 1];
+              FCurrentLine[c * FLineLength + Index] :=
+                DecodeRegular(Q[c], PredictedValue(RA, RB, RC));
             end;
+          Inc(Index);
+        end;
+    end;
+end;
 
-        RA := c_aa[COLOR];
-        rb := c_bb[COLOR];
-        RC := c_cc[COLOR];
-        Rd := c_dd[COLOR];
-        cont := c_cont[COLOR];
+{ ---------------------------------------------------------------------------
+  Buffer access }
 
-        enter_run := 0;
-        was_in_run := 0;
-        test_run := 0;
+function TJLSScanCodec.RowByteOffset(AY: Integer): Int64;
+begin
+  Result := Int64(AY) * Int64(FParams.Width) * Int64(FParams.FrameComponentCount) * FBytesPerSample;
+end;
 
-        if (COLOR = 0) then
-          begin
-            test_run := 1;
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              if (c_cont[n_c] <> 0) then
-                begin
-                  test_run := 0;
-                  Break;
-                end;
-          end;
+function TJLSScanCodec.ReadSourceSample(ASource: PByte; ARowOffset, AX, AComponent: Integer): Integer;
+var
+  Offset: Int64;
+begin
+  Offset := ARowOffset + Int64(AX * FParams.FrameComponentCount + AComponent) * FBytesPerSample;
+  if FBytesPerSample = 1 then
+      Result := PByte(NativeUInt(ASource) + NativeUInt(Offset))^
+  else
+      Result := PWord(NativeUInt(ASource) + NativeUInt(Offset))^;
+end;
 
-        { Run state? }
-        if IsTrue(test_run) then
-          begin
-            { *************** RUN STATE *************************** }
+procedure TJLSScanCodec.WriteDestSample(ADest: PByte; ARowOffset, AX, AComponent, AValue: Integer);
+var
+  Offset: Int64;
+begin
+  Offset := ARowOffset + Int64(AX * FParams.FrameComponentCount + AComponent) * FBytesPerSample;
+  if FBytesPerSample = 1 then
+      PByte(NativeUInt(ADest) + NativeUInt(Offset))^ := Byte(AValue)
+  else
+      PWord(NativeUInt(ADest) + NativeUInt(Offset))^ := Word(AValue);
+end;
 
-            enter_run := 1;
-            was_in_run := 1;
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              if (ENDIAN16(SL^[i + n_c]) <> c_bb[n_c]) then
-                  enter_run := 0;
-            RUNcnt := 0;
-            if IsTrue(enter_run) then
-              begin
-                while True do
-                  begin
-                    inc(RUNcnt);
-                    i := i + FImageInfo^.Components;
-                    if ((i) > (no + FImageInfo^.Components - 1)) then
-                      begin
-                        FMelcode.process_run_enc(RUNcnt, EOLINE, 0);
-                        Exit; { end of line }
-                      end;
+procedure TJLSScanCodec.LoadSourceLine(ASource: PByte; AY, AScanComponent: Integer);
+var
+  RowOffset: Int64;
+  x, c, FrameComponent: Integer;
+begin
+  c := AScanComponent;
+  FrameComponent := FParams.ComponentIndex[c];
+  RowOffset := RowByteOffset(AY);
 
-                    for n_c := 0 to pred(FImageInfo^.Components) do
-                        c_xx[n_c] := ENDIAN16(SL^[i + n_c]);
+  for x := 0 to FParams.Width - 1 do
+      FCurrentLine[c * FLineLength + 1 + x] :=
+        ReadSourceSample(ASource, RowOffset, x, FrameComponent);
 
-                    break_run := 0;
+  FCurrentLine[c * FLineLength] := FPreviousLine[c * FLineLength + 1];
+  FPreviousLine[c * FLineLength + FParams.Width + 1] := FPreviousLine[c * FLineLength + FParams.Width];
+end;
 
-                    for n_c := 0 to pred(FImageInfo^.Components) do
-                      if (c_xx[n_c] <> c_aa[n_c]) then
-                          break_run := 1;
+procedure TJLSScanCodec.PrepareDecodeLine(AScanComponent: Integer);
+begin
+  FCurrentLine[AScanComponent * FLineLength] := FPreviousLine[AScanComponent * FLineLength + 1];
+  FPreviousLine[AScanComponent * FLineLength + FParams.Width + 1] :=
+    FPreviousLine[AScanComponent * FLineLength + FParams.Width];
+end;
 
-                    if IsTrue(break_run) then { Run is broken }
-                      begin
-                        for n_c := 0 to pred(FImageInfo^.Components) do
-                          begin
-                            c_dd[n_c] := ENDIAN16(psl^[i + FImageInfo^.Components + n_c]);
-                            c_bb[n_c] := ENDIAN16(psl^[i + n_c]);
-                          end;
-                        Break; { out of while loop }
-                      end;
-                    { Run continues }
-                  end;
-              end;
+procedure TJLSScanCodec.StoreDestLine(ADest: PByte; AY, AScanComponent: Integer);
+var
+  RowOffset: Int64;
+  x, c, FrameComponent: Integer;
+begin
+  c := AScanComponent;
+  FrameComponent := FParams.ComponentIndex[c];
+  RowOffset := RowByteOffset(AY);
 
-            { we only get here if the run is broken by
-              a non-matching symbol }
-            FMelcode.process_run_enc(RUNcnt, NOEOLINE, 0);
+  for x := 0 to FParams.Width - 1 do
+      WriteDestSample(ADest, RowOffset, x, FrameComponent, FCurrentLine[c * FLineLength + 1 + x]);
+end;
 
-            { This is the END_OF_RUN state }
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              begin
-                { The end of run is done for each component }
-                ix := c_xx[n_c];
-                RA := c_aa[n_c];
-                rb := c_bb[n_c];
+{ ---------------------------------------------------------------------------
+  Restart markers }
 
-                lossless_end_of_run_e(RA, rb, ix, 0);
+procedure TJLSScanCodec.SequenceRestartEncode(AY: Integer);
+begin
+  if (FParams.RestartInterval > 0) and (AY > 0) and
+     ((AY mod FParams.RestartInterval) = 0) then
+    begin
+      FWriter.WriteMarker(JPEGLS_MARKER_RSTm + Word(FRestartCounter and 7));
+      Inc(FRestartCounter);
+      ResetState;
+      ClearLines;
+    end;
+end;
 
-              end; { loop for components }
+procedure TJLSScanCodec.SequenceRestartDecode(AY: Integer);
+begin
+  if (FParams.RestartInterval > 0) and (AY > 0) and
+     ((AY mod FParams.RestartInterval) = 0) then
+    begin
+      if not FReader.ConsumeRestartMarker(JPEGLS_MARKER_RSTm + Word(FRestartCounter and 7)) then
+          JlsError('Restart marker missing or out of sequence');
+      Inc(FRestartCounter);
+      ResetState;
+      ClearLines;
+    end;
+end;
 
-          end { Run state block }
-        else
-          begin
-            { *************** REGULAR CONTEXT ******************* }
-            Px := predict(rb, RA, RC);
-            cont := FImageInfo^.classmap[cont];
+{ ---------------------------------------------------------------------------
+  Public scan interface }
 
-            if (cont < 0) then
-              begin
-                Sign := -1;
-                cont := -cont;
-              end
-            else
-                Sign := +1;
+procedure TJLSScanCodec.EncodeScan(ASource: PByte; AWriter: TJlsBitWriter);
+var
+  y, c, Slot: Integer;
+begin
+  FWriter := AWriter;
+  ResetState;
+  ClearLines;
+  { The restart marker sequence starts at RST0 for every scan. }
+  FRestartCounter := 0;
 
-            { output a rice code }
-            lossless_regular_mode_e(cont, Sign, Px, @ix);
-          end;
+  for y := 0 to FParams.Height - 1 do
+    begin
+      SequenceRestartEncode(y);
+      SwapLines;
 
-        { context for next pixel: }
-        if not IsTrue(was_in_run) then
-          begin
-            c_aa[COLOR] := ix;
-            c_cc[COLOR] := rb;
-            c_bb[COLOR] := Rd;
-            inc(i);
-          end
-        else
-          begin
-            for n_c := 0 to pred(FImageInfo^.Components) do
-              begin
-                c_aa[n_c] := c_xx[n_c];
-                c_cc[n_c] := c_bb[n_c];
-                c_bb[n_c] := c_dd[n_c];
-              end;
-            i := i + FImageInfo^.Components;
-          end;
+      case FParams.InterleaveMode of
+        PLANE_INT, LINE_INT:
+          for c := 0 to FParams.ComponentCount - 1 do
+            begin
+              LoadSourceLine(ASource, y, c);
+              if FParams.InterleaveMode = LINE_INT then
+                  Slot := c
+              else
+                  Slot := 0;
+              FCurY := y;
+              FCurC := c;
+              EncodeSampleLine(@FPreviousLine[c * FLineLength], @FCurrentLine[c * FLineLength], Slot);
+              if Assigned(FOnLineDone) then
+                  FOnLineDone(y, c);
+            end;
+      else
+        begin
+          for c := 0 to FParams.ComponentCount - 1 do
+              LoadSourceLine(ASource, y, c);
+          EncodeTupleLine;
+          if Assigned(FOnLineDone) then
+              FOnLineDone(y, 0);
+        end;
+      end;
+    end;
+end;
 
-      until not(i <= (no + FImageInfo^.Components - 1));
+procedure TJLSScanCodec.DecodeScan(ADest: PByte; AReader: TJlsBitReader);
+var
+  y, c, Slot: Integer;
+begin
+  FReader := AReader;
+  ResetState;
+  ClearLines;
+  { The restart marker sequence starts at RST0 for every scan. }
+  FRestartCounter := 0;
+  for y := 0 to FParams.Height - 1 do
+    begin
+      SequenceRestartDecode(y);
+      SwapLines;
 
-    end; { ends "if" for 8 or 16 bit }
-
+      case FParams.InterleaveMode of
+        PLANE_INT, LINE_INT:
+          for c := 0 to FParams.ComponentCount - 1 do
+            begin
+              PrepareDecodeLine(c);
+              if FParams.InterleaveMode = LINE_INT then
+                  Slot := c
+              else
+                  Slot := 0;
+              FCurY := y;
+              FCurC := c;
+              DecodeSampleLine(@FPreviousLine[c * FLineLength], @FCurrentLine[c * FLineLength], Slot);
+              StoreDestLine(ADest, y, c);
+              if Assigned(FOnLineDone) then
+                  FOnLineDone(y, c);
+            end;
+      else
+        begin
+          for c := 0 to FParams.ComponentCount - 1 do
+              PrepareDecodeLine(c);
+          DecodeTupleLine;
+          for c := 0 to FParams.ComponentCount - 1 do
+              StoreDestLine(ADest, y, c);
+          if Assigned(FOnLineDone) then
+              FOnLineDone(y, 0);
+        end;
+      end;
+    end;
 end;
 
 end.

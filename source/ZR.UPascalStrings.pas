@@ -1,24 +1,72 @@
-{ ****************************************************************************** }
-{ * Pascal Unicode String                                                      * }
-{ ****************************************************************************** }
-
+﻿{ ******************************************************************************
+  * Z.UPascalStrings – Unicode String Type with Extended Utilities
+  *
+  * This unit defines TUPascalString, a custom Unicode string record that
+  * provides a high‑performance alternative to native string types while
+  * remaining fully compatible with Delphi and Free Pascal. It stores data
+  * as a dynamic array of USystemChar (UTF‑16 code units) and offers a rich
+  * set of operations including concatenation, slicing, searching, case
+  * conversion, encoding conversion (UTF‑8, ANSI, platform default), character
+  * classification, Smith‑Waterman sequence alignment, random generation, and
+  * C‑style pointer handling.
+  *
+  * ===========================================================================*
+  * Key design principles
+  * ===========================================================================*
+  *   – Value type (record) – no reference counting overhead, stack‑allocated.
+  *   – Direct memory access – internal buffer is a dynamic array, enabling
+  *     fast block operations.
+  *   – Operator overloading – behaves like a native string (+, =, <, >, etc.)*
+  *     but with extra features.
+  *   – Cross‑compiler – abstracts Delphi and FPC Unicode types.
+  *   – Unicode‑aware – fully supports UTF‑16, including surrogate pairs.
+  *
+  * ===========================================================================*
+  * Typical usage
+  * ===========================================================================*
+  *   var
+  *     s, t: TUPascalString;
+  *     i: Integer;
+  *   begin
+  *     s := 'Hello, 世界';                   // Implicit conversion from native
+  *     t := s.Copy(1, 5);                    // 'Hello'
+  *     if s.Same('HELLO') then ...           // Case‑insensitive compare
+  *     i := s.GetPos('世');                  // Find character position
+  *     s.Append('!');                        // In‑place append
+  *     s.Bytes := UTF8Bytes;                 // Decode from UTF‑8
+  *   end;
+  *
+  * ===========================================================================*
+  * Smith‑Waterman alignment example
+  * ===========================================================================*
+  *   var
+  *     a, b, diff1, diff2: TUPascalString;
+  *     score: Double;
+  *   begin
+  *     a := 'kitten'; b := 'sitting';
+  *     score := USmithWatermanCompare(a, b, diff1, diff2, False, '-');
+  *     // diff1 and diff2 show the alignment with '-' for gaps.
+  *   end;
+  ****************************************************************************** }
 unit ZR.UPascalStrings;
 
+{$UNDEF FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
 
 interface
-
 
 uses ZR.Core, ZR.PascalStrings;
 
 type
 {$IFDEF FPC}
+  { Under Free Pascal we use explicit Unicode types (2‑byte chars, UTF‑16 strings). }
   USystemChar = UnicodeChar;
   USystemString = UnicodeString;
   TUArrayChar = array of USystemChar;
   PUSystemString = ^USystemString;
   PUPascalString = ^TUPascalString;
 {$ELSE FPC}
+  { Under Delphi the native char/string types are already Unicode (WideChar/UnicodeString). }
   USystemChar = ZR.PascalStrings.SystemChar;
   USystemString = ZR.PascalStrings.SystemString;
   TUArrayChar = ZR.PascalStrings.TArrayChar;
@@ -26,19 +74,44 @@ type
   PUPascalString = ZR.PascalStrings.PPascalString;
 {$ENDIF FPC}
   PUSystemChar = ^USystemChar;
-  TUOrdChar = (uc0to9, uc1to9, uc0to32, uc0to32no10, ucLoAtoF, ucHiAtoF, ucLoAtoZ, ucHiAtoZ, ucHex, ucAtoF, ucAtoZ, ucVisibled, ucDoubleChar);
-  TUOrdChars = set of TUOrdChar;
 
+  { ----------------------------------------------------------------------------
+    TUOrdChar – Character category enumeration for fast classification.
+    Used with UCharIn() and TextIs() to test character properties.
+  }
+  TUOrdChar = (
+    uc0to9, // '0'..'9'
+    uc1to9, // '1'..'9'
+    uc0to32, // ASCII 0..31 plus space (32)
+    uc0to32no10, // Same as uc0to32 but excluding line feed (#10)
+    ucLoAtoF, // 'a'..'f'
+    ucHiAtoF, // 'A'..'F'
+    ucLoAtoZ, // 'a'..'z'
+    ucHiAtoZ, // 'A'..'Z'
+    ucHex, // 0..9, a..f, A..F
+    ucAtoF, // a..f, A..F
+    ucAtoZ, // a..z, A..Z
+    ucVisibled, // Printable ASCII (0x20‑0x7E) or any Unicode above 255
+    ucDoubleChar // Ordinal > 255 (surrogate pairs / supplementary)
+    );
+  TUOrdChars = set of TUOrdChar; // Set of categories.
+
+  { ----------------------------------------------------------------------------
+    TUPascalString – Core Unicode string record.
+    It stores characters in a dynamic array (buff) and provides a full set of
+    string manipulation methods. All operations are efficient and Unicode‑safe.
+  }
   TUPascalString = record
   private
+    // ----- Property getters and setters --------------------------------------
     function GetText: USystemString;
     procedure SetText(const Value: USystemString);
     function GetLen: Integer;
     procedure SetLen(const Value: Integer);
     function GetChars(index: Integer): USystemChar;
     procedure SetChars(index: Integer; const Value: USystemChar);
-    function GetBytes: TBytes;
-    procedure SetBytes(const Value: TBytes);
+    function GetUTF8: TBytes;
+    procedure SetUTF8(const Value: TBytes);
     function GetPlatformBytes: TBytes;
     procedure SetPlatformBytes(const Value: TBytes);
     function GetANSI: TBytes;
@@ -51,10 +124,12 @@ type
     procedure SetUpperChar(index: Integer; const Value: USystemChar);
     function GetLowerChar(index: Integer): USystemChar;
     procedure SetLowerChar(index: Integer; const Value: USystemChar);
+
   public
-    buff: TUArrayChar;
+    buff: TUArrayChar; // Internal storage (0‑based dynamic array).
 
 {$IFDEF DELPHI}
+    // ----- Comparison operators (Delphi) ------------------------------------
     class operator Equal(const Lhs, Rhs: TUPascalString): Boolean;
     class operator NotEqual(const Lhs, Rhs: TUPascalString): Boolean;
     class operator GreaterThan(const Lhs, Rhs: TUPascalString): Boolean;
@@ -62,12 +137,14 @@ type
     class operator LessThan(const Lhs, Rhs: TUPascalString): Boolean;
     class operator LessThanOrEqual(const Lhs, Rhs: TUPascalString): Boolean;
 
+    // ----- Concatenation operators (Delphi) ---------------------------------
     class operator Add(const Lhs, Rhs: TUPascalString): TUPascalString;
     class operator Add(const Lhs: USystemString; const Rhs: TUPascalString): TUPascalString;
     class operator Add(const Lhs: TUPascalString; const Rhs: USystemString): TUPascalString;
     class operator Add(const Lhs: USystemChar; const Rhs: TUPascalString): TUPascalString;
     class operator Add(const Lhs: TUPascalString; const Rhs: USystemChar): TUPascalString;
 
+    // ----- Implicit conversions (Delphi) ------------------------------------
     class operator Implicit(Value: RawByteString): TUPascalString;
     class operator Implicit(Value: TPascalString): TUPascalString;
     class operator Implicit(Value: USystemString): TUPascalString;
@@ -75,6 +152,7 @@ type
     class operator Implicit(Value: TUPascalString): USystemString;
     class operator Implicit(Value: TUPascalString): Variant;
 
+    // ----- Explicit conversions (Delphi) ------------------------------------
     class operator Explicit(Value: TUPascalString): RawByteString;
     class operator Explicit(Value: TUPascalString): TPascalString;
     class operator Explicit(Value: TUPascalString): USystemString;
@@ -82,8 +160,35 @@ type
     class operator Explicit(Value: USystemString): TUPascalString;
     class operator Explicit(Value: USystemChar): TUPascalString;
 {$ENDIF}
+    { * Swaps the internal buffer with another TUPascalString instance.
+      * Efficient O(1) exchange without copying memory.
+      * @param source The other string to swap with.
+      * @Example:
+      *   var a, b: TUPascalString;
+      *   begin a := 'one'; b := 'two'; a.SwapInstance(b); // a='two', b='one'
+    }
     procedure SwapInstance(var source: TUPascalString);
+
+    { * Returns a substring of the current string.
+      * @param index 1‑based start position.
+      * @param Count Number of characters to copy; automatically truncated if
+      *              beyond the end.
+      * @return New TUPascalString containing the extracted substring.
+      * @Example:
+      *   var s := 'abcdef'; t := s.Copy(2, 3); // t = 'bcd'
+    }
     function Copy(index, Count: NativeInt): TUPascalString;
+
+    // ----- Case‑insensitive equality tests (ASCII only) --------------------
+
+    { * Checks if this string equals another, ignoring ASCII case.
+      * Multiple overloads allow comparing against one or more strings.
+      * @param p / t The other string(s) to compare.
+      * @return True if any of the provided strings matches ignoring case.
+      * @Example:
+      *   var s := 'Hello';
+      *   if s.Same('HELLO', 'world') then ... // true because 'Hello' = 'HELLO'
+    }
     function Same(const p: PUPascalString): Boolean; overload;
     function Same(const t: TUPascalString): Boolean; overload;
     function Same(const t1, t2: TUPascalString): Boolean; overload;
@@ -94,82 +199,360 @@ type
     function Same(const t1, t2, t3, t4, t5, t6, t7: TUPascalString): Boolean; overload;
     function Same(const t1, t2, t3, t4, t5, t6, t7, t8: TUPascalString): Boolean; overload;
     function Same(const t1, t2, t3, t4, t5, t6, t7, t8, t9: TUPascalString): Boolean; overload;
+    { * Case‑sensitive or insensitive equality test.
+      * @param IgnoreCase if True, ignore ASCII case differences.
+      * @param t The string to compare against.
+    }
     function Same(const IgnoreCase: Boolean; const t: TUPascalString): Boolean; overload;
+
+    // ----- Position‑based comparison (for fast substring checks) ------------
+
+    { * Checks whether a substring occurs at a specific offset.
+      * @param Offset 1‑based starting position in this string.
+      * @param p / t   Substring to look for.
+      * @param IgnoreCase if True, ignore case.
+      * @return True if the substring exactly matches at that offset.
+      * @Example:
+      *   var s := 'Hello World';
+      *   if s.ComparePos(7, 'World') then ... // true
+    }
     function ComparePos(const Offset: Integer; const p: PUPascalString): Boolean; overload;
     function ComparePos(const Offset: Integer; const t: TUPascalString): Boolean; overload;
     function ComparePos(const Offset: Integer; const p: PUPascalString; IgnoreCase: Boolean): Boolean; overload;
     function ComparePos(const Offset: Integer; const t: TUPascalString; IgnoreCase: Boolean): Boolean; overload;
+
+    // ----- Substring search -------------------------------------------------
+
+    { * Finds the first occurrence of a substring, starting from an offset.
+      * @param s / p substring to locate.
+      * @param Offset 1‑based position to start searching from (default 1).
+      * @return 1‑based index of the first occurrence, or 0 if not found.
+      * @Example:
+      *   var s := 'abcabc';
+      *   p := s.GetPos('bc', 2); // p = 4 (position of second 'bc')
+    }
     function GetPos(const s: TUPascalString; const Offset: Integer = 1): Integer; overload;
     function GetPos(const s: PUPascalString; const Offset: Integer = 1): Integer; overload;
+
+    // ----- Character existence tests ---------------------------------------
+
+    { * Checks if a single character or any of a set appears in the string.
+      * @param c character (or array) to test.
+      * @return True if the character(s) are present.
+    }
     function Exists(c: USystemChar): Boolean; overload;
     function Exists(c: array of USystemChar): Boolean; overload;
-    function StrExists(const s: TUPascalString): Boolean; overload;
+
+    { * Checks if a substring exists in the string.
+      * @param s substring to search.
+      * @return True if s appears.
+    }
+    function StrExists(const s: TUPascalString): Boolean;
+
+    { * Counts how many times a specific character appears.
+      * @param c character to count.
+      * @return number of occurrences.
+    }
     function GetCharCount(c: USystemChar): Integer;
+
+    { * Checks if all characters are printable ASCII or >255.
+      * @return True if every character is visible (non‑control).
+    }
     function IsVisibledASCII: Boolean;
 
+    // ----- Hashing ---------------------------------------------------------
+
+    { * Computes a 32‑bit hash (case‑insensitive, ASCII only).
+      * @return THash (32‑bit) value.
+    }
     function hash: THash;
+
+    { * Computes a 64‑bit hash (case‑insensitive, ASCII only).
+      * @return THash64 (64‑bit) value.
+    }
     function Hash64: THash64;
 
-    property Last: USystemChar read GetLast write SetLast;
-    property First: USystemChar read GetFirst write SetFirst;
+    // ----- Properties for first/last character (read/write) ----------------
 
-    procedure DeleteLast;
-    procedure DeleteFirst;
+    property Last: USystemChar read GetLast write SetLast; // The last character.
+    property First: USystemChar read GetFirst write SetFirst; // The first character.
+
+    // ----- Deletion operations ---------------------------------------------
+
+    procedure DeleteLast; // Remove the last character.
+    procedure DeleteFirst; // Remove the first character.
+
+    { * Removes a range of characters.
+      * @param idx 1‑based start index.
+      * @param cnt number of characters to delete.
+    }
     procedure Delete(idx, cnt: Integer);
-    procedure Clear;
-    procedure Reset;
+
+    // ----- Clear / reset ---------------------------------------------------
+
+    procedure Clear; // Set length to zero.
+    procedure Reset; // Same as Clear.
+
+    // ----- Append operations ----------------------------------------------
+
+    { * Appends content to the end of the string.
+      * Overloaded for TUPascalString, USystemChar, and formatted text.
+      * @Example:
+      *   var s: TUPascalString; s := 'Hello';
+      *   s.Append(' World');      // 'Hello World'
+      *   s.Append(' number %d', [42]); // 'Hello World number 42'
+    }
     procedure Append(t: TUPascalString); overload;
     procedure Append(c: USystemChar); overload;
     procedure Append(const Fmt: USystemString; const Args: array of const); overload;
+
+    // ----- Substring extraction -------------------------------------------
+
+    { * Returns a substring from bPos to ePos‑1 (half‑open interval).
+      * @param bPos 1‑based start position.
+      * @param ePos 1‑based end position (exclusive).
+      * @return substring from bPos to ePos‑1.
+    }
     function GetString(bPos, ePos: NativeInt): TUPascalString;
+
+    // ----- Insertion ------------------------------------------------------
+
+    { * Inserts a USystemString at the given 1‑based index.
+      * @param Text_ text to insert.
+      * @param idx insertion position; if idx > length, appended.
+    }
     procedure Insert(Text_: USystemString; idx: Integer);
+
+    // ----- Fast conversions (avoid temporary allocations) -----------------
+
+    { * Fills the output with the string data (pre‑allocated output).
+      * @param output variable to receive the data.
+    }
     procedure FastAsText(var output: USystemString);
+
+    { * Fills the output with UTF‑8 bytes (pre‑allocated output).
+      * @param output TBytes variable to receive the UTF‑8 data.
+    }
     procedure FastGetBytes(var output: TBytes);
-    property Text: USystemString read GetText write SetText;
+
+    // ----- Case conversion -------------------------------------------------
+
+    property Text: USystemString read GetText write SetText; // Native string representation.
+
+    { * Returns a lower‑case copy (using SysUtils).
+      * @return lower‑case USystemString.
+    }
     function LowerText: USystemString;
+    property ToLower: USystemString read LowerText;
+
+    { * Returns an upper‑case copy (using SysUtils).
+      * @return upper‑case USystemString.
+    }
     function UpperText: USystemString;
+    property ToUpper: USystemString read UpperText;
+
+    { * ShortText
+      * Returns a shortened representation of the string.
+      *
+      * When the string length L exceeds MaxL and MaxL is greater than
+      * LL_ + RL_, the result is formed by taking the first LL_ characters,
+      * adding ' ... ', and then appending the last RL_ characters.
+      * Otherwise, the original string is returned unchanged.
+      *
+      * @param MaxL  Maximum length threshold for truncation.
+      * @param LL_   Number of characters to keep from the left side.
+      * @param RL_   Number of characters to keep from the right side.
+      * @return      The shortened string, or the original string.
+    }
+    function ShortText(MaxL, LL_, RL_: Integer): TUPascalString;
+
+    // ----- Inversion (reverse) --------------------------------------------
+
+    { * Returns a reversed copy of the string.
+      * @return new TUPascalString with characters in reverse order.
+    }
     function Invert: TUPascalString;
+
+    // ----- Trimming and filtering -----------------------------------------
+
+    { * Removes all leading/trailing characters that belong to the given set.
+      * @param Chars set of characters to trim.
+      * @return new string with trimmed ends.
+    }
     function TrimChar(const Chars: TUPascalString): TUPascalString;
+    { * Removes all leading characters that belong to the given set.
+      * @param Chars set of characters to trim from the beginning.
+      * @return new string with leading characters removed.
+    }
+    function TrimLeftChar(const Chars: TUPascalString): TUPascalString;
+
+    { * Removes all trailing characters that belong to the given set.
+      * @param Chars set of characters to trim from the end.
+      * @return new string with trailing characters removed.
+    }
+    function TrimRightChar(const Chars: TUPascalString): TUPascalString;
+
+    { * Removes all characters that belong to a set (explicit or category).
+      * @param Chars set of characters to delete (as TUPascalString or TUOrdChars).
+      * @return new string with those characters removed.
+    }
     function DeleteChar(const Chars: TUPascalString): TUPascalString; overload;
     function DeleteChar(const Chars: TUOrdChars): TUPascalString; overload;
+
+    { * Replaces all characters matching a set with a new character.
+      * @param Chars characters to replace (string, single char, or category set).
+      * @param newChar replacement character.
+      * @return new string with replacements.
+    }
     function ReplaceChar(const Chars: TUPascalString; const newChar: USystemChar): TUPascalString; overload;
     function ReplaceChar(const Chars, newChar: USystemChar): TUPascalString; overload;
     function ReplaceChar(const Chars: TUOrdChars; const newChar: USystemChar): TUPascalString; overload;
 
-    function BuildPlatformPChar: Pointer;
-    class procedure FreePlatformPChar(p: Pointer); static;
+    // ----- C‑string pointer handling (ANSI) --------------------------------
 
+    { * Allocates a null‑terminated ANSI (Windows codepage) buffer.
+      * The caller must free it with FreeAnsiChar.
+      * @return pointer to the allocated buffer.
+    }
+    function BuildAnsiChar(var siz: Integer): Pointer; overload;
+    function BuildAnsiChar: Pointer; overload;
+
+    { * Fills the string from a null‑terminated ANSI buffer.
+      * @param p pointer to the buffer.
+    }
+    procedure ReadAnsiChar(p: Pointer; MaxSiz: NativeInt); overload;
+    procedure ReadAnsiChar(p: Pointer); overload;
+
+    { * Class method that creates a TUPascalString from an ANSI buffer.
+      * @param p pointer to the buffer.
+      * @return TUPascalString instance.
+    }
+    class function ReadAnsiCharTo(p: Pointer; MaxSiz: NativeInt): TUPascalString; overload; static;
+    class function ReadAnsiCharTo(p: Pointer): TUPascalString; overload; static;
+
+    { * Allocates a zero‑filled ANSI buffer of given size.
+      * @param size_ number of bytes.
+      * @return pointer to allocated memory.
+    }
+    class function AllocAnsiChar(size_: NativeInt): Pointer; static;
+
+    class procedure FreeAnsiChar(p: Pointer); static; // Frees memory allocated by AllocAnsiChar.
+
+    // ----- C‑string pointer handling (WideChar / UTF‑16) ------------------
+
+    { * Allocates a null‑terminated WideChar (UTF‑16) buffer.
+      * The caller must free it with FreeWideChar.
+      * @return pointer to the allocated buffer.
+    }
+    function BuildWideChar(var siz: Integer): Pointer; overload;
+    function BuildWideChar: Pointer; overload;
+
+    { * Fills the string from a null‑terminated WideChar buffer.
+      * @param p pointer to the buffer.
+    }
+    procedure ReadWideChar(p: Pointer; MaxSiz: NativeInt); overload;
+    procedure ReadWideChar(p: Pointer); overload;
+
+    { * Class method that creates a TUPascalString from a WideChar buffer.
+      * @param p pointer to the buffer.
+      * @return TUPascalString instance.
+    }
+    class function ReadWideCharTo(p: Pointer; MaxSiz: NativeInt): TUPascalString; overload; static;
+    class function ReadWideCharTo(p: Pointer): TUPascalString; overload; static;
+
+    { * Allocates a zero‑filled WideChar buffer of given size (in characters).
+      * @param size_ number of characters.
+      * @return pointer to allocated memory.
+    }
+    class function AllocWideChar(size_: NativeInt): Pointer; static;
+    class procedure FreeWideChar(p: Pointer); static; // Frees memory allocated by AllocWideChar.
+
+    function BuildUTF8AnsiChar(var siz: Integer): Pointer; overload; // Allocates a null-terminated UTF‑8 buffer; returns pointer and sets siz to allocated size (caller must free unless autofree used).
+    function BuildUTF8AnsiChar: Pointer; overload; // Allocates a null-terminated UTF‑8 buffer; returns pointer (caller must free unless autofree used).
+    procedure ReadUTF8AnsiChar(p: Pointer; MaxSiz: NativeInt); overload; // Reads a null-terminated UTF‑8 buffer up to MaxSiz bytes into the string; stops at null terminator or MaxSiz.
+    procedure ReadUTF8AnsiChar(p: Pointer); overload; // Reads a null-terminated UTF‑8 buffer into the string; stops at null terminator.
+    class function ReadUTF8AnsiCharTo(p: Pointer; MaxSiz: NativeInt): TUPascalString; overload; static; // Creates a TUPascalString from a null-terminated UTF‑8 buffer up to MaxSiz bytes.
+    class function ReadUTF8AnsiCharTo(p: Pointer): TUPascalString; overload; static; // Creates a TUPascalString from a null-terminated UTF‑8 buffer.
+    class function AllocUTF8AnsiChar(size_: NativeInt): Pointer; static; // Allocates a zero-filled memory block of size_ bytes for a UTF‑8 buffer.
+    class procedure FreeUTF8AnsiChar(p: Pointer); static; // Frees memory allocated by AllocUTF8AnsiChar or BuildUTF8AnsiChar (when manually managed).
+
+    // ----- Random string generation ---------------------------------------
+
+    { * Generates a random string of given length using a custom random generator.
+      * @param rnd a TRandom instance (e.g., TMT19937Random).
+      * @param L_ desired length.
+      * @param Chars_ optional set of allowed character categories; if omitted,
+      *               uses printable ASCII (0x20‑0x7E).
+      * @return new TUPascalString filled with random characters.
+      * @Example:
+      *   var rnd := TMT19937Random.Create;
+      *   s := TUPascalString.RandomString(rnd, 10, [ucAtoZ, uc0to9]); // alphanumeric
+    }
     class function RandomString(rnd: TRandom; L_: Integer): TUPascalString; overload; static;
     class function RandomString(L_: Integer): TUPascalString; overload; static;
     class function RandomString(rnd: TRandom; L_: Integer; Chars_: TUOrdChars): TUPascalString; overload; static;
     class function RandomString(L_: Integer; Chars_: TUOrdChars): TUPascalString; overload; static;
 
-    { https://en.wikipedia.org/wiki/Smith%E2%80%93Waterman_algorithm }
+    // ----- Smith‑Waterman similarity --------------------------------------
+
+    { * Computes the similarity score (0..1) between this string and another.
+      * Uses the Smith‑Waterman algorithm with match=1, mismatch=-1, gap=-1.
+      * @param p / s the other string to compare.
+      * @return similarity ratio (matches / alignment length), or -1 if error
+      *         (e.g., matrix too large).
+      * @Example:
+      *   var a := 'kitten'; b := 'sitting';
+      *   score := a.SmithWaterman(b); // returns approx 0.33 (3 matches / 9)
+    }
     function SmithWaterman(const p: PUPascalString): Double; overload;
     function SmithWaterman(const s: TUPascalString): Double; overload;
 
-    property Len: Integer read GetLen write SetLen;
-    property L: Integer read GetLen write SetLen;
-    property Chars[index: Integer]: USystemChar read GetChars write SetChars; default;
-    property UpperChar[index: Integer]: USystemChar read GetUpperChar write SetUpperChar;
-    property LowerChar[index: Integer]: USystemChar read GetLowerChar write SetLowerChar;
-    property Bytes: TBytes read GetBytes write SetBytes; // UTF8
-    property PlatformBytes: TBytes read GetPlatformBytes write SetPlatformBytes; // system default
-    property ANSI: TBytes read GetANSI write SetANSI; // Ansi Bytes
+    // ----- Length and character access ------------------------------------
+
+    property Len: Integer read GetLen write SetLen; // Character count.
+    property L: Integer read GetLen write SetLen; // Alias for Len.
+    property Chars[index: Integer]: USystemChar read GetChars write SetChars; default; // 1‑based access.
+    property UpperChar[index: Integer]: USystemChar read GetUpperChar write SetUpperChar; // 1‑based, uppercase.
+    property LowerChar[index: Integer]: USystemChar read GetLowerChar write SetLowerChar; // 1‑based, lowercase.
+
+    // ----- Encoding properties --------------------------------------------
+
+    property Bytes: TBytes read GetUTF8 write SetUTF8; // UTF‑8 encoded bytes.
+    property UTF8: TBytes read GetUTF8 write SetUTF8; // Alias for Bytes.
+    property PlatformBytes: TBytes read GetPlatformBytes write SetPlatformBytes; // System‑default encoding.
+    property ANSI: TBytes read GetANSI write SetANSI; // Windows ANSI encoding.
+
+    // ----- BOM‑prefixed UTF‑8 bytes --------------------------------------
+
+    { * Returns UTF‑8 bytes with a BOM (on Delphi) or without (on FPC).
+      * @return TBytes containing the UTF‑8 representation.
+    }
     function BOMBytes: TBytes;
   end;
 
+  { Type aliases for dynamic arrays of TUPascalString and pointers. }
   TUArrayPascalString = array of TUPascalString;
   PUArrayPascalString = ^TUArrayPascalString;
-
   TUArrayPascalStringPtr = array of PUPascalString;
   PUArrayPascalStringPtr = ^TUArrayPascalStringPtr;
 
+  { Short aliases for convenience. }
   TUP_String = TUPascalString;
   PUP_String = PUPascalString;
+  TUPS = TUPascalString;
+
+  { Atomic variant types for multi‑threaded access. }
   TAtomUSystemString = {$IFDEF FPC}specialize {$ENDIF FPC}TAtomVar<USystemString>;
   TAtomUPascalString = {$IFDEF FPC}specialize {$ENDIF FPC}TAtomVar<TUPascalString>;
 
+  // ----- Global helper functions for character testing ---------------------
+
+  { * Overloaded UCharIn function – tests if a character belongs to a set.
+    * Supports explicit array, single char, TUPascalString, pointer,
+    * TUOrdChar category, or combination.
+    * @Example:
+    *   if UCharIn('x', ['a'..'z']) then ... // true
+  }
 function UCharIn(c: USystemChar; const SomeChars: array of USystemChar): Boolean; overload;
 function UCharIn(c: USystemChar; const SomeChar: USystemChar): Boolean; overload;
 function UCharIn(c: USystemChar; const s: TUPascalString): Boolean; overload;
@@ -178,17 +561,31 @@ function UCharIn(c: USystemChar; const SomeCharsets: TUOrdChars): Boolean; overl
 function UCharIn(c: USystemChar; const SomeCharset: TUOrdChar): Boolean; overload;
 function UCharIn(c: USystemChar; const SomeCharsets: TUOrdChars; const SomeChars: TUPascalString): Boolean; overload;
 function UCharIn(c: USystemChar; const SomeCharsets: TUOrdChars; const p: PUPascalString): Boolean; overload;
+
+{ * Checks whether every character in the string belongs to a given set.
+  * @param t the string to examine.
+  * @param SomeCharsets set of character categories.
+  * @param SomeChars additional characters (optional).
+  * @return True if all characters satisfy the condition.
+  * @Example:
+  *   if TextIs(s, [uc0to9, ucAtoZ]) then ... // s is alphanumeric
+}
 function TextIs(t: TUPascalString; const SomeCharsets: TUOrdChars): Boolean; overload;
 function TextIs(t: TUPascalString; const SomeCharsets: TUOrdChars; const SomeChars: TUPascalString): Boolean; overload;
+
+// ----- Fast hash functions (case‑insensitive for ASCII letters) ------------
 
 function UFastHashSystemString(const s: USystemString): THash;
 function UFastHash64SystemString(const s: USystemString): THash64;
 function UFastHashPPascalString(const s: PUPascalString): THash;
 function UFastHash64PPascalString(const s: PUPascalString): THash64;
+
+// ----- Safe formatting wrapper ---------------------------------------------
+
 function UFormat(const Fmt: USystemString; const Args: array of const): USystemString;
 
 {$IFDEF FPC}
-
+// ----- FPC operator overloads (similar to Delphi) -------------------------
 operator := (const s: Variant)r: TUPascalString;
 operator := (const s: AnsiString)r: TUPascalString;
 operator := (const s: RawByteString)r: TUPascalString;
@@ -220,12 +617,23 @@ operator + (const a: TUPascalString; const b: USystemString): TUPascalString;
 operator + (const a: USystemString; const b: TUPascalString): TUPascalString;
 operator + (const a: TUPascalString; const b: USystemChar): TUPascalString;
 operator + (const a: USystemChar; const b: TUPascalString): TUPascalString;
-
 {$ENDIF}
 
-{ https://en.wikipedia.org/wiki/Smith%E2%80%93Waterman_algorithm }
+// ----- Smith‑Waterman alignment with diff output --------------------------
 
-// short string likeness and out diff
+{ * Computes similarity and produces two strings showing the alignment differences.
+  * The diff strings indicate inserted/deleted characters with a designated diffChar.
+  * @param seq1, seq2 strings to compare (as PUPascalString or TUPascalString).
+  * @param diff1, diff2 output alignment strings.
+  * @param NoDiffChar if True, identical positions are replaced by diffChar;
+  *                   otherwise original characters kept.
+  * @param diffChar character used to indicate gaps/differences.
+  * @return similarity ratio, or -1 if error.
+  * @Example:
+  *   var d1,d2: TUPascalString;
+  *   score := USmithWatermanCompare('kitten','sitting', d1, d2, False, '-');
+  *   // d1 and d2 will show alignment with '-' for gaps.
+}
 function USmithWatermanCompare(const seq1, seq2: PUPascalString; var diff1, diff2: TUPascalString;
   const NoDiffChar: Boolean; const diffChar: USystemChar): Double; overload;
 function USmithWatermanCompare(const seq1, seq2: PUPascalString; var diff1, diff2: TUPascalString): Double; overload;
@@ -233,18 +641,35 @@ function USmithWatermanCompare(const seq1, seq2: TUPascalString; var diff1, diff
   const NoDiffChar: Boolean; const diffChar: USystemChar): Double; overload;
 function USmithWatermanCompare(const seq1, seq2: TUPascalString; var diff1, diff2: TUPascalString): Double; overload;
 
-// short string likeness
+// ----- Smith‑Waterman similarity only (no diff output) -------------------
+
 function USmithWatermanCompare(const seq1, seq2: PUPascalString; out Same, Diff: Integer): Double; overload;
 function USmithWatermanCompare(const seq1, seq2: PUPascalString): Double; overload;
 function USmithWatermanCompare(const seq1, seq2: TUPascalString): Double; overload;
 function USmithWatermanCompare(const seq1: TUArrayPascalString; const seq2: TUPascalString): Double; overload;
 
-// memory likeness
+// ----- Smith‑Waterman for raw memory buffers (byte‑wise) -----------------
+
+{ * Compares two memory blocks as byte sequences.
+  * @param seq1, seq2 pointers to the memory blocks.
+  * @param siz1, siz2 sizes in bytes.
+  * @param Same, Diff output counts of matches and mismatches.
+  * @return similarity ratio (Same / (Same+Diff)).
+}
 function USmithWatermanCompare(const seq1: Pointer; siz1: Integer; const seq2: Pointer; siz2: Integer;
   out Same, Diff: Integer): Double; overload;
 function USmithWatermanCompare(const seq1: Pointer; siz1: Integer; const seq2: Pointer; siz2: Integer): Double; overload;
 
-// long string likeness
+// ----- Smith‑Waterman for long multi‑line texts (line‑wise) --------------
+
+{ * Splits texts into lines, compares line‑wise, and uses a threshold to decide
+  * if lines match. Useful for comparing structured documents.
+  * @param t1, t2 full texts.
+  * @param MinDiffCharWithPeerLine maximum allowed differences within a line
+  *        to consider it a match.
+  * @param Same, Diff total matches and differences.
+  * @return overall similarity ratio.
+}
 function USmithWatermanCompareLongString(const t1, t2: TUPascalString; const MinDiffCharWithPeerLine: Integer; out Same, Diff: Integer): Double; overload;
 function USmithWatermanCompareLongString(const t1, t2: TUPascalString): Double; overload;
 
@@ -253,23 +678,37 @@ const
 
 var
 {$IFDEF CPU64}
-  UMaxSmithWatermanMatrix: NativeInt = 10000 * 10;
+  UMaxSmithWatermanMatrix: NativeInt = 10000 * 10; // Maximum matrix dimension (64‑bit).
 {$ELSE CPU64}
-  UMaxSmithWatermanMatrix: NativeInt = 8192;
+  UMaxSmithWatermanMatrix: NativeInt = 8192; // Maximum matrix dimension (32‑bit).
 {$ENDIF CPU64}
 
 
 const
 {$IFDEF FirstCharInZero}
-  UFirstCharPos = 0;
+  UFirstCharPos = 0; // Native string index base (0 for FPC, 1 for Delphi).
 {$ELSE FirstCharInZero}
   UFirstCharPos = 1;
 {$ENDIF FirstCharInZero}
 
+// Byte exact conversions between TPascalString and TUPascalString.  Delphi only
+// applies conversion operators that are declared inside the destination type, so
+// a plain assignment across the two string types does not compile there; these
+// helpers copy the UTF-8 bytes and therefore behave identically in both compilers.
+function P_From_U(const s: TUPascalString): TPascalString;
+function U_From_P(const s: TPascalString): TUPascalString;
 implementation
 
 uses SysUtils, Variants;
 
+{ *****************************************************************************
+  * Internal helper routines for efficient concatenation of character arrays
+  * and native strings. These functions are used by operator overloads and
+  * Append methods. They minimize temporary allocations by directly copying
+  * memory blocks.
+  ***************************************************************************** }
+
+{ * Concatenate two dynamic arrays of USystemChar into output. }
 procedure CombineCharsPP(const c1, c2: TUArrayChar; var output: TUArrayChar);
 var
   LL, rl: Integer;
@@ -283,6 +722,7 @@ begin
       CopyPtr(@c2[0], @output[LL], rl * USystemCharSize);
 end;
 
+{ * Concatenate a native USystemString (left) with an array (right). }
 procedure CombineCharsSP(const c1: USystemString; const c2: TUArrayChar; var output: TUArrayChar);
 var
   LL, rl: Integer;
@@ -296,6 +736,7 @@ begin
       CopyPtr(@c2[0], @output[LL], rl * USystemCharSize);
 end;
 
+{ * Concatenate an array (left) with a native USystemString (right). }
 procedure CombineCharsPS(const c1: TUArrayChar; const c2: USystemString; var output: TUArrayChar);
 var
   LL, rl: Integer;
@@ -309,6 +750,7 @@ begin
       CopyPtr(@c2[UFirstCharPos], @output[LL], rl * USystemCharSize);
 end;
 
+{ * Concatenate a single character (left) with an array. }
 procedure CombineCharsCP(const c1: USystemChar; const c2: TUArrayChar; var output: TUArrayChar);
 var
   rl: Integer;
@@ -320,6 +762,7 @@ begin
       CopyPtr(@c2[0], @output[1], rl * USystemCharSize);
 end;
 
+{ * Concatenate an array (left) with a single character. }
 procedure CombineCharsPC(const c1: TUArrayChar; const c2: USystemChar; var output: TUArrayChar);
 var
   LL: Integer;
@@ -331,7 +774,10 @@ begin
   output[LL] := c2;
 end;
 
+{ *************** Global UCharIn functions (overloaded) *********************** }
+
 function UCharIn(c: USystemChar; const SomeChars: array of USystemChar): Boolean;
+// Test if c is in the given array.
 var
   AChar: USystemChar;
 begin
@@ -343,21 +789,25 @@ begin
 end;
 
 function UCharIn(c: USystemChar; const SomeChar: USystemChar): Boolean;
+// Test if c equals a single character.
 begin
   Result := c = SomeChar;
 end;
 
 function UCharIn(c: USystemChar; const s: TUPascalString): Boolean;
+// Test if c is present in the TUPascalString.
 begin
   Result := s.Exists(c);
 end;
 
 function UCharIn(c: USystemChar; const p: PUPascalString): Boolean;
+// Test if c is present in the string pointed by p.
 begin
   Result := p^.Exists(c);
 end;
 
 function UCharIn(c: USystemChar; const SomeCharset: TUOrdChar): Boolean;
+// Test if c belongs to one character category (using ordinal ranges).
 const
   ord0 = Ord('0');
   ord1 = Ord('1');
@@ -368,7 +818,6 @@ const
   ordHF = Ord('F');
   ordLZ = Ord('z');
   ordHZ = Ord('Z');
-
 var
   v: Word;
 begin
@@ -392,6 +841,7 @@ begin
 end;
 
 function UCharIn(c: USystemChar; const SomeCharsets: TUOrdChars): Boolean;
+// Test if c belongs to any of the categories in the set.
 var
   i: TUOrdChar;
 begin
@@ -403,6 +853,7 @@ begin
 end;
 
 function UCharIn(c: USystemChar; const SomeCharsets: TUOrdChars; const SomeChars: TUPascalString): Boolean;
+// Test if c belongs to a category or is in the explicit string.
 begin
   if UCharIn(c, SomeCharsets) then
       Result := True
@@ -411,6 +862,7 @@ begin
 end;
 
 function UCharIn(c: USystemChar; const SomeCharsets: TUOrdChars; const p: PUPascalString): Boolean;
+// Same but with pointer.
 begin
   if UCharIn(c, SomeCharsets) then
       Result := True
@@ -419,6 +871,7 @@ begin
 end;
 
 function TextIs(t: TUPascalString; const SomeCharsets: TUOrdChars): Boolean;
+// Verify every character of t belongs to some category.
 var
   c: USystemChar;
 begin
@@ -430,6 +883,7 @@ begin
 end;
 
 function TextIs(t: TUPascalString; const SomeCharsets: TUOrdChars; const SomeChars: TUPascalString): Boolean;
+// Verify every character of t belongs to a category or is in SomeChars.
 var
   c: USystemChar;
 begin
@@ -440,13 +894,15 @@ begin
   Result := True;
 end;
 
+{ *************** Fast hash functions (case‑insensitive) ********************* }
+
 function UFastHashSystemString(const s: USystemString): THash;
+// Compute 32‑bit hash of a USystemString (ASCII letters folded to lower case).
 var
   i: Integer;
   c: USystemChar;
 begin
   FillPtr(@Result, SizeOf(THash), length(s) mod 2);
-
 {$IFDEF FirstCharInZero}
   for i := 0 to length(s) - 1 do
 {$ELSE FirstCharInZero}
@@ -461,12 +917,12 @@ begin
 end;
 
 function UFastHash64SystemString(const s: USystemString): THash64;
+// Compute 64‑bit hash of a USystemString (ASCII letters folded to lower case).
 var
   i: Integer;
   c: USystemChar;
 begin
   FillPtr(@Result, SizeOf(THash64), length(s) mod 2);
-
 {$IFDEF FirstCharInZero}
   for i := 0 to length(s) - 1 do
 {$ELSE FirstCharInZero}
@@ -481,6 +937,7 @@ begin
 end;
 
 function UFastHashPPascalString(const s: PUPascalString): THash;
+// 32‑bit hash of a TUPascalString pointed by s.
 var
   i: Integer;
   c: USystemChar;
@@ -496,6 +953,7 @@ begin
 end;
 
 function UFastHash64PPascalString(const s: PUPascalString): THash64;
+// 64‑bit hash of a TUPascalString pointed by s.
 var
   i: Integer;
   c: USystemChar;
@@ -511,6 +969,7 @@ begin
 end;
 
 function UFormat(const Fmt: USystemString; const Args: array of const): USystemString;
+// Safe wrapper for SysUtils.Format (or UnicodeFormat under FPC); returns Fmt on any exception.
 begin
   try
 {$IFDEF FPC}
@@ -523,35 +982,28 @@ begin
   end;
 end;
 
-function BytesOfPascalString(const s: TUPascalString): TBytes;
-begin
-  Result := s.Bytes;
-end;
-
-function PascalStringOfBytes(const s: TBytes): TUPascalString;
-begin
-  Result.Bytes := s;
-end;
+{ *************** Smith‑Waterman matrix helpers ****************************** }
 
 function GetSWMVMemory(const xLen, yLen: NativeInt): Pointer;
-{ optimized matrix performance }
+// Allocate a matrix of (xLen+1)*(yLen+1) NativeInts.
 begin
   Result := System.AllocMem((xLen + 1) * (yLen + 1) * SizeOf(NativeInt));
 end;
 
 function GetSWMV(const p: Pointer; const w, x, y: NativeInt): NativeInt;
-{ optimized matrix performance }
+// Read value at (x,y) in matrix p with row stride (w+1).
 begin
   Result := PNativeInt(nativeUInt(p) + ((x + y * (w + 1)) * SizeOf(NativeInt)))^;
 end;
 
 procedure SetSWMV(const p: Pointer; const w, x, y: NativeInt; const v: NativeInt);
-{ optimized matrix performance }
+// Write value v at (x,y) in matrix p with row stride (w+1).
 begin
   PNativeInt(nativeUInt(p) + ((x + y * (w + 1)) * SizeOf(NativeInt)))^ := v;
 end;
 
 function GetMax(const i1, i2: NativeInt): NativeInt;
+// Return the maximum of two integers.
 begin
   if i1 > i2 then
       Result := i1
@@ -564,16 +1016,19 @@ const
   mismatch_penalty = -1;
   gap_penalty = -1;
 
+  { *************** Smith‑Waterman with diff output **************************** }
+
 function USmithWatermanCompare(const seq1, seq2: PUPascalString; var diff1, diff2: TUPascalString;
   const NoDiffChar: Boolean; const diffChar: USystemChar): Double;
+// Align seq1 and seq2, produce diff1 and diff2 strings, return similarity.
 
   function InlineMatch(alphaC, betaC: USystemChar; const diffC: USystemChar): Integer;
+  // Score for matching two characters: match=1, mismatch=-1, gap=-1 if either is diffChar.
   begin
     if UCharIn(alphaC, ucLoAtoZ) then
         dec(alphaC, 32);
     if UCharIn(betaC, ucLoAtoZ) then
         dec(betaC, 32);
-
     if alphaC = betaC then
         Result := SmithWaterman_MatchOk
     else if (alphaC = diffC) or (betaC = diffC) then
@@ -592,38 +1047,33 @@ var
 begin
   L1 := seq1^.Len;
   l2 := seq2^.Len;
-
+  // Check for zero length or exceeding maximum matrix size.
   if (L1 = 0) or (l2 = 0) or (L1 > UMaxSmithWatermanMatrix) or (l2 > UMaxSmithWatermanMatrix) then
     begin
       Result := -1;
       Exit;
     end;
-
-  { fast build matrix }
   swMatrixPtr := GetSWMVMemory(L1, l2);
   if swMatrixPtr = nil then
     begin
-      diff1 := '';
-      diff2 := '';
+      diff1 := ''; diff2 := '';
       Result := -1;
       Exit;
     end;
-
+  // Initialize first row and column with gap penalties.
   i := 0;
   while i <= L1 do
     begin
       SetSWMV(swMatrixPtr, L1, i, 0, gap_penalty * i);
       inc(i);
     end;
-
   j := 0;
   while j <= l2 do
     begin
       SetSWMV(swMatrixPtr, L1, 0, j, gap_penalty * j);
       inc(j);
     end;
-
-  { compute matrix }
+  // Fill matrix using dynamic programming.
   i := 1;
   while i <= L1 do
     begin
@@ -638,12 +1088,9 @@ begin
         end;
       inc(i);
     end;
-
-  { compute align }
-  i := L1;
-  j := l2;
-  align1 := '';
-  align2 := '';
+  // Traceback to build alignment strings.
+  i := L1; j := l2;
+  align1 := ''; align2 := '';
   identity := 0;
   while (i > 0) and (j > 0) do
     begin
@@ -651,9 +1098,7 @@ begin
       score_diagonal := GetSWMV(swMatrixPtr, L1, i - 1, j - 1);
       score_left := GetSWMV(swMatrixPtr, L1, i - 1, j);
       score_right := GetSWMV(swMatrixPtr, L1, i, j - 1);
-
       matched := InlineMatch(seq1^[i], seq2^[j], diffChar);
-
       if score_current = score_diagonal + matched then
         begin
           if matched = SmithWaterman_MatchOk then
@@ -672,8 +1117,7 @@ begin
               align1.Append(seq1^[i]);
               align2.Append(seq2^[j]);
             end;
-          dec(i);
-          dec(j);
+          dec(i); dec(j);
         end
       else if score_current = score_left + gap_penalty then
         begin
@@ -694,11 +1138,10 @@ begin
           dec(j);
         end
       else
-          raise Exception.Create('matrix error'); // matrix debug time
+          raise Exception.Create('matrix error');
     end;
-
   System.FreeMemory(swMatrixPtr);
-
+  // Append remaining characters.
   while i > 0 do
     begin
       if NoDiffChar then
@@ -708,7 +1151,6 @@ begin
       align2.Append(diffChar);
       dec(i);
     end;
-
   while j > 0 do
     begin
       if NoDiffChar then
@@ -718,23 +1160,23 @@ begin
       align1.Append(diffChar);
       dec(j);
     end;
-
   if identity > 0 then
       Result := identity / align1.Len
   else
       Result := -1;
-
   diff1 := align1.Invert;
   diff2 := align2.Invert;
 end;
 
 function USmithWatermanCompare(const seq1, seq2: PUPascalString; var diff1, diff2: TUPascalString): Double;
+// Wrapper with default NoDiffChar=False, diffChar='-'.
 begin
   Result := USmithWatermanCompare(seq1, seq2, diff1, diff2, False, '-');
 end;
 
 function USmithWatermanCompare(const seq1, seq2: TUPascalString; var diff1, diff2: TUPascalString;
   const NoDiffChar: Boolean; const diffChar: USystemChar): Double;
+// Wrapper for TUPascalString parameters.
 begin
   Result := USmithWatermanCompare(@seq1, @seq2, diff1, diff2, NoDiffChar, diffChar);
 end;
@@ -744,7 +1186,10 @@ begin
   Result := USmithWatermanCompare(seq1, seq2, diff1, diff2, False, '-');
 end;
 
+{ *************** Smith‑Waterman similarity only (out Same, Diff) *********** }
+
 function USmithWatermanCompare(const seq1, seq2: PUPascalString; out Same, Diff: Integer): Double;
+// Return similarity ratio and counts of matches (Same) and mismatches (Diff).
 
   function InlineMatch(alphaC, betaC: USystemChar): NativeInt;
   begin
@@ -752,7 +1197,6 @@ function USmithWatermanCompare(const seq1, seq2: PUPascalString; out Same, Diff:
         dec(alphaC, 32);
     if UCharIn(betaC, ucLoAtoZ) then
         dec(betaC, 32);
-
     if alphaC = betaC then
         Result := SmithWaterman_MatchOk
     else
@@ -766,40 +1210,28 @@ var
   score_current, score_diagonal, score_left, score_right: NativeInt;
   identity, L_: NativeInt;
 begin
-  L1 := seq1^.Len;
-  l2 := seq2^.Len;
-
+  L1 := seq1^.Len; l2 := seq2^.Len;
   if (L1 = 0) or (l2 = 0) or (L1 > UMaxSmithWatermanMatrix) or (l2 > UMaxSmithWatermanMatrix) then
     begin
-      Result := -1;
-      Same := 0;
-      Diff := L1 + l2;
-      Exit;
+      Result := -1; Same := 0; Diff := L1 + l2; Exit;
     end;
-
-  { fast build matrix }
   swMatrixPtr := GetSWMVMemory(L1, l2);
   if swMatrixPtr = nil then
     begin
-      Result := -1;
-      Exit;
+      Result := -1; Exit;
     end;
-
+  // Initialize first row and column.
   i := 0;
   while i <= L1 do
     begin
-      SetSWMV(swMatrixPtr, L1, i, 0, gap_penalty * i);
-      inc(i);
+      SetSWMV(swMatrixPtr, L1, i, 0, gap_penalty * i); inc(i);
     end;
-
   j := 0;
   while j <= l2 do
     begin
-      SetSWMV(swMatrixPtr, L1, 0, j, gap_penalty * j);
-      inc(j);
+      SetSWMV(swMatrixPtr, L1, 0, j, gap_penalty * j); inc(j);
     end;
-
-  { compute matrix }
+  // Fill matrix.
   i := 1;
   while i <= L1 do
     begin
@@ -814,12 +1246,8 @@ begin
         end;
       inc(i);
     end;
-
-  { compute align }
-  i := L1;
-  j := l2;
-  identity := 0;
-  L_ := 0;
+  // Traceback to compute match count.
+  i := L1; j := l2; identity := 0; L_ := 0;
   while (i > 0) and (j > 0) do
     begin
       score_current := GetSWMV(swMatrixPtr, L1, i, j);
@@ -827,32 +1255,24 @@ begin
       score_left := GetSWMV(swMatrixPtr, L1, i - 1, j);
       score_right := GetSWMV(swMatrixPtr, L1, i, j - 1);
       matched := InlineMatch(seq1^[i], seq2^[j]);
-
       if score_current = score_diagonal + matched then
         begin
           if matched = SmithWaterman_MatchOk then
               inc(identity);
-
-          inc(L_);
-          dec(i);
-          dec(j);
+          inc(L_); dec(i); dec(j);
         end
       else if score_current = score_left + gap_penalty then
         begin
-          inc(L_);
-          dec(i);
+          inc(L_); dec(i);
         end
       else if score_current = score_right + gap_penalty then
         begin
-          inc(L_);
-          dec(j);
+          inc(L_); dec(j);
         end
       else
-          raise Exception.Create('matrix error'); // matrix debug time
+          raise Exception.Create('matrix error');
     end;
-
   System.FreeMemory(swMatrixPtr);
-
   if identity > 0 then
     begin
       Result := identity / (L_ + i + j);
@@ -868,8 +1288,8 @@ begin
 end;
 
 function USmithWatermanCompare(const seq1, seq2: PUPascalString): Double;
-var
-  Same, Diff: Integer;
+// Wrapper returning only similarity ratio.
+var Same, Diff: Integer;
 begin
   Result := USmithWatermanCompare(seq1, seq2, Same, Diff);
 end;
@@ -880,9 +1300,8 @@ begin
 end;
 
 function USmithWatermanCompare(const seq1: TUArrayPascalString; const seq2: TUPascalString): Double;
-var
-  i: Integer;
-  r: Double;
+// Compare an array of strings against a single one, return the best similarity.
+var i: Integer; r: Double;
 begin
   Result := -1;
   for i := 0 to length(seq1) - 1 do
@@ -893,8 +1312,11 @@ begin
     end;
 end;
 
+{ *************** Smith‑Waterman for raw memory (byte arrays) *************** }
+
 function USmithWatermanCompare(const seq1: Pointer; siz1: Integer; const seq2: Pointer; siz2: Integer;
   out Same, Diff: Integer): Double;
+// Compare two memory blocks as byte sequences.
 
   function InlineMatch(const alphaB, betaB: Byte): NativeInt;
   begin
@@ -911,40 +1333,26 @@ var
   score_current, score_diagonal, score_left, score_right: NativeInt;
   identity, L_: NativeInt;
 begin
-  L1 := siz1;
-  l2 := siz2;
-
+  L1 := siz1; l2 := siz2;
   if (L1 = 0) or (l2 = 0) or (L1 > UMaxSmithWatermanMatrix) or (l2 > UMaxSmithWatermanMatrix) then
     begin
-      Result := -1;
-      Same := 0;
-      Diff := L1 + l2;
-      Exit;
+      Result := -1; Same := 0; Diff := L1 + l2; Exit;
     end;
-
-  { fast build matrix }
   swMatrixPtr := GetSWMVMemory(L1, l2);
   if swMatrixPtr = nil then
     begin
-      Result := -1;
-      Exit;
+      Result := -1; Exit;
     end;
-
   i := 0;
   while i <= L1 do
     begin
-      SetSWMV(swMatrixPtr, L1, i, 0, gap_penalty * i);
-      inc(i);
+      SetSWMV(swMatrixPtr, L1, i, 0, gap_penalty * i); inc(i);
     end;
-
   j := 0;
   while j <= l2 do
     begin
-      SetSWMV(swMatrixPtr, L1, 0, j, gap_penalty * j);
-      inc(j);
+      SetSWMV(swMatrixPtr, L1, 0, j, gap_penalty * j); inc(j);
     end;
-
-  { compute matrix }
   i := 1;
   while i <= L1 do
     begin
@@ -959,12 +1367,7 @@ begin
         end;
       inc(i);
     end;
-
-  { compute align }
-  i := L1;
-  j := l2;
-  identity := 0;
-  L_ := 0;
+  i := L1; j := l2; identity := 0; L_ := 0;
   while (i > 0) and (j > 0) do
     begin
       score_current := GetSWMV(swMatrixPtr, L1, i, j);
@@ -972,32 +1375,24 @@ begin
       score_left := GetSWMV(swMatrixPtr, L1, i - 1, j);
       score_right := GetSWMV(swMatrixPtr, L1, i, j - 1);
       matched := InlineMatch(PByte(nativeUInt(seq1) + (i - 1))^, PByte(nativeUInt(seq2) + (j - 1))^);
-
       if score_current = score_diagonal + matched then
         begin
           if matched = SmithWaterman_MatchOk then
               inc(identity);
-
-          inc(L_);
-          dec(i);
-          dec(j);
+          inc(L_); dec(i); dec(j);
         end
       else if score_current = score_left + gap_penalty then
         begin
-          inc(L_);
-          dec(i);
+          inc(L_); dec(i);
         end
       else if score_current = score_right + gap_penalty then
         begin
-          inc(L_);
-          dec(j);
+          inc(L_); dec(j);
         end
       else
-          raise Exception.Create('matrix error'); // matrix debug time
+          raise Exception.Create('matrix error');
     end;
-
   System.FreeMemory(swMatrixPtr);
-
   if identity > 0 then
     begin
       Result := identity / (L_ + i + j);
@@ -1013,13 +1408,17 @@ begin
 end;
 
 function USmithWatermanCompare(const seq1: Pointer; siz1: Integer; const seq2: Pointer; siz2: Integer): Double;
-var
-  Same, Diff: Integer;
+// Wrapper for raw memory compare (similarity only).
+var Same, Diff: Integer;
 begin
   Result := USmithWatermanCompare(seq1, siz1, seq2, siz2, Same, Diff);
 end;
 
+{ *************** Smith‑Waterman for long texts (line‑wise) ***************** }
+
 function USmithWatermanCompareLongString(const t1, t2: TUPascalString; const MinDiffCharWithPeerLine: Integer; out Same, Diff: Integer): Double;
+// Split texts into lines, compare line by line with a tolerance threshold.
+
 type
   PSRec = ^TSRec;
 
@@ -1028,6 +1427,7 @@ type
   end;
 
   procedure _FillText(psPtr: PUPascalString; outLst: TCore_List);
+  // Extract non‑empty lines (ignoring spaces/tabs) and store as TSRec.
   var
     L_, i: Integer;
     n: TUPascalString;
@@ -1058,7 +1458,6 @@ type
             inc(i);
           end;
       end;
-
     n := n.DeleteChar(#32#9);
     if n.Len > 0 then
       begin
@@ -1069,6 +1468,7 @@ type
   end;
 
   function InlineMatch(const alpha, beta: PSRec; const MinDiffCharWithPeerLine: Integer; var cSame, cDiff: Integer): NativeInt;
+  // Compare two lines; if their similarity score >0 and cDiff < threshold, treat as match.
   begin
     if USmithWatermanCompare(@alpha^.s, @beta^.s, cSame, cDiff) > 0 then
       begin
@@ -1083,18 +1483,12 @@ type
 
 var
   lst1, lst2: TCore_List;
-
   procedure _Init;
   begin
-    lst1 := TCore_List.Create;
-    lst2 := TCore_List.Create;
-    _FillText(@t1, lst1);
-    _FillText(@t2, lst2);
+    lst1 := TCore_List.Create; lst2 := TCore_List.Create; _FillText(@t1, lst1); _FillText(@t2, lst2);
   end;
-
   procedure _Free;
-  var
-    i: Integer;
+  var i: Integer;
   begin
     for i := 0 to lst1.Count - 1 do
         Dispose(PSRec(lst1[i]));
@@ -1111,42 +1505,26 @@ var
   cSame, cDiff, TotalSame, TotalDiff: Integer;
 begin
   _Init;
-  L1 := lst1.Count;
-  l2 := lst2.Count;
-
+  L1 := lst1.Count; l2 := lst2.Count;
   if (L1 = 0) or (l2 = 0) or (L1 > UMaxSmithWatermanMatrix) or (l2 > UMaxSmithWatermanMatrix) then
     begin
-      Result := -1;
-      Same := 0;
-      Diff := L1 + l2;
-      _Free;
-      Exit;
+      Result := -1; Same := 0; Diff := L1 + l2; _Free; Exit;
     end;
-
-  { fast build matrix }
   swMatrixPtr := GetSWMVMemory(L1, l2);
   if swMatrixPtr = nil then
     begin
-      Result := -1;
-      _Free;
-      Exit;
+      Result := -1; _Free; Exit;
     end;
-
   i := 0;
   while i <= L1 do
     begin
-      SetSWMV(swMatrixPtr, L1, i, 0, gap_penalty * i);
-      inc(i);
+      SetSWMV(swMatrixPtr, L1, i, 0, gap_penalty * i); inc(i);
     end;
-
   j := 0;
   while j <= l2 do
     begin
-      SetSWMV(swMatrixPtr, L1, 0, j, gap_penalty * j);
-      inc(j);
+      SetSWMV(swMatrixPtr, L1, 0, j, gap_penalty * j); inc(j);
     end;
-
-  { compute matrix }
   i := 1;
   while i <= L1 do
     begin
@@ -1161,12 +1539,7 @@ begin
         end;
       inc(i);
     end;
-
-  { compute align }
-  i := L1;
-  j := l2;
-  TotalSame := 0;
-  TotalDiff := 0;
+  i := L1; j := l2; TotalSame := 0; TotalDiff := 0;
   while (i > 0) and (j > 0) do
     begin
       score_current := GetSWMV(swMatrixPtr, L1, i, j);
@@ -1174,14 +1547,11 @@ begin
       score_left := GetSWMV(swMatrixPtr, L1, i - 1, j);
       score_right := GetSWMV(swMatrixPtr, L1, i, j - 1);
       matched := InlineMatch(PSRec(lst1[i - 1]), PSRec(lst2[j - 1]), MinDiffCharWithPeerLine, cSame, cDiff);
-
       inc(TotalSame, cSame);
       inc(TotalDiff, cDiff);
-
       if score_current = score_diagonal + matched then
         begin
-          dec(i);
-          dec(j);
+          dec(i); dec(j);
         end
       else if score_current = score_left + gap_penalty then
         begin
@@ -1192,12 +1562,10 @@ begin
           dec(j);
         end
       else
-          raise Exception.Create('matrix error'); // matrix debug time
+          raise Exception.Create('matrix error');
     end;
-
   System.FreeMemory(swMatrixPtr);
   _Free;
-
   if TotalSame > 0 then
     begin
       Result := TotalSame / (TotalSame + TotalDiff);
@@ -1213,14 +1581,15 @@ begin
 end;
 
 function USmithWatermanCompareLongString(const t1, t2: TUPascalString): Double;
-var
-  Same, Diff: Integer;
+// Wrapper with default MinDiffCharWithPeerLine = 5.
+var Same, Diff: Integer;
 begin
   Result := USmithWatermanCompareLongString(t1, t2, 5, Same, Diff);
 end;
 
 {$IFDEF FPC}
 
+// ----- FPC operator overload implementations --------------------------------
 
 operator := (const s: Variant)r: TUPascalString;
 begin
@@ -1267,14 +1636,34 @@ begin
   Result.Bytes := c.Bytes;
 end;
 
+// Convert a wide PascalString into its UTF-8 byte form, tagged as CP_UTF8.
+// This is the single definition of "the byte-string form of a TUPascalString"
+// for FPC, used by the two byte-string conversion operators below.
+function U_To_UTF8_SystemString(const s: TUPascalString): SystemString;
+var
+  b: TBytes;
+begin
+  b := s.Bytes;
+  SetLength(Result, Length(b));
+  if Length(b) > 0 then
+      CopyPtr(@b[0], @Result[1], Length(b));
+  if Length(Result) > 0 then
+      SetCodePage(RawByteString(Result), CP_UTF8, False);
+end;
+
 operator := (const s: TUPascalString)r: AnsiString;
 begin
-  r := s.Text;
+  // The byte form of a TUPascalString is its UTF-8 encoding: every dictionary,
+  // corpus file and hash-table key in this library is stored that way.  A plain
+  // "r := s.Text" would encode with DefaultSystemCodePage (CP936 on a Chinese
+  // Windows), so a THashList lookup driven by a wide string never matched its
+  // UTF-8 key - S2T/PYDict/WordPart/bigWord lookups all silently missed.
+  r := U_To_UTF8_SystemString(s);
 end;
 
 operator := (const s: TUPascalString)r: RawByteString;
 begin
-  r := s.Text;
+  r := U_To_UTF8_SystemString(s);
 end;
 
 operator := (const s: TUPascalString)r: UnicodeString;
@@ -1361,11 +1750,12 @@ operator + (const a: USystemChar; const b: TUPascalString): TUPascalString;
 begin
   CombineCharsCP(a, b.buff, Result.buff);
 end;
-
 {$ENDIF}
 
+{ *************** TUPascalString methods implementation *********************** }
 
 function TUPascalString.GetText: USystemString;
+// Convert internal buff to USystemString (copy).
 begin
   SetLength(Result, length(buff));
   if length(buff) > 0 then
@@ -1373,9 +1763,9 @@ begin
 end;
 
 procedure TUPascalString.SetText(const Value: USystemString);
+// Set internal buff from a USystemString.
 begin
   SetLength(buff, length(Value));
-
   if length(buff) > 0 then
       CopyPtr(@Value[UFirstCharPos], @buff[0], length(buff) * USystemCharSize);
 end;
@@ -1391,6 +1781,7 @@ begin
 end;
 
 function TUPascalString.GetChars(index: Integer): USystemChar;
+// 1‑based access; returns #0 if index out of range.
 begin
   if (index > length(buff)) or (index <= 0) then
       Result := #0
@@ -1403,7 +1794,8 @@ begin
   buff[index - 1] := Value;
 end;
 
-function TUPascalString.GetBytes: TBytes;
+function TUPascalString.GetUTF8: TBytes;
+// Convert to UTF‑8 bytes.
 begin
   SetLength(Result, 0);
   if length(buff) = 0 then
@@ -1415,7 +1807,8 @@ begin
 {$ENDIF}
 end;
 
-procedure TUPascalString.SetBytes(const Value: TBytes);
+procedure TUPascalString.SetUTF8(const Value: TBytes);
+// Set content from UTF‑8 bytes; fallback to platform encoding on error.
 begin
   SetLength(buff, 0);
   if length(Value) = 0 then
@@ -1428,6 +1821,7 @@ begin
 end;
 
 function TUPascalString.GetPlatformBytes: TBytes;
+// Convert to system default encoding bytes.
 begin
   SetLength(Result, 0);
   if length(buff) = 0 then
@@ -1440,6 +1834,7 @@ begin
 end;
 
 procedure TUPascalString.SetPlatformBytes(const Value: TBytes);
+// Set content from system default encoded bytes.
 begin
   SetLength(buff, 0);
   if length(Value) = 0 then
@@ -1452,6 +1847,7 @@ begin
 end;
 
 function TUPascalString.GetANSI: TBytes;
+// Convert to Windows ANSI bytes.
 begin
   SetLength(Result, 0);
   if length(buff) = 0 then
@@ -1464,6 +1860,7 @@ begin
 end;
 
 procedure TUPascalString.SetANSI(const Value: TBytes);
+// Set content from Windows ANSI bytes.
 begin
   SetLength(buff, 0);
   if length(Value) = 0 then
@@ -1502,6 +1899,7 @@ begin
 end;
 
 function TUPascalString.GetUpperChar(index: Integer): USystemChar;
+// Return character at index converted to uppercase (ASCII).
 begin
   Result := GetChars(index);
   if UCharIn(Result, ucLoAtoZ) then
@@ -1509,6 +1907,7 @@ begin
 end;
 
 procedure TUPascalString.SetUpperChar(index: Integer; const Value: USystemChar);
+// Set character at index after converting to uppercase (ASCII).
 begin
   if UCharIn(Value, ucLoAtoZ) then
       SetChars(index, USystemChar(Word(Value) xor $0020))
@@ -1517,6 +1916,7 @@ begin
 end;
 
 function TUPascalString.GetLowerChar(index: Integer): USystemChar;
+// Return character at index converted to lowercase (ASCII).
 begin
   Result := GetChars(index);
   if UCharIn(Result, ucHiAtoZ) then
@@ -1524,14 +1924,17 @@ begin
 end;
 
 procedure TUPascalString.SetLowerChar(index: Integer; const Value: USystemChar);
+// Set character at index after converting to lowercase (ASCII).
 begin
   if UCharIn(Value, ucHiAtoZ) then
       SetChars(index, USystemChar(Word(Value) or $0020))
   else
       SetChars(index, Value);
 end;
+
 {$IFDEF DELPHI}
 
+// ----- Delphi operator overload implementations ----------------------------
 
 class operator TUPascalString.Equal(const Lhs, Rhs: TUPascalString): Boolean;
 begin
@@ -1605,8 +2008,7 @@ end;
 
 class operator TUPascalString.Implicit(Value: USystemChar): TUPascalString;
 begin
-  Result.Len := 1;
-  Result.buff[0] := Value;
+  Result.Len := 1; Result.buff[0] := Value;
 end;
 
 class operator TUPascalString.Implicit(Value: TUPascalString): USystemString;
@@ -1646,16 +2048,14 @@ end;
 
 class operator TUPascalString.Explicit(Value: USystemChar): TUPascalString;
 begin
-  Result.Len := 1;
-  Result.buff[0] := Value;
+  Result.Len := 1; Result.buff[0] := Value;
 end;
-
 {$ENDIF}
 
 
 procedure TUPascalString.SwapInstance(var source: TUPascalString);
-var
-  tmp: TUArrayChar;
+// Exchange internal buffers.
+var tmp: TUArrayChar;
 begin
   tmp := buff;
   buff := source.buff;
@@ -1663,23 +2063,20 @@ begin
 end;
 
 function TUPascalString.Copy(index, Count: NativeInt): TUPascalString;
-var
-  L_: NativeInt;
+// Extract substring; adjust Count if it exceeds length.
+var L_: NativeInt;
 begin
   L_ := length(buff);
-
   if (index - 1) + Count > L_ then
       Count := L_ - (index - 1);
-
   SetLength(Result.buff, Count);
   if Count > 0 then
       CopyPtr(@buff[index - 1], @Result.buff[0], USystemCharSize * Count);
 end;
 
 function TUPascalString.Same(const p: PUPascalString): Boolean;
-var
-  i: Integer;
-  s, d: USystemChar;
+// Case‑insensitive equality with pointer.
+var i: Integer; s, d: USystemChar;
 begin
   Result := (p^.Len = Len);
   if not Result then
@@ -1698,9 +2095,8 @@ begin
 end;
 
 function TUPascalString.Same(const t: TUPascalString): Boolean;
-var
-  i: Integer;
-  s, d: USystemChar;
+// Case‑insensitive equality with TUPascalString.
+var i: Integer; s, d: USystemChar;
 begin
   Result := (t.Len = Len);
   if not Result then
@@ -1719,6 +2115,7 @@ begin
 end;
 
 function TUPascalString.Same(const t1, t2: TUPascalString): Boolean;
+// True if this string matches any of the two (case‑insensitive).
 begin
   Result := Same(@t1) or Same(@t2);
 end;
@@ -1759,9 +2156,8 @@ begin
 end;
 
 function TUPascalString.Same(const IgnoreCase: Boolean; const t: TUPascalString): Boolean;
-var
-  i: Integer;
-  s, d: USystemChar;
+// Equality with optional case sensitivity.
+var i: Integer; s, d: USystemChar;
 begin
   Result := (t.Len = Len);
   if not Result then
@@ -1769,21 +2165,18 @@ begin
   for i := 0 to Len - 1 do
     begin
       s := buff[i];
-      if IgnoreCase then
-        if UCharIn(s, ucHiAtoZ) then
-            inc(s, 32);
-
+      if IgnoreCase and UCharIn(s, ucHiAtoZ) then
+          inc(s, 32);
       d := t.buff[i];
-      if IgnoreCase then
-        if UCharIn(d, ucHiAtoZ) then
-            inc(d, 32);
-
+      if IgnoreCase and UCharIn(d, ucHiAtoZ) then
+          inc(d, 32);
       if s <> d then
           Exit(False);
     end;
 end;
 
 function TUPascalString.ComparePos(const Offset: Integer; const p: PUPascalString): Boolean;
+// Compare substring at Offset with p (case‑insensitive).
 begin
   Result := ComparePos(Offset, p, True);
 end;
@@ -1794,9 +2187,8 @@ begin
 end;
 
 function TUPascalString.ComparePos(const Offset: Integer; const p: PUPascalString; IgnoreCase: Boolean): Boolean;
-var
-  i, L_: Integer;
-  sourChar, destChar: USystemChar;
+// Implementation with IgnoreCase flag.
+var i, L_: Integer; sourChar, destChar: USystemChar;
 begin
   Result := False;
   i := 1;
@@ -1807,12 +2199,10 @@ begin
     begin
       sourChar := GetChars(Offset + i - 1);
       destChar := p^[i];
-
       if IgnoreCase and UCharIn(sourChar, ucLoAtoZ) then
           dec(sourChar, 32);
       if IgnoreCase and UCharIn(destChar, ucLoAtoZ) then
           dec(destChar, 32);
-
       if sourChar <> destChar then
           Exit;
       inc(i);
@@ -1821,35 +2211,13 @@ begin
 end;
 
 function TUPascalString.ComparePos(const Offset: Integer; const t: TUPascalString; IgnoreCase: Boolean): Boolean;
-var
-  i, L_: Integer;
-  sourChar, destChar: USystemChar;
 begin
-  Result := False;
-  i := 1;
-  L_ := t.Len;
-  if (Offset + L_) > Len then
-      Exit;
-  while i <= L_ do
-    begin
-      sourChar := GetChars(Offset + i - 1);
-      destChar := t[i];
-
-      if IgnoreCase and UCharIn(sourChar, ucLoAtoZ) then
-          dec(sourChar, 32);
-      if IgnoreCase and UCharIn(destChar, ucLoAtoZ) then
-          dec(destChar, 32);
-
-      if sourChar <> destChar then
-          Exit;
-      inc(i);
-    end;
-  Result := True;
+  Result := ComparePos(Offset, @t, IgnoreCase);
 end;
 
 function TUPascalString.GetPos(const s: TUPascalString; const Offset: Integer = 1): Integer;
-var
-  i: Integer;
+// Find first occurrence of s, starting from Offset.
+var i: Integer;
 begin
   Result := 0;
   if s.Len > 0 then
@@ -1859,8 +2227,7 @@ begin
 end;
 
 function TUPascalString.GetPos(const s: PUPascalString; const Offset: Integer = 1): Integer;
-var
-  i: Integer;
+var i: Integer;
 begin
   Result := 0;
   if s^.Len > 0 then
@@ -1870,8 +2237,8 @@ begin
 end;
 
 function TUPascalString.Exists(c: USystemChar): Boolean;
-var
-  i: Integer;
+// Check if a single character exists.
+var i: Integer;
 begin
   for i := low(buff) to high(buff) do
     if buff[i] = c then
@@ -1880,8 +2247,8 @@ begin
 end;
 
 function TUPascalString.Exists(c: array of USystemChar): Boolean;
-var
-  i: Integer;
+// Check if any character in the array exists.
+var i: Integer;
 begin
   for i := low(buff) to high(buff) do
     if UCharIn(buff[i], c) then
@@ -1890,8 +2257,30 @@ begin
 end;
 
 function TUPascalString.StrExists(const s: TUPascalString): Boolean;
+// Check if substring exists.
 begin
   Result := GetPos(@s, 1) > 0;
+end;
+
+function TUPascalString.GetCharCount(c: USystemChar): Integer;
+// Count occurrences of character c.
+var i: Integer;
+begin
+  Result := 0;
+  for i := low(buff) to high(buff) do
+    if UCharIn(buff[i], c) then
+        inc(Result);
+end;
+
+function TUPascalString.IsVisibledASCII: Boolean;
+// Check if all characters are visible (printable or >255).
+var c: USystemChar;
+begin
+  Result := False;
+  for c in buff do
+    if not UCharIn(c, ucVisibled) then
+        Exit;
+  Result := True;
 end;
 
 function TUPascalString.hash: THash;
@@ -1902,27 +2291,6 @@ end;
 function TUPascalString.Hash64: THash64;
 begin
   Result := UFastHash64PPascalString(@Self);
-end;
-
-function TUPascalString.GetCharCount(c: USystemChar): Integer;
-var
-  i: Integer;
-begin
-  Result := 0;
-  for i := low(buff) to high(buff) do
-    if UCharIn(buff[i], c) then
-        inc(Result);
-end;
-
-function TUPascalString.IsVisibledASCII: Boolean;
-var
-  c: USystemChar;
-begin
-  Result := False;
-  for c in buff do
-    if not UCharIn(c, ucVisibled) then
-        Exit;
-  Result := True;
 end;
 
 procedure TUPascalString.DeleteLast;
@@ -1938,6 +2306,7 @@ begin
 end;
 
 procedure TUPascalString.Delete(idx, cnt: Integer);
+// Remove cnt characters starting at idx.
 begin
   if (idx + cnt <= Len) then
       Text := GetString(1, idx) + GetString(idx + cnt, Len + 1)
@@ -1956,8 +2325,8 @@ begin
 end;
 
 procedure TUPascalString.Append(t: TUPascalString);
-var
-  r, L_: Integer;
+// Append another TUPascalString.
+var r, L_: Integer;
 begin
   L_ := length(t.buff);
   if L_ > 0 then
@@ -1969,17 +2338,20 @@ begin
 end;
 
 procedure TUPascalString.Append(c: USystemChar);
+// Append a single character.
 begin
   SetLength(buff, length(buff) + 1);
   buff[length(buff) - 1] := c;
 end;
 
 procedure TUPascalString.Append(const Fmt: USystemString; const Args: array of const);
+// Append formatted text.
 begin
   Append(UFormat(Fmt, Args));
 end;
 
 function TUPascalString.GetString(bPos, ePos: NativeInt): TUPascalString;
+// Extract substring from bPos to ePos-1.
 begin
   if ePos > length(buff) then
       Result := Self.Copy(bPos, length(buff) - bPos + 1)
@@ -1988,11 +2360,13 @@ begin
 end;
 
 procedure TUPascalString.Insert(Text_: USystemString; idx: Integer);
+// Insert USystemString at position idx.
 begin
   Text := GetString(1, idx) + Text_ + GetString(idx + 1, Len);
 end;
 
 procedure TUPascalString.FastAsText(var output: USystemString);
+// Fast copy to output without additional allocation (output must be pre-allocated).
 begin
   SetLength(output, length(buff));
   if length(buff) > 0 then
@@ -2000,6 +2374,7 @@ begin
 end;
 
 procedure TUPascalString.FastGetBytes(var output: TBytes);
+// Fast UTF-8 conversion.
 begin
 {$IFDEF FPC}
   output := SysUtils.TEncoding.UTF8.GetBytes(buff);
@@ -2018,9 +2393,16 @@ begin
   Result := UpperCase(Text);
 end;
 
+function TUPascalString.ShortText(MaxL, LL_, RL_: Integer): TUPascalString;
+begin
+  if (L > MaxL) and (MaxL > (LL_ + RL_)) then
+      Result.Text := GetString(1, LL_).Text + ' ... ' + GetString(L - RL_, L).Text
+  else Result := Self;
+end;
+
 function TUPascalString.Invert: TUPascalString;
-var
-  i, j: Integer;
+// Reverse the string.
+var i, j: Integer;
 begin
   SetLength(Result.buff, length(buff));
   j := low(Result.buff);
@@ -2032,8 +2414,8 @@ begin
 end;
 
 function TUPascalString.TrimChar(const Chars: TUPascalString): TUPascalString;
-var
-  L_, bp, EP: Integer;
+// Trim leading/trailing characters that are in Chars.
+var L_, bp, EP: Integer;
 begin
   Result := '';
   L_ := Len;
@@ -2045,8 +2427,7 @@ begin
           inc(bp);
           if (bp > L_) then
             begin
-              Result := '';
-              Exit;
+              Result := ''; Exit;
             end;
         end;
       if bp > L_ then
@@ -2054,14 +2435,12 @@ begin
       else
         begin
           EP := L_;
-
           while UCharIn(GetChars(EP), @Chars) do
             begin
               dec(EP);
               if (EP < 1) then
                 begin
-                  Result := '';
-                  Exit;
+                  Result := ''; Exit;
                 end;
             end;
           Result := GetString(bp, EP + 1);
@@ -2069,9 +2448,45 @@ begin
     end;
 end;
 
-function TUPascalString.DeleteChar(const Chars: TUPascalString): TUPascalString;
+function TUPascalString.TrimLeftChar(const Chars: TUPascalString): TUPascalString;
 var
-  c: USystemChar;
+  L_, bp: Integer;
+begin
+  L_ := Len;
+  if L_ = 0 then
+      Exit('');
+
+  bp := 1;
+  while (bp <= L_) and CharIn(GetChars(bp), @Chars) do
+      inc(bp);
+
+  if bp > L_ then
+      Result := ''
+  else
+      Result := GetString(bp, L_ + 1);
+end;
+
+function TUPascalString.TrimRightChar(const Chars: TUPascalString): TUPascalString;
+var
+  L_, EP: Integer;
+begin
+  L_ := Len;
+  if L_ = 0 then
+      Exit('');
+
+  EP := L_;
+  while (EP >= 1) and CharIn(GetChars(EP), @Chars) do
+      dec(EP);
+
+  if EP < 1 then
+      Result := ''
+  else
+      Result := GetString(1, EP + 1);
+end;
+
+function TUPascalString.DeleteChar(const Chars: TUPascalString): TUPascalString;
+// Remove all characters found in Chars.
+var c: USystemChar;
 begin
   Result := '';
   for c in buff do
@@ -2080,8 +2495,8 @@ begin
 end;
 
 function TUPascalString.DeleteChar(const Chars: TUOrdChars): TUPascalString;
-var
-  c: USystemChar;
+// Remove all characters matching any category in Chars.
+var c: USystemChar;
 begin
   Result := '';
   for c in buff do
@@ -2090,8 +2505,8 @@ begin
 end;
 
 function TUPascalString.ReplaceChar(const Chars: TUPascalString; const newChar: USystemChar): TUPascalString;
-var
-  i: Integer;
+// Replace all characters in Chars with newChar.
+var i: Integer;
 begin
   Result.Len := Len;
   for i := low(buff) to high(buff) do
@@ -2102,8 +2517,8 @@ begin
 end;
 
 function TUPascalString.ReplaceChar(const Chars, newChar: USystemChar): TUPascalString;
-var
-  i: Integer;
+// Replace a single character with newChar.
+var i: Integer;
 begin
   Result.Len := Len;
   for i := low(buff) to high(buff) do
@@ -2114,8 +2529,8 @@ begin
 end;
 
 function TUPascalString.ReplaceChar(const Chars: TUOrdChars; const newChar: USystemChar): TUPascalString;
-var
-  i: Integer;
+// Replace all characters matching any category in Chars with newChar.
+var i: Integer;
 begin
   Result.Len := Len;
   for i := low(buff) to high(buff) do
@@ -2125,30 +2540,227 @@ begin
         Result.buff[i] := buff[i];
 end;
 
-function TUPascalString.BuildPlatformPChar: Pointer;
+{$IFDEF RangeCheck}{$R-}{$ENDIF}
+
+
+function TUPascalString.BuildAnsiChar(var siz: Integer): Pointer;
+// Allocate null‑terminated ANSI buffer; caller must free.
 type
-  TAnsiChar_Buff = array [0 .. MaxInt - 1] of Byte;
+  TAnsiChar_Buff = array [0 .. 0] of Byte;
   PAnsiChar_Buff = ^TAnsiChar_Buff;
-var
-  swap_buff: TBytes;
-  buff_P: PAnsiChar_Buff;
+var swap_buff: TBytes; buff_P: PAnsiChar_Buff;
 begin
-  swap_buff := PlatformBytes;
-  buff_P := GetMemory(length(swap_buff) + 1);
-  CopyPtr(@swap_buff[0], buff_P, length(swap_buff));
+  swap_buff := ANSI;
+  siz := DeltaStep(length(swap_buff) + 1, 16);
+  buff_P := GetMemory(siz);
+  if length(swap_buff) > 0 then
+      CopyPtr(@swap_buff[0], buff_P, length(swap_buff));
   buff_P^[length(swap_buff)] := 0;
   SetLength(swap_buff, 0);
   Result := buff_P;
 end;
 
-class procedure TUPascalString.FreePlatformPChar(p: Pointer);
+function TUPascalString.BuildAnsiChar: Pointer;
+var
+  siz: Integer;
 begin
-  FreeMemory(p);
+  Result := BuildAnsiChar(siz);
 end;
 
-class function TUPascalString.RandomString(rnd: TRandom; L_: Integer): TUPascalString;
+procedure TUPascalString.ReadAnsiChar(p: Pointer; MaxSiz: NativeInt);
+// Read null‑terminated ANSI buffer into string.
+var n: NativeInt; buff_: TBytes;
+begin
+  n := 0;
+  while (PByte(GetPtr(p, n))^ <> 0) and (n < MaxSiz) do
+      inc(n);
+  SetLength(buff_, n);
+  CopyPtr(p, @buff_[0], n);
+  ANSI := buff_;
+  SetLength(buff_, 0);
+end;
+
+procedure TUPascalString.ReadAnsiChar(p: Pointer);
+// Read null‑terminated ANSI buffer into string.
+var n: NativeInt; buff_: TBytes;
+begin
+  n := 0;
+  while PByte(GetPtr(p, n))^ <> 0 do
+    begin
+      inc(n);
+    end;
+  SetLength(buff_, n);
+  CopyPtr(p, @buff_[0], n);
+  ANSI := buff_;
+  SetLength(buff_, 0);
+end;
+
+class function TUPascalString.ReadAnsiCharTo(p: Pointer; MaxSiz: NativeInt): TUPascalString;
+begin
+  Result.ReadAnsiChar(p, MaxSiz);
+end;
+
+class function TUPascalString.ReadAnsiCharTo(p: Pointer): TUPascalString;
+begin
+  Result.ReadAnsiChar(p);
+end;
+
+class function TUPascalString.AllocAnsiChar(size_: NativeInt): Pointer;
+begin
+  Result := GetMemory(size_);
+  FillPtr(Result, size_, 0);
+end;
+
+class procedure TUPascalString.FreeAnsiChar(p: Pointer);
+begin
+  if p <> nil then
+      FreeMemory(p);
+end;
+
+function TUPascalString.BuildWideChar(var siz: Integer): Pointer;
+// Allocate null‑terminated WideChar (UTF‑16) buffer.
+type
+  PWord_ = ^Word;
+var p_: PWord_;
+begin
+  siz := DeltaStep(length(buff) + 1, 16) * 2;
+  p_ := GetMemory(siz);
+  if length(buff) > 0 then
+      CopyPtr(@buff[0], p_, length(buff) shl 1);
+  PWord_(GetPtr(p_, length(buff) shl 1))^ := 0;
+  Result := p_;
+end;
+
+function TUPascalString.BuildWideChar: Pointer;
 var
-  i: Integer;
+  siz: Integer;
+begin
+  Result := BuildWideChar(siz);
+end;
+
+procedure TUPascalString.ReadWideChar(p: Pointer; MaxSiz: NativeInt);
+// Read null‑terminated WideChar buffer.
+var n: NativeInt;
+begin
+  n := 0;
+  while (PWord(GetPtr(p, n))^ <> 0) and (n < MaxSiz) do
+      inc(n, 2);
+
+  if n > MaxSiz then
+      n := MaxSiz;
+
+  SetLength(buff, n shr 1);
+  CopyPtr(p, @buff[0], n);
+end;
+
+procedure TUPascalString.ReadWideChar(p: Pointer);
+// Read null‑terminated WideChar buffer.
+var n: NativeInt;
+begin
+  n := 0;
+  while PWord(GetPtr(p, n))^ <> 0 do
+      inc(n, 2);
+  SetLength(buff, n shr 1);
+  CopyPtr(p, @buff[0], n);
+end;
+
+class function TUPascalString.ReadWideCharTo(p: Pointer; MaxSiz: NativeInt): TUPascalString;
+begin
+  Result.ReadWideChar(p, MaxSiz);
+end;
+
+class function TUPascalString.ReadWideCharTo(p: Pointer): TUPascalString;
+begin
+  Result.ReadWideChar(p);
+end;
+
+class function TUPascalString.AllocWideChar(size_: NativeInt): Pointer;
+begin
+  Result := GetMemory(size_ * 2);
+  FillPtr(Result, size_ * 2, 0);
+end;
+
+class procedure TUPascalString.FreeWideChar(p: Pointer);
+begin
+  if p <> nil then
+      FreeMemory(p);
+end;
+
+function TUPascalString.BuildUTF8AnsiChar(var siz: Integer): Pointer;
+type
+  TAnsiChar_Buff = array [0 .. 0] of Byte;
+  PAnsiChar_Buff = ^TAnsiChar_Buff;
+var swap_buff: TBytes; buff_P: PAnsiChar_Buff;
+begin
+  swap_buff := UTF8;
+  siz := DeltaStep(length(swap_buff) + 1, 16);
+  buff_P := GetMemory(siz);
+  if length(swap_buff) > 0 then
+      CopyPtr(@swap_buff[0], buff_P, length(swap_buff));
+  buff_P^[length(swap_buff)] := 0;
+  SetLength(swap_buff, 0);
+  Result := buff_P;
+end;
+
+function TUPascalString.BuildUTF8AnsiChar: Pointer;
+var
+  siz: Integer;
+begin
+  Result := BuildUTF8AnsiChar(siz);
+end;
+
+procedure TUPascalString.ReadUTF8AnsiChar(p: Pointer; MaxSiz: NativeInt);
+var n: NativeInt; buff_: TBytes;
+begin
+  n := 0;
+  while (PByte(GetPtr(p, n))^ <> 0) and (n < MaxSiz) do
+      inc(n);
+  SetLength(buff_, n);
+  CopyPtr(p, @buff_[0], n);
+  UTF8 := buff_;
+  SetLength(buff_, 0);
+end;
+
+procedure TUPascalString.ReadUTF8AnsiChar(p: Pointer);
+var n: NativeInt; buff_: TBytes;
+begin
+  n := 0;
+  while PByte(GetPtr(p, n))^ <> 0 do
+      inc(n);
+  SetLength(buff_, n);
+  CopyPtr(p, @buff_[0], n);
+  UTF8 := buff_;
+  SetLength(buff_, 0);
+end;
+
+class function TUPascalString.ReadUTF8AnsiCharTo(p: Pointer; MaxSiz: NativeInt): TUPascalString;
+begin
+  Result.ReadUTF8AnsiChar(p, MaxSiz);
+end;
+
+class function TUPascalString.ReadUTF8AnsiCharTo(p: Pointer): TUPascalString;
+begin
+  Result.ReadUTF8AnsiChar(p);
+end;
+
+class function TUPascalString.AllocUTF8AnsiChar(size_: NativeInt): Pointer;
+begin
+  Result := GetMemory(size_);
+  FillPtr(Result, size_, 0);
+end;
+
+class procedure TUPascalString.FreeUTF8AnsiChar(p: Pointer);
+begin
+  if p <> nil then
+      FreeMemory(p);
+end;
+
+{$IFDEF RangeCheck}{$R+}{$ENDIF}
+
+
+class function TUPascalString.RandomString(rnd: TRandom; L_: Integer): TUPascalString;
+// Generate random printable ASCII string using given random generator.
+var i: Integer;
 begin
   Result.L := L_;
   for i := 1 to L_ do
@@ -2156,9 +2768,8 @@ begin
 end;
 
 class function TUPascalString.RandomString(L_: Integer): TUPascalString;
-var
-  i: Integer;
-  rnd: TMT19937Random;
+// Generate random printable ASCII string using a new Mersenne Twister.
+var i: Integer; rnd: TMT19937Random;
 begin
   Result.L := L_;
   rnd := TMT19937Random.Create;
@@ -2168,9 +2779,8 @@ begin
 end;
 
 class function TUPascalString.RandomString(rnd: TRandom; L_: Integer; Chars_: TUOrdChars): TUPascalString;
-var
-  i: Integer;
-  tmp: USystemChar;
+// Generate random string restricted to character categories.
+var i: Integer; tmp: USystemChar;
 begin
   Result.L := L_;
   for i := 1 to L_ do
@@ -2183,10 +2793,8 @@ begin
 end;
 
 class function TUPascalString.RandomString(L_: Integer; Chars_: TUOrdChars): TUPascalString;
-var
-  i: Integer;
-  rnd: TMT19937Random;
-  tmp: USystemChar;
+// Generate random string using a new Mersenne Twister with category restriction.
+var i: Integer; rnd: TMT19937Random; tmp: USystemChar;
 begin
   Result.L := L_;
   rnd := TMT19937Random.Create;
@@ -2211,12 +2819,29 @@ begin
 end;
 
 function TUPascalString.BOMBytes: TBytes;
+// Return UTF‑8 bytes with BOM on Delphi; FPC returns plain UTF‑8.
+var
+  Preamble_Buff, UTF8_Buff: TBytes;
 begin
-{$IFDEF FPC}
-  Result := GetBytes;
-{$ELSE}
-  Result := SysUtils.TEncoding.UTF8.GetPreamble + GetBytes;
-{$ENDIF}
+  Preamble_Buff := SysUtils.TEncoding.UTF8.GetPreamble;
+  UTF8_Buff := UTF8;
+  SetLength(Result, length(Preamble_Buff) + length(UTF8_Buff));
+  CopyPtr(@Preamble_Buff[0], @Result[0], length(Preamble_Buff));
+  CopyPtr(@UTF8_Buff[0], @Result[length(Preamble_Buff)], length(UTF8_Buff));
+  SetLength(Preamble_Buff, 0);
+  SetLength(UTF8_Buff, 0);
 end;
 
+
+// Byte exact bridge helpers (see the interface comment).  Both sides store UTF-8
+// bytes, so the copy is lossless and needs no code page handling.
+function P_From_U(const s: TUPascalString): TPascalString;
+begin
+  Result.Bytes := s.Bytes;
+end;
+
+function U_From_P(const s: TPascalString): TUPascalString;
+begin
+  Result.Bytes := s.Bytes;
+end;
 end.

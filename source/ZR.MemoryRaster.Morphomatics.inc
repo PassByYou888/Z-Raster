@@ -1,7 +1,3 @@
-{ ****************************************************************************** }
-{ * memory Rasterization Morphomatics                                          * }
-{ ****************************************************************************** }
-
 procedure TMorphomaticsList.Clean;
 var
   i: Integer;
@@ -245,7 +241,6 @@ procedure TMorphomatics.FillValueFromPolygon(Polygon: TV2L; InsideValue, Outside
         end;
   end;
 {$ENDIF Parallel}
-
 
 begin
 {$IFDEF Parallel}
@@ -656,7 +651,6 @@ var
   end;
 {$ENDIF Parallel}
 
-
 begin
   tmp := TMorphomatics.Create;
   tmp.SetSize(Width, Height);
@@ -748,7 +742,6 @@ var
   end;
 {$ENDIF Parallel}
 
-
 begin
   tmp := TMorphomatics.Create;
   tmp.SetSize(Width, Height);
@@ -828,7 +821,6 @@ var
         end;
   end;
 {$ENDIF Parallel}
-
 
 begin
   tmp := TMorphomatics.Create;
@@ -912,7 +904,6 @@ var
     SetLength(tmpVec, 0);
   end;
 {$ENDIF Parallel}
-
 
 begin
   tmp := TMorphomatics.Create;
@@ -1009,7 +1000,6 @@ var
   end;
 {$ENDIF Parallel}
 
-
 begin
   tmp := TMorphomatics.Create;
   tmp.SetSize(Width, Height);
@@ -1062,7 +1052,6 @@ var
     tmpVec: TMorphomaticsVector;
   begin
     SetLength(tmpVec, (2 * BoxH + 1) * (2 * BoxW + 1) + 1);
-
     for X := 0 to Width - 1 do
       begin
         K := 0;
@@ -1078,7 +1067,6 @@ var
               Min_ := tmpVec[K];
         tmp[X, Y] := Min_;
       end;
-
     SetLength(tmpVec, 0);
   end;
 {$ENDIF FPC}
@@ -1091,7 +1079,6 @@ var
     tmpVec: TMorphomaticsVector;
   begin
     SetLength(tmpVec, (2 * BoxH + 1) * (2 * BoxW + 1) + 1);
-
     for Y := 0 to Height - 1 do
       for X := 0 to Width - 1 do
         begin
@@ -1108,11 +1095,9 @@ var
                 Min_ := tmpVec[K];
           tmp[X, Y] := Min_;
         end;
-
     SetLength(tmpVec, 0);
   end;
 {$ENDIF Parallel}
-
 
 begin
   tmp := TMorphomatics.Create;
@@ -1129,7 +1114,6 @@ begin
       tmpVec: TMorphomaticsVector;
     begin
       SetLength(tmpVec, (2 * BoxH + 1) * (2 * BoxW + 1) + 1);
-
       for X := 0 to Width - 1 do
         begin
           K := 0;
@@ -1145,7 +1129,6 @@ begin
                 Min_ := tmpVec[K];
           tmp[X, Y] := Min_;
         end;
-
       SetLength(tmpVec, 0);
     end);
 {$ENDIF FPC}
@@ -1168,7 +1151,6 @@ var
     tmpVec: TMorphomaticsVector;
   begin
     SetLength(tmpVec, (2 * BoxH + 1) * (2 * BoxW + 1) + 1);
-
     for X := 0 to Width - 1 do
       begin
         K := 0;
@@ -1189,7 +1171,6 @@ var
           end;
         tmp[X, Y] := (Max_ + Min_) * 0.5;
       end;
-
     SetLength(tmpVec, 0);
   end;
 {$ENDIF FPC}
@@ -1202,7 +1183,6 @@ var
     tmpVec: TMorphomaticsVector;
   begin
     SetLength(tmpVec, (2 * BoxH + 1) * (2 * BoxW + 1) + 1);
-
     for Y := 0 to Height - 1 do
       for X := 0 to Width - 1 do
         begin
@@ -1224,11 +1204,9 @@ var
             end;
           tmp[X, Y] := (Max_ + Min_) * 0.5;
         end;
-
     SetLength(tmpVec, 0);
   end;
 {$ENDIF Parallel}
-
 
 begin
   tmp := TMorphomatics.Create;
@@ -1245,7 +1223,6 @@ begin
       tmpVec: TMorphomaticsVector;
     begin
       SetLength(tmpVec, (2 * BoxH + 1) * (2 * BoxW + 1) + 1);
-
       for X := 0 to Width - 1 do
         begin
           K := 0;
@@ -1266,7 +1243,6 @@ begin
             end;
           tmp[X, Y] := (Max_ + Min_) * 0.5;
         end;
-
       SetLength(tmpVec, 0);
     end);
 {$ENDIF FPC}
@@ -1289,7 +1265,6 @@ var
     sum_: TMorphomaticsValue;
   begin
     SetLength(tmpVec, (2 * BoxH + 1) * (2 * BoxW + 1) + 1);
-
     for X := 0 to Width - 1 do
       begin
         K := 0;
@@ -1300,18 +1275,12 @@ var
               inc(K);
               tmpVec[K] := Pixel[X + fX, Y + fY];
             end;
-
-        // sort
         FastSort(tmpVec);
-
-        // Truncated sum
         sum_ := 0;
         for K := d + 1 to (2 * BoxH + 1) * (2 * BoxW + 1) - d do
             sum_ := sum_ + tmpVec[K];
-
         tmp[X, Y] := sum_ / ((2 * BoxH + 1) * (2 * BoxW + 1) - 2 * d);
       end;
-
     SetLength(tmpVec, 0);
   end;
 {$ENDIF FPC}
@@ -1324,7 +1293,6 @@ var
     sum_: TMorphomaticsValue;
   begin
     SetLength(tmpVec, (2 * BoxH + 1) * (2 * BoxW + 1) + 1);
-
     for Y := 0 to Height - 1 do
       for X := 0 to Width - 1 do
         begin
@@ -1336,22 +1304,15 @@ var
                 inc(K);
                 tmpVec[K] := Pixel[X + fX, Y + fY];
               end;
-
-          // sort
           FastSort(tmpVec);
-
-          // Truncated sum
           sum_ := 0;
           for K := d + 1 to (2 * BoxH + 1) * (2 * BoxW + 1) - d do
               sum_ := sum_ + tmpVec[K];
-
           tmp[X, Y] := sum_ / ((2 * BoxH + 1) * (2 * BoxW + 1) - 2 * d);
         end;
-
     SetLength(tmpVec, 0);
   end;
 {$ENDIF Parallel}
-
 
 begin
   tmp := TMorphomatics.Create;
@@ -1368,7 +1329,6 @@ begin
       sum_: TMorphomaticsValue;
     begin
       SetLength(tmpVec, (2 * BoxH + 1) * (2 * BoxW + 1) + 1);
-
       for X := 0 to Width - 1 do
         begin
           K := 0;
@@ -1379,18 +1339,12 @@ begin
                 inc(K);
                 tmpVec[K] := Pixel[X + fX, Y + fY];
               end;
-
-          // sort
           FastSort(tmpVec);
-
-          // Truncated sum
           sum_ := 0;
           for K := d + 1 to (2 * BoxH + 1) * (2 * BoxW + 1) - d do
               sum_ := sum_ + tmpVec[K];
-
           tmp[X, Y] := sum_ / ((2 * BoxH + 1) * (2 * BoxW + 1) - 2 * d);
         end;
-
       SetLength(tmpVec, 0);
     end);
 {$ENDIF FPC}
@@ -1446,7 +1400,6 @@ var
         end;
   end;
 {$ENDIF Parallel}
-
 
 begin
   tmp := TMorphomatics.Create;
@@ -1526,7 +1479,6 @@ var
   end;
 {$ENDIF Parallel}
 
-
 begin
   tmp := TMorphomatics.Create;
   tmp.SetSize(Width, Height);
@@ -1605,7 +1557,6 @@ var
   end;
 {$ENDIF Parallel}
 
-
 begin
   tmp := TMorphomatics.Create;
   tmp.SetSize(Width, Height);
@@ -1682,7 +1633,6 @@ var
         end;
   end;
 {$ENDIF Parallel}
-
 
 begin
   tmp := TMorphomatics.Create;
@@ -1956,7 +1906,6 @@ var
     for sX := 0 to Width - 1 do
       begin
         LMax := MinSingle;
-
         kY := 0;
         for aY := sY - kOffsetY to kH - kOffsetY + sY + kModY do
           begin
@@ -1969,7 +1918,6 @@ var
               end;
             inc(kY);
           end;
-
         output[sX, sY] := LMax;
       end;
   end;
@@ -1985,7 +1933,6 @@ var
       for sX := 0 to Width - 1 do
         begin
           LMax := MinSingle;
-
           kY := 0;
           for aY := sY - kOffsetY to kH - kOffsetY + sY + kModY do
             begin
@@ -1998,20 +1945,18 @@ var
                 end;
               inc(kY);
             end;
-
           output[sX, sY] := LMax;
         end;
   end;
 {$ENDIF Parallel}
 
-
 begin
   kH := ConvolutionKernel.Height;
   kW := ConvolutionKernel.Width;
-  kOffsetY := kH div 2;
-  kModY := if_(not Odd(kH), 1, 0);
-  kOffsetX := kW div 2;
-  kModX := if_(not Odd(kW), 1, 0);
+  kOffsetY := (kH - 1) div 2;
+  kModY := 0;
+  kOffsetX := (kW - 1) div 2;
+  kModX := 0;
   dec(kH);
   dec(kW);
 
@@ -2029,7 +1974,6 @@ begin
       for sX := 0 to Width - 1 do
         begin
           LMax := MinSingle;
-
           kY := 0;
           for aY := sY - kOffsetY to kH - kOffsetY + sY + kModY do
             begin
@@ -2042,7 +1986,6 @@ begin
                 end;
               inc(kY);
             end;
-
           output[sX, sY] := LMax;
         end;
     end);
@@ -2066,7 +2009,6 @@ var
     for sX := 0 to Width - 1 do
       begin
         LMin := MaxSingle;
-
         kY := 0;
         for aY := sY - kOffsetY to kH - kOffsetY + sY + kModY do
           begin
@@ -2079,7 +2021,6 @@ var
               end;
             inc(kY);
           end;
-
         output[sX, sY] := LMin;
       end;
   end;
@@ -2095,7 +2036,6 @@ var
       for sX := 0 to Width - 1 do
         begin
           LMin := MaxSingle;
-
           kY := 0;
           for aY := sY - kOffsetY to kH - kOffsetY + sY + kModY do
             begin
@@ -2108,20 +2048,18 @@ var
                 end;
               inc(kY);
             end;
-
           output[sX, sY] := LMin;
         end;
   end;
 {$ENDIF Parallel}
 
-
 begin
   kH := ConvolutionKernel.Height;
   kW := ConvolutionKernel.Width;
-  kOffsetY := kH div 2;
-  kModY := if_(not Odd(kH), 1, 0);
-  kOffsetX := kW div 2;
-  kModX := if_(not Odd(kW), 1, 0);
+  kOffsetY := (kH - 1) div 2;
+  kModY := 0;
+  kOffsetX := (kW - 1) div 2;
+  kModX := 0;
   dec(kH);
   dec(kW);
 
@@ -2139,7 +2077,6 @@ begin
       for sX := 0 to Width - 1 do
         begin
           LMin := MaxSingle;
-
           kY := 0;
           for aY := sY - kOffsetY to kH - kOffsetY + sY + kModY do
             begin
@@ -2152,7 +2089,6 @@ begin
                 end;
               inc(kY);
             end;
-
           output[sX, sY] := LMin;
         end;
     end);
@@ -2383,7 +2319,20 @@ var
     X, internali, internalj: Integer;
     IMin, IMax, IAvg, localContrast, v: TMorphomaticsValue;
   begin
-    for X := R to Width - 1 - R do
+    { Bernsen compares every pixel against the midpoint of its local window.  The }
+    { midpoint is half of the SUM of the local extremes, not half of their         }
+    { difference: "(IMax - IMin) * 0.5" is the half contrast, and using it as the  }
+    { midpoint made the operator depend on the absolute level of the page.        }
+    { The whole frame is visited; Pixel[] clamps the window coordinates, so the     }
+    { previous R..Width-1-R range left a border of False (ink, once the caller      }
+    { inverts the result) around every image.                                      }
+    { Flat window (local contrast below threshold) holds no separable foreground;  }
+    { it is classified as background paper (True).  The old branch compared the    }
+    { window midpoint against the absolute 0.5 grey, so a dark flat ground read as }
+    { dark ink after the caller inverted the mask, and the auto polarity flip then }
+    { treated the whole page as the ink layer.  A flat window must not depend on   }
+    { the absolute page brightness.                                                }
+    for X := 0 to Width - 1 do
       begin
         IMin := 1;
         IMax := 0;
@@ -2397,9 +2346,9 @@ var
                   IMin := v;
             end;
         localContrast := IMax - IMin;
-        IAvg := (IMax - IMin) * 0.5;
+        IAvg := (IMax + IMin) * 0.5;
         if localContrast < ContrastThresold then
-            output_[X, pass] := IAvg >= 0.5
+            output_[X, pass] := True
         else
             output_[X, pass] := Pixel[X, pass] >= IAvg;
       end;
@@ -2412,9 +2361,9 @@ var
     X, internali, internalj: Integer;
     IMin, IMax, IAvg, localContrast, v: TMorphomaticsValue;
   begin
-    for pass := R to Height - 1 - R do
+    for pass := 0 to Height - 1 do
       begin
-        for X := R to Width - 1 - R do
+        for X := 0 to Width - 1 do
           begin
             IMin := 1;
             IMax := 0;
@@ -2428,16 +2377,16 @@ var
                       IMin := v;
                 end;
             localContrast := IMax - IMin;
-            IAvg := (IMax - IMin) * 0.5;
+            { midpoint of the window, see the note in the parallel variant above }
+            IAvg := (IMax + IMin) * 0.5;
             if localContrast < ContrastThresold then
-                output_[X, pass] := IAvg >= 0.5
+                output_[X, pass] := True
             else
                 output_[X, pass] := Pixel[X, pass] >= IAvg;
           end;
       end;
   end;
 {$ENDIF Parallel}
-
 
 begin
   output_ := TMorphologyBinaryzation.Create;
@@ -2446,14 +2395,14 @@ begin
 
 {$IFDEF Parallel}
 {$IFDEF FPC}
-  FPCParallelFor(TMorphomatics.Parallel and LocalParallel, Nested_ParallelFor, R, Height - 1 - R);
+  FPCParallelFor(TMorphomatics.Parallel and LocalParallel, Nested_ParallelFor, 0, Height - 1);
 {$ELSE FPC}
-  DelphiParallelFor(TMorphomatics.Parallel and LocalParallel, R, Height - 1 - R, procedure(pass: Integer)
+  DelphiParallelFor(TMorphomatics.Parallel and LocalParallel, 0, Height - 1, procedure(pass: Integer)
     var
       X, internali, internalj: Integer;
       IMin, IMax, IAvg, localContrast, v: TMorphomaticsValue;
     begin
-      for X := R to Width - 1 - R do
+      for X := 0 to Width - 1 do
         begin
           IMin := 1;
           IMax := 0;
@@ -2467,9 +2416,10 @@ begin
                     IMin := v;
               end;
           localContrast := IMax - IMin;
-          IAvg := (IMax - IMin) * 0.5;
+          { midpoint of the window, see the note in the FPC parallel variant }
+          IAvg := (IMax + IMin) * 0.5;
           if localContrast < ContrastThresold then
-              output_[X, pass] := IAvg >= 0.5
+              output_[X, pass] := True
           else
               output_[X, pass] := Pixel[X, pass] >= IAvg;
         end;
@@ -2534,7 +2484,6 @@ begin
   level := 0;
   num := Width * Height;
 
-  // Compute histogram and determine IMin and IMax pixel values
   for i := 0 to num - 1 do
     begin
       Gray := ClampByte(Round(Bits^[i] * $FF));
@@ -2545,11 +2494,9 @@ begin
           IMax := Gray;
     end;
 
-  // Normalize histogram
   for i := 0 to $FF do
       Histogram[i] := Histogram[i] / num;
 
-  // Compute image mean and variance
   Mean := 0.0;
   Variance := 0.0;
   for i := 0 to $FF do
@@ -2557,7 +2504,6 @@ begin
   for i := 0 to $FF do
       Variance := Variance + Sqr(i + 1 - Mean) * Histogram[i];
 
-  // Now finally compute threshold level
   LargestMu := 0;
 
   for i := 0 to $FF do
@@ -2621,199 +2567,199 @@ begin
   DoStatusNoLn('TESTING AVGFilter..');
   tmp.Assign(ori);
   tmp.Average(5, 5);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING WeightedAVG..');
   tmp.Assign(ori);
   tmp.WeightedAVG(5, 5);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING GeometricMean..');
   tmp.Assign(ori);
   tmp.GeometricMean(5, 5);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Median..');
   tmp.Assign(ori);
   tmp.Median(5, 5);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Max..');
   tmp.Assign(ori);
   tmp.Maximum(5, 5);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Min..');
   tmp.Assign(ori);
   tmp.Minimum(5, 5);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING MiddlePoint..');
   tmp.Assign(ori);
   tmp.MiddlePoint(5, 5);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING TruncatedAVG..');
   tmp.Assign(ori);
   tmp.TruncatedAVG(5, 5, 2);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Previtt..');
   tmp.Assign(ori);
   tmp.Previtt(True);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Sobel..');
   tmp.Assign(ori);
   tmp.Sobel(True);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Sharr..');
   tmp.Assign(ori);
   tmp.Sharr(True);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Laplace..');
   tmp.Assign(ori);
   tmp.Laplace(True);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Linear..');
   tmp.Assign(ori);
   tmp.Linear(0.1, 1);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Log..');
   tmp.Assign(ori);
   tmp.Logarithms(0.5);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Gamma..');
   tmp.Assign(ori);
   tmp.Gamma(0.1, 0.8);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING HistogramEqualization..');
   tmp.Assign(ori);
   tmp.HistogramEqualization;
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Contrast..');
   tmp.Assign(ori);
   tmp.Contrast(0.9);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Clamp..');
   tmp.Assign(ori);
   tmp.Clamp(0, 1);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING ADD..');
   tmp.Assign(ori);
   tmp.ADD_(ori);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING SUB..');
   tmp.Assign(ori);
   tmp.SUB_(ori);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING MUL..');
   tmp.Assign(ori);
   tmp.MUL_(ori);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING DIV..');
   tmp.Assign(ori);
   tmp.DIV_(ori);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Dilatation..');
   tmp.Assign(ori);
   tmp.Dilatation(Bin9x9);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Erosion..');
   tmp.Assign(ori);
   tmp.Erosion(Bin9x9);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Opening..');
   tmp.Assign(ori);
   tmp.Opening(Bin9x9);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Closing..');
   tmp.Assign(ori);
   tmp.Closing(Bin9x9);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING OpeningAndClosing..');
   tmp.Assign(ori);
   tmp.OpeningAndClosing(Bin9x9);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING ClosingAndOpening..');
   tmp.Assign(ori);
   tmp.ClosingAndOpening(Bin9x9);
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Binarization..');
   tmp.Assign(ori);
   DisposeObject(tmp.Binarization(0.5));
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Binarization_InRange..');
   tmp.Assign(ori);
   DisposeObject(tmp.Binarization_InRange(0.0, 1.0));
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Binarization_Bernsen..');
   tmp.Assign(ori);
   DisposeObject(tmp.Binarization_Bernsen(5, 0.8));
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Binarization_FloydSteinbergDithering..');
   tmp.Assign(ori);
   DisposeObject(tmp.Binarization_FloydSteinbergDithering());
-
   DoStatusNoLn('DONE');
   DoStatusNoLn;
+
   DoStatusNoLn('TESTING Binarization_OTSU..');
   tmp.Assign(ori);
   DisposeObject(tmp.Binarization_OTSU());
-
+  DoStatusNoLn;
   DoStatusNoLn;
 
   DisposeObject(ori);

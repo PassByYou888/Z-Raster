@@ -1,67 +1,130 @@
-{ ****************************************************************************** }
-{ * Z.ZDB Manager, base on Z.ZDB.ObjectData_LIB                                * }
-{ ****************************************************************************** }
+﻿{ *
+  *  Z.ZDB - Hierarchical Object Database Manager
+  *  Overview:
+  *    This unit provides a high-level, hierarchical key-value store with
+  *    a filesystem-like structure. It is built on top of the low-level
+  *    ObjectData_LIB engine, offering robust persistence, crash recovery,
+  *    caching, and compression features.
+  *  Architecture:
+  *    The database is organized as a tree of "Fields" (directories) and
+  *    "Items" (files). Each Field can contain sub-fields and items. Every
+  *    entity is identified by a unique 64-bit position (POS) and can be
+  *    accessed via path strings (Unix-style, e.g., '/a/b/c').
+  *  Core Components:
+  *    - TObjectDataManager : main interface for opening, creating, and
+  *      manipulating databases. Provides methods for field/item CRUD,
+  *      searching, streaming I/O, import/export, and splitting.
+  *    - TObjectDataManagerOfCache : cached version that improves performance
+  *      by keeping headers, blocks, items, and fields in memory. Supports
+  *      write-back caching with crash-safe flush via a prepare-write pool.
+  *    - TObjectDataMarshal : a container that manages multiple database
+  *      instances, allowing shared access and wildcard lookups.
+  *  Key Features:
+  *    - Hierarchical storage with unlimited nesting depth.
+  *    - Streaming read/write of item data (block-based).
+  *    - Fast search by name with wildcard patterns.
+  *    - Recursive traversal of the entire tree.
+  *    - Import from file system and export to disk.
+  *    - Database splitting into multiple parts by size.
+  *    - Compression support (ZLib, parallel compression) and export to
+  *      ZDB2 format (with encryption/cipher).
+  *    - Crash recovery using a flush-file mechanism (.~flush) with MD5
+  *      checksums to ensure atomic writes.
+  *    - Cache optimization with configurable hash pool sizes.
+  *    - User-defined reserved data area and custom data pointer.
+  *  Usage:
+  *    Simply create an instance via Open, CreateNew, or CreateAsStream,
+  *    then use the provided methods to manage your data. The global helper
+  *    ObjectDataMarshal/DBMarshal can be used to centralize database handles.
+  *  Note:
+  *    The underlying low-level engine is in Z.ZDB.ObjectData_LIB; this unit
+  *    adds a convenient OOP wrapper and additional functionality.
+  * }
 unit ZR.ZDB;
 
-{$DEFINE FPC_DELPHI_MODE}
-{$I ZR.Define.inc}
+{$DEFINE FPC_DELPHI_MODE}      // Enable Delphi-compatible mode for Free Pascal
+{$I ZR.Define.inc}           // Include global project definitions
 
 interface
 
-uses ZR.Core, ZR.ZDB.ObjectData_LIB, ZR.UnicodeMixedLib, ZR.PascalStrings, ZR.UPascalStrings, ZR.ListEngine, ZR.ZDB2, ZR.HashList.Templet;
+uses
+  ZR.Core, // Core utilities and base classes
+  ZR.ZDB.ObjectData_LIB, // Low-level object database engine
+  ZR.UnicodeMixedLib, // Unicode string manipulation helpers
+  ZR.PascalStrings, // Pascal string type extensions
+  ZR.UPascalStrings, // Unicode Pascal string support
+  ZR.ListEngine, // Generic list containers
+  ZR.ZDB2, // ZDB2 compression/encryption format
+  ZR.HashList.Templet; // Templated hash list containers
 
 type
+  // Alias for item handle from underlying library
   TItemHandle = ZR.ZDB.ObjectData_LIB.TItemHandle_;
   PItemHandle = ^TItemHandle;
+
+  // Alias for field handle
   TFieldHandle = ZR.ZDB.ObjectData_LIB.TField;
   PFieldHandle = ^TFieldHandle;
+
+  // Alias for item search state
   TItemSearch = ZR.ZDB.ObjectData_LIB.TSearchItem_;
   PItemSearch = ^TItemSearch;
+
+  // Alias for field search state
   TFieldSearch = ZR.ZDB.ObjectData_LIB.TSearchField_;
   PFieldSearch = ^TFieldSearch;
+
+  // Alias for recursive search state
   TItemRecursionSearch = ZR.ZDB.ObjectData_LIB.TRecursionSearch_;
   PItemRecursionSearch = ^TItemRecursionSearch;
 
+  // Cached header pointer (from low-level library)
   PObjectDataCacheHeader = PHeader;
+  // Cached item block pointer
   PObjectDataCacheItemBlock = PItemBlock;
 
+  // Cached representation of an item (file-like object)
   TObjectDataCacheItem = record
-    Description: U_String;
-    ExtID: Byte;
-    FirstBlockPOS: Int64;
-    LastBlockPOS: Int64;
-    Size: Int64;
-    BlockCount: Int64;
-    CurrentBlockSeekPOS: Int64;
-    CurrentFileSeekPOS: Int64;
-    State: Integer;
-    procedure Write(var wVal: TItem);
-    procedure Read(var rVal: TItem);
+    Description: U_String; // User description of the item
+    ExtID: Byte; // Extended ID (e.g., for versioning)
+    FirstBlockPOS: Int64; // Position of first data block in file
+    LastBlockPOS: Int64; // Position of last data block
+    Size: Int64; // Total size of item data in bytes
+    BlockCount: Int64; // Number of data blocks
+    CurrentBlockSeekPOS: Int64; // Current block position for streaming
+    CurrentFileSeekPOS: Int64; // Current file offset for streaming
+    State: Integer; // Status flag (e.g., dirty, valid)
+    procedure Write(var wVal: TItem); // Copy cache to low-level TItem
+    procedure Read(var rVal: TItem); // Copy low-level TItem to cache
   end;
 
   PObjectDataCacheItem = ^TObjectDataCacheItem;
 
+  // Cached representation of a field (directory-like object)
   TObjectDataCacheField = record
-    UpFieldPOS: Int64;
-    Description: U_String;
-    HeaderCount: Int64;
-    FirstHeaderPOS: Int64;
-    LastHeaderPOS: Int64;
-    State: Integer;
-    procedure Write(var wVal: TField);
-    procedure Read(var rVal: TField);
+    UpFieldPOS: Int64; // Position of parent field
+    Description: U_String; // User description
+    HeaderCount: Int64; // Number of child headers (items/fields)
+    FirstHeaderPOS: Int64; // Position of first child header
+    LastHeaderPOS: Int64; // Position of last child header
+    State: Integer; // Status flag
+    procedure Write(var wVal: TField); // Copy cache to low-level TField
+    procedure Read(var rVal: TField); // Copy low-level TField to cache
   end;
 
   PObjectDataCacheField = ^TObjectDataCacheField;
 
+  // Header structure for swap file (used for crash recovery)
   TSwapHead = packed record
-    Size: Integer;
-    MD5: TMD5;
-    Position: Int64;
+    Size: Integer; // Size of the data block
+    MD5: TMD5; // Checksum of the data block
+    Position: Int64; // File position where block belongs
   end;
 
+  // Forward declaration
   TObjectDataManager = class;
 
+  // Pair of item positions (for internal use)
   TItem_Pos_Info = record
     Field_Pos, Item_Pos: Int64;
   end;
@@ -74,6 +137,7 @@ type
 
   TPair_Item_Pos_Info_List = TZR_BL<TPair_Item_Pos_Info>;
 
+  // Callback for import progress (nested or reference depending on compiler)
 {$IFDEF FPC}
   TZDB_Import_Proc = procedure(Sender: TObjectDataManager; sourFile: SystemString; Field_Pos, Item_Pos: Int64) is nested;
   TZDB_Export_Proc = procedure(Sender: TObjectDataManager; Field_Pos, Item_Pos: Int64; destFile: SystemString) is nested;
@@ -81,127 +145,155 @@ type
   TZDB_Import_Proc = reference to procedure(Sender: TObjectDataManager; sourFile: SystemString; Field_Pos, Item_Pos: Int64);
   TZDB_Export_Proc = reference to procedure(Sender: TObjectDataManager; Field_Pos, Item_Pos: Int64; destFile: SystemString);
 {$ENDIF FPC}
+  // Hash map for storing structural info (path -> size or count)
   TObjectDataManager_Struct_Hash_Info = TString_Big_Hash_Pair_Pool<Int64>;
 
+  // Main database manager class: provides hierarchical storage of fields and items
   TObjectDataManager = class(TCore_Object_Intermediate)
   protected
-    FStreamEngine: TCore_Stream;
-    FDB_HND: TObjectDataHandle;
-    FNeedCreateNew, FOnlyRead: Boolean;
-    FObjectName: SystemString;
-    FDefaultItemID: Byte;
-    FIsOpened: Boolean;
-    FData: Pointer;
+    FStreamEngine: TCore_Stream; // Underlying stream (may be nil if file-based)
+    // Assigned by constructors (Open, CreateNew, CreateAsStream)
+    FDB_HND: TObjectDataHandle; // Low-level handle to the database
+    // Initialized in NewHandle
+    FNeedCreateNew: Boolean; // True if a new database should be created
+    // Set by constructors
+    FOnlyRead: Boolean; // True if database opened read-only
+    // Set by constructors
+    FObjectName: SystemString; // File name or identifier of the database
+    // Set by constructors
+    FDefaultItemID: Byte; // Default item ID (used for item operations)
+    // Set by constructors
+    FIsOpened: Boolean; // True if database is successfully opened
+    // Set by DoOpen
+    FData: Pointer; // User-defined custom data pointer
+    // Can be assigned by user at runtime
 
+    // Property getters/setters
     function GetAutoFreeHandle: Boolean;
     procedure SetAutoFreeHandle(const Value: Boolean);
-  protected
-    procedure DoOpenBefore; virtual;
-    procedure DoOpenAfter; virtual;
 
+  protected
+    // Hooks for derived classes
+    procedure DoOpenBefore; virtual; // Called before opening the database
+    procedure DoOpenAfter; virtual; // Called after opening
+
+    // Access to low-level flags
     function GetOverWriteItem: Boolean;
     function GetAllowSameHeaderName: Boolean;
     function GetDBTime: TDateTime;
     procedure SetOverWriteItem(Value: Boolean);
     procedure SetAllowSameHeaderName(Value: Boolean);
 
+    // Error handler for low-level library
     procedure DBErrorProc(error: U_String; error_code: Integer);
+
+    // Internal open routine
     function DoOpen(): Boolean;
+
+    // Initialization of the low-level handle with given parameters
     function NewHandle(Stream_: TCore_Stream; const dbFile: SystemString; const dbItemID: Byte; dbOnlyRead, IsNewDB_: Boolean): Boolean; overload;
     function NewHandle(FixedStringL: Byte; Stream_: TCore_Stream; const dbFile: SystemString; const dbItemID: Byte; dbOnlyRead, IsNewDB_: Boolean): Boolean; overload;
+
   public
-    Last_Error: U_String;
-    Last_Error_Code: Integer;
-    // Open Database
+    Last_Error: U_String; // Last error message (set by DBErrorProc)
+    Last_Error_Code: Integer; // Last error code (set by DBErrorProc)
+
+    // Constructors for opening existing database
     constructor Open(const dbFile: SystemString; const dbItemID: Byte; dbOnlyRead: Boolean); overload;
-    // create new Database
+    // Constructors for creating a new database
     constructor CreateNew(const dbFile: SystemString; const dbItemID: Byte); overload;
     constructor CreateNew(FixedStringL: Byte; const dbFile: SystemString; const dbItemID: Byte); overload;
-    // create or Open form Stream IO
+    // Constructors using a stream (memory or file) instead of a physical file
     constructor CreateAsStream(Stream_: TCore_Stream;
       const dbFile: SystemString; const dbItemID: Byte; dbOnlyRead, isNewDB, DestroyTimeFreeStream: Boolean); overload;
     constructor CreateAsStream(FixedStringL: Byte; Stream_: TCore_Stream;
       const dbFile: SystemString; const dbItemID: Byte; dbOnlyRead, isNewDB, DestroyTimeFreeStream: Boolean); overload;
 
-    // destroy
     destructor Destroy; override;
 
+    // Build structural information as hash map (path -> size or header count)
     function Build_Struct_Info_As_HashInfo(HashSize_: Integer): TObjectDataManager_Struct_Hash_Info;
+    // Build structural information as a big list (for display)
     function Build_Struct_Info_As_BigList(SizeInfo_: Boolean): TStringBigList;
+    // Build structural information as Pascal string list
     function Build_Struct_Info_As_PascalStringList(SizeInfo_: Boolean): TPascalStringList;
+
+    // Copy entire database to another database
     function CopyTo(DestDB: TObjectDataManager): Boolean;
+    // Copy entire database to a destination path within another database
     function CopyToPath(DestDB: TObjectDataManager; destPath: SystemString): Boolean;
+    // Copy a specific field to a destination path
     function CopyFieldToPath(Field_Pos: Int64; DestDB: TObjectDataManager; destPath: SystemString): Boolean; overload;
     function CopyFieldToPath(Path_: SystemString; DestDB: TObjectDataManager; destPath: SystemString): Boolean; overload;
+    // Copy items matching a pattern to a destination path
     function CopyItemToPath(Path_, DB_Item_: SystemString; DestDB: TObjectDataManager; destPath: SystemString): Integer;
 
-    // export to stream
+    // Export the whole database to a plain stream
     procedure SaveToStream(stream: TCore_Stream);
     procedure SaveToFile(FileName_: U_String);
 
-    // export to ZLib Compressor for stream
+    // Export to ZLib-compressed stream
     procedure SaveToZLibStream(stream: TCore_Stream);
     procedure SaveToZLibFile(FileName_: U_String);
 
-    // export to parallel Compressor for stream
+    // Export to parallel compression stream (multiple algorithms)
     procedure SaveToParallelCompressionStream(stream: TCore_Stream);
     procedure SaveToParallelCompressionFile(FileName_: U_String);
 
-    // export to ZDB2 tream
+    // Export to ZDB2 format (with optional cipher)
     procedure Save_To_ZDB2_Stream(Cipher_: IZDB2_Cipher; stream: TCore_Stream); overload;
     procedure Save_To_ZDB2_Stream(stream: TCore_Stream); overload;
 
-    // Import recursively
+    // Import recursively from a file system path
     procedure ImpFromPathP(ImpPath, Path_: SystemString; IncludeSub: Boolean; Notify: TZDB_Import_Proc); overload;
     procedure ImpFromPath(ImpPath, Path_: SystemString; IncludeSub: Boolean); overload;
 
-    // Import batch
+    // Import a list of files
     procedure ImpFromFilesP(ImpFiles: TCore_Strings; Path_: SystemString; Notify: TZDB_Import_Proc); overload;
     procedure ImpFromFiles(ImpFiles: TCore_Strings; Path_: SystemString); overload;
 
-    // split direct
+    // Split database into multiple parts by size
     procedure SplitTo(RootPh, destFile: SystemString; SplitSiz: Int64);
-
-    // split to ZLib compressor for Database
+    // Split into ZLib-compressed parts
     procedure SplitToZLib(RootPh, destFile: SystemString; SplitSiz: Int64);
-
-    // split to Parallel compressor for Database
+    // Split into parallel-compressed parts
     procedure SplitToParallelCompression(RootPh, destFile: SystemString; SplitSiz: Int64);
 
-    // export to disk
+    // Export a path to disk (recursive or not)
     procedure ExpPathToDisk(Path_, ExpPath_: SystemString; IncludeSub: Boolean); overload;
     procedure ExpPathToDiskP(Path_, ExpPath_: SystemString; IncludeSub: Boolean; Notify: TZDB_Export_Proc); overload;
+    // Export a single item to a file
     procedure ExpItemToDisk(Path_, DBItem, ExpFilename_: SystemString);
 
-    // state
-    function Is_Error: Boolean;
-    function Is_BACKUP_Mode: Boolean;
-    function Is_Flush_Mode: Boolean;
-    function isAbort: Boolean;
-    function Close: Boolean;
-    function ErrorNo: Int64;
-    function Modification: Boolean;
-    function Size: Int64;
-    function IOReadSize: Int64;
-    function IOWriteSize: Int64;
-    procedure SetID(const ID_: Byte);
-    procedure UpdateIO; virtual;
+    // Status queries
+    function Is_Error: Boolean; // True if last operation caused error
+    function Is_BACKUP_Mode: Boolean; // True if using backup file mode
+    function Is_Flush_Mode: Boolean; // True if physical flush is enabled
+    function isAbort: Boolean; // True if database is not open
+    function Close: Boolean; // Close the database
+    function ErrorNo: Int64; // Current error number
+    function Modification: Boolean; // True if database has been modified
+    function Size: Int64; // Total file size
+    function IOReadSize: Int64; // Bytes read from storage
+    function IOWriteSize: Int64; // Bytes written to storage
+    procedure SetID(const ID_: Byte); // Change default item ID
+    procedure UpdateIO; virtual; // Flush and update metadata
 
-    // reserved
+    // Reserved data area (custom user data in the database header)
     procedure SetReserved(Value: TObjectDataHandle_Reserved_Data);
     function GetReserved: TObjectDataHandle_Reserved_Data;
     property Reserved: TObjectDataHandle_Reserved_Data read GetReserved write SetReserved;
 
-    // field api
-    function CreateField(const FieldName_, Field_Desc: SystemString): Boolean;
-    function CreateRootField(const RootName: SystemString): Boolean;
-    function DirectoryExists(const FieldName_: SystemString): Boolean;
-    function FastDelete(const Field_Pos: Int64; const fPos: Int64): Boolean;
-    function FastFieldExists(const Field_Pos: Int64; const FieldName: SystemString): Boolean;
-    function FastFieldCreate(const Field_Pos: Int64; const FieldName, FieldDescription: SystemString; var NewFieldPos: Int64): Boolean;
-    function RootField: Int64;
-    function SetRootField(const RootName: SystemString): Boolean;
-    function GetRootFieldPos(const RootName: SystemString): Int64;
+    // Field (directory) operations
+    function CreateField(const FieldName_, Field_Desc: SystemString): Boolean; // Create a field under root path
+    function CreateRootField(const RootName: SystemString): Boolean; // Create a root field (top-level)
+    function DirectoryExists(const FieldName_: SystemString): Boolean; // Check if a field exists
+    function FastDelete(const Field_Pos: Int64; const fPos: Int64): Boolean; // Fast delete using positions
+    function FastFieldExists(const Field_Pos: Int64; const FieldName: SystemString): Boolean; // Check existence by parent pos
+    function FastFieldCreate(const Field_Pos: Int64; const FieldName, FieldDescription: SystemString; var NewFieldPos: Int64): Boolean; // Create child field
+    function RootField: Int64; // Get root field position
+    function SetRootField(const RootName: SystemString): Boolean; // Change current root field
+    function GetRootFieldPos(const RootName: SystemString): Int64; // Get position of a root field by name
     function FieldRename(const Field_Pos: Int64; const NewFieldName, NewFieldDescription: SystemString): Boolean;
     function FieldDelete(const Path_: SystemString; const FieldName: SystemString): Boolean;
     function FieldExists(const Path_: SystemString; const FieldName: SystemString): Boolean; overload;
@@ -215,27 +307,27 @@ type
     function FieldFindNext(var FieldSearchHandle: TFieldSearch): Boolean;
     function FieldFindPrev(var FieldSearchHandle: TFieldSearch): Boolean;
     function FieldMove(const Path_, FieldName, destPath: SystemString): Boolean;
-    function GetFieldData(const Field_Pos: Int64; var dest: TFieldHandle): Boolean;
-    function GetFieldPath(const Field_Pos: Int64): SystemString; overload;
+    function GetFieldData(const Field_Pos: Int64; var dest: TFieldHandle): Boolean; // Read raw field data
+    function GetFieldPath(const Field_Pos: Int64): SystemString; overload; // Get full path from position
     function GetFieldPath(const Field_Pos, RootFieldPos: Int64): SystemString; overload;
     function GetPathField(const Path_: SystemString; var dest: TFieldHandle): Boolean; overload;
     function GetPathField(const Path_: SystemString; var dest: Int64): Boolean; overload;
-    function GetPathFieldPos(const Path_: SystemString): Int64;
-    function GetPathFieldHeaderCount(const Path_: SystemString): Int64;
-    function GetPathFieldHeaderNames(const Path_: SystemString; var output: U_StringArray): Boolean;
+    function GetPathFieldPos(const Path_: SystemString): Int64; // Get position of field by path
+    function GetPathFieldHeaderCount(const Path_: SystemString): Int64; // Number of direct children
+    function GetPathFieldHeaderNames(const Path_: SystemString; var output: U_StringArray): Boolean; // Names of children
     function ComputeFieldPath(const Field_Pos, RootFieldPos: Int64; var output: U_String): Boolean;
-    function GetItemList(const Field_: TPascalString; AsLst: TPascalStringList): Integer;
-    function GetFieldList(const Field_: TPascalString; AsLst: TPascalStringList): Integer;
+    function GetItemList(const Field_: TPascalString; AsLst: TPascalStringList): Integer; // List item names in a field
+    function GetFieldList(const Field_: TPascalString; AsLst: TPascalStringList): Integer; // List subfield names
     function GetItemListWithFullPath(const Field_: TPascalString): U_StringArray;
     function GetFieldListWithFullPath(const Field_: TPascalString): U_StringArray;
 
-    // header api
+    // Header (metadata) operations
     function GetHeaderModificationTime(const hPos: Int64): TDateTime;
     function GetFirstHeaderFromField(Field_Pos: Int64; var h: THeader): Boolean;
     function GetLastHeaderFromField(Field_Pos: Int64; var h: THeader): Boolean;
     function GetHeader(hPos: Int64; var h: THeader): Boolean;
 
-    // item api
+    // Item (file) operations
     function GetItemSize(const Path_, DB_Item_: SystemString): Int64; overload;
     function ItemDelete(const Path_, DB_Item_: SystemString): Boolean; overload;
     function ItemDelete2(const Field_Pos, Item_HPos: Int64): Boolean;
@@ -269,7 +361,7 @@ type
     function ItemFindNext(var ItemSearchHandle: TItemSearch): Boolean;
     function ItemFindPrev(var ItemSearchHandle: TItemSearch): Boolean;
 
-    // item block operation
+    // Item block (data) streaming
     function ItemRead(var ItemHnd: TItemHandle; const siz: Int64; var Buffer_): Boolean; overload;
     function ItemSeekStart(var ItemHnd: TItemHandle): Boolean;
     function ItemSeekLast(var ItemHnd: TItemHandle): Boolean;
@@ -278,18 +370,18 @@ type
     function ItemGetSize(var ItemHnd: TItemHandle): Int64;
     function ItemWrite(var ItemHnd: TItemHandle; const siz: Int64; const Buffer_): Boolean;
 
-    // item stream
+    // Item to/from stream helpers
     function ItemReadToStream(var ItemHnd: TItemHandle; stream: TCore_Stream): Boolean; overload;
     function ItemReadToStream(hPos: Int64; stream: TCore_Stream): Boolean; overload;
     function ItemReadToStream(const Path_, DB_Item_: SystemString; stream: TCore_Stream): Boolean; overload;
     function ItemWriteFromStream(var ItemHnd: TItemHandle; stream: TCore_Stream): Boolean; overload;
     function ItemWriteFromStream(const Path_, DB_Item_: SystemString; stream: TCore_Stream): Boolean; overload;
 
-    // recursion
+    // Recursive search (depth-first)
     function RecursionSearchFirst(const InitPath, Filter: SystemString; var RecursionSearchHnd: TItemRecursionSearch): Boolean;
     function RecursionSearchNext(var RecursionSearchHnd: TItemRecursionSearch): Boolean;
 
-    // options
+    // Properties
     function HandlePtr: PObjectDataHandle;
     property Handle: PObjectDataHandle read HandlePtr;
     property AutoFreeHandle: Boolean read GetAutoFreeHandle write SetAutoFreeHandle;
@@ -302,93 +394,117 @@ type
     property DBTime: TDateTime read GetDBTime;
     property OverWriteItem: Boolean read GetOverWriteItem write SetOverWriteItem;
     property SameHeaderName: Boolean read GetAllowSameHeaderName write SetAllowSameHeaderName;
+    property Data: Pointer read FData write FData; // User custom data pointer
 
-    // user custom data
-    property Data: Pointer read FData write FData;
-
-    class function Marshal_ID: Byte;
+    class function Marshal_ID: Byte; // Returns the global marshal ID
   end;
 
+  // Class reference for TObjectDataManager
   TObjectDataManagerClass = class of TObjectDataManager;
 
+  // Cached version of the database manager: improves performance by caching headers, blocks, items and fields
   TObjectDataManagerOfCache = class(TObjectDataManager)
   protected
-    FHeaderCache, FItemBlockCache, FItemCache, FFieldCache: TInt64HashPointerList;
-    FPrepareWritePool: TInt64HashObjectList;
+    FHeaderCache: TInt64HashPointerList; // Cache for headers (metadata) �C assigned in DoOpenBefore
+    FItemBlockCache: TInt64HashPointerList; // Cache for item data blocks �C assigned in DoOpenBefore
+    FItemCache: TInt64HashPointerList; // Cache for item records �C assigned in DoOpenBefore
+    FFieldCache: TInt64HashPointerList; // Cache for field records �C assigned in DoOpenBefore
+    FPrepareWritePool: TInt64HashObjectList; // Pool of prepared write buffers (for crash-safe flush) �C assigned in DoOpenBefore
 
+    // Memory free procedures for cache entries
     procedure HeaderCache_DataFreeProc(p: Pointer);
     procedure ItemBlockCache_DataFreeProc(p: Pointer);
     procedure ItemCache_DataFreeProc(p: Pointer);
     procedure FieldCache_DataFreeProc(p: Pointer);
     procedure PrepareWritePool_DataFreeProc(obj: TCore_Object);
 
+    // Check if a position is eligible for prepare-write (i.e., inside a reliable stream and writable)
     function CheckPreapreWrite(fPos: Int64): Boolean;
 
+    // Callback for header deletion �C removes from caches
     procedure DeleteHeaderProc(fPos: Int64);
 
+    // Prepare and write header to cache and pool
     procedure PrepareHeaderWriteProc(fPos: Int64; var wVal: THeader; var Done: Boolean);
     procedure HeaderWriteProc(fPos: Int64; var wVal: THeader);
     procedure HeaderReadProc(fPos: Int64; var rVal: THeader; var Done: Boolean);
 
+    // Similar for item blocks
     procedure PrepareItemBlockWriteProc(fPos: Int64; var wVal: TItemBlock; var Done: Boolean);
     procedure ItemBlockWriteProc(fPos: Int64; var wVal: TItemBlock);
     procedure ItemBlockReadProc(fPos: Int64; var rVal: TItemBlock; var Done: Boolean);
 
+    // For item records
     procedure PrepareItemWriteProc(fPos: Int64; var wVal: TItem; var Done: Boolean);
     procedure ItemWriteProc(fPos: Int64; var wVal: TItem);
     procedure ItemReadProc(fPos: Int64; var rVal: TItem; var Done: Boolean);
 
+    // For item record (only the data part) �C separate from header
     procedure PrepareOnlyItemRecWriteProc(fPos: Int64; var wVal: TItem; var Done: Boolean);
     procedure OnlyItemRecWriteProc(fPos: Int64; var wVal: TItem);
     procedure OnlyItemRecReadProc(fPos: Int64; var rVal: TItem; var Done: Boolean);
 
+    // For field records
     procedure PrepareFieldWriteProc(fPos: Int64; var wVal: TField; var Done: Boolean);
     procedure FieldWriteProc(fPos: Int64; var wVal: TField);
     procedure FieldReadProc(fPos: Int64; var rVal: TField; var Done: Boolean);
 
+    // For field record (only the data part)
     procedure PrepareOnlyFieldRecWriteProc(fPos: Int64; var wVal: TField; var Done: Boolean);
     procedure OnlyFieldRecWriteProc(fPos: Int64; var wVal: TField);
     procedure OnlyFieldRecReadProc(fPos: Int64; var rVal: TField; var Done: Boolean);
 
+    // For the database header (TMDB)
     procedure PrepareTMDBWriteProc(fPos: Int64; const wVal: PObjectDataHandle; var Done: Boolean);
     procedure TMDBWriteProc(fPos: Int64; const wVal: PObjectDataHandle);
     procedure TMDBReadProc(fPos: Int64; const rVal: PObjectDataHandle; var Done: Boolean);
 
+    // Hook called before opening �C initializes caches
     procedure DoOpenBefore; override;
+
   public
     destructor Destroy; override;
-    procedure BuildDBCacheIntf;
-    procedure FreeDBCacheIntf;
-    procedure CleaupCache;
-    procedure ResetCachePool(const siz_: Integer);
-    procedure UpdateIO; override;
-    procedure Flush();
-    function CacheStatus: SystemString;
+    procedure BuildDBCacheIntf; // Register cache callbacks with low-level handle
+    procedure FreeDBCacheIntf; // Unregister cache callbacks
+    procedure CleaupCache; // Clear all caches and flush pending writes
+    procedure ResetCachePool(const siz_: Integer); // Resize cache hash tables
+    procedure UpdateIO; override; // Flush all pending writes to disk
+    procedure Flush(); // Force flush of prepare-write pool
+    function CacheStatus: SystemString; // Return a string describing cache usage
   end;
 
+  // Manager for multiple database instances (marshal)
   TObjectDataMarshal = class(TCore_Object_Intermediate)
   protected
-    FID: Byte;
-    FLibList: TCore_Strings;
-    FUseWildcard: Boolean;
+    FID: Byte; // Default item ID for new databases �C set by constructor
+    FLibList: TCore_Strings; // List of database filenames and associated objects �C managed internally
+    FUseWildcard: Boolean; // Whether to use wildcard matching for Name lookup �C default True
     function GetItems(aIndex: Integer): TObjectDataManager;
     function GetNames(Name_: SystemString): TObjectDataManager;
     procedure SetItems(aIndex: Integer; const Value: TObjectDataManager);
   public
     constructor Create(dbItemID: Byte);
     destructor Destroy; override;
-    function GetAbsoluteFileName(fileName: SystemString): SystemString;
+
+    function GetAbsoluteFileName(fileName: SystemString): SystemString; // Normalize path
+
+    // Create a new database (if not exists) or return existing one
     function NewDB(dbFile: SystemString; dbOnlyRead: Boolean): TObjectDataManager; overload;
     function NewDB(FixedStringL: Byte; dbFile: SystemString; dbOnlyRead: Boolean): TObjectDataManager; overload;
+
+    // Open an existing database (or return already opened)
     function Open(dbFile: SystemString; dbOnlyRead: Boolean): TObjectDataManager;
+
+    // Close and remove a database from the list
     procedure CloseDB(Database: TObjectDataManager);
-    procedure Clear;
+    procedure Clear; // Close and free all databases
     function Count: Integer;
     procedure Delete(aIndex: Integer);
     procedure DeleteFromName(Name_: SystemString);
-    procedure UpdateAll;
-    procedure Disable;
-    procedure Enabled;
+
+    procedure UpdateAll; // Flush all databases
+    procedure Disable; // Close all (but keep objects)
+    procedure Enabled; // Reopen all (after Disable)
 
     property LibList: TCore_Strings read FLibList;
     property Items[aIndex: Integer]: TObjectDataManager read GetItems write SetItems;
@@ -397,11 +513,15 @@ type
     property ID: Byte read FID write FID;
   end;
 
+  // Global functions to access the default marshal instance
 function ObjectDataMarshal: TObjectDataMarshal;
 function DBMarshal: TObjectDataMarshal;
+
+// Utilities for crash recovery (flush files)
 procedure CheckAndRemoveFlush(PrepareOpenFile: U_String);
 procedure CheckAndRestoreFlush(PrepareOpenFile: U_String);
 
+// Test procedure (for debugging)
 procedure TestObjectData();
 
 implementation

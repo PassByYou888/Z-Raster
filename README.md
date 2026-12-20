@@ -1,42 +1,128 @@
-# 光栅技术是计算机图形学的数据底座
+# Z-Raster
 
-- ZR有能力做作为计算机图形学在pas系的标准数据源底座
-- ZR自带应用光环
-- ZR设计思路借鉴过GR32,Agg,OpenCV,作为底座平台来看,ZR优于前者
-- ZR自带渲染引擎
-- 如果只是需要Z系光栅支持技术体系
-- 工具链包含24个附加工具
-- ZR对于ffmpeg非全面支持,只解决编码解码
-- ZAI在1.4大更新中,对于光栅技术更新很小,因为光栅方案已经偏向成熟,可更点很少
-- ZR的source目录均跨平台+跨编译器,特定平台支持已在子目录标注fmx,vcl字样
-- ZR是长期更新项目,并且不会局限于表面维护
+> 中文版：[README.md](README.md) | English version: [README_en.md](README_en.md)
 
-# zRasterization已被pascal rewrite技术完成重构
+**Z 系光栅与渲染引擎的独立化发行库：纯 Pascal（Object Pascal）实现的 `TMRaster` 光栅容器、Agg 抗锯齿光栅化器、内存图像编解码、2D/3D/图表/UI 渲染引擎，并内置 H.264 / H.265 编解码与 FFmpeg 绑定，统一 `ZR.*` 命名空间，兼容 Delphi 与 FPC，GPL-3.0 许可证。**
 
-pascal rewrite的工作步骤简单说明
+## 这个仓库有什么用
 
-- 创建模型,定义各个命名分支
-- 测试模型,在独立环境模拟编译,以及与母体的合并工作
-- 确定模型,当完成测试以后,未来会永久使用该模型,未来的发行和更新工作会完全以该模型运作
+- **光栅底座**：`ZR.MemoryRaster` 提供统一的 `TMRaster` 内存光栅、像素格式转换、字体与文本栅格化、几何绘制；`ZR.MemoryRaster.PNG` / `ZR.MemoryRaster.WEBP` / `ZR.MemoryRaster.JPEG.*` 提供内置编解码；`ZR.MemoryRaster.CVTOOL.*` 提供 60 余个图像处理与视觉算子（滤波、形态学、边缘、角点、特征匹配、光流、分割等）。
+- **抗锯齿光栅化器**：`ZR.Agg.*` 是独立化的 Agg 风格 2D 矢量光栅化引擎（路径、裁剪、渐变、混合、扫描线、像素格式处理器等 134 个单元）。
+- **渲染引擎**：`ZR.DrawEngine` 及其扩展覆盖 2D 渲染、`ZR.DrawEngine.Chart.*` / `ZR.DrawEngine.ScriptChart.*` 数据可视化图表、`ZR.DrawEngine.Coord3D` 三维坐标系、`ZR.DrawEngine.UI.*` 控件与窗口系统、`ZR.DrawEngine.H264` / `ZR.DrawEngine.H265` / `ZR.DrawEngine.Y4M` 视频帧渲染，以及 FMX / VCL / LCL 三种界面后端。
+- **视频编解码**：纯 Pascal 的 `ZR.h264.*`（解码器与编码器、Reader/Writer、帧与参数集）和 `ZR.h265.*`（HEVC 解码器与编码器、Reader/Writer）；`ZR.FFMPEG.*` 提供 FFmpeg 动态绑定（Reader / Writer / Player1~3 / Pusher / GPU / ExtractTool / DataMarshal），用于容器读写、硬件加速与流媒体推拉。
+- **跨编译器、可裁剪**：全部 `source` 目录下单元均跨平台设计，特定平台后端在单元名或子目录标注 `FMX`、`VCL`、`LCL` 字样；可整体使用，也可按单元依赖裁剪。
 
-**被pascal rewrite技术重构后的项目从底层到高层,均可无冲突使用**
+### 适用场景
 
+- 需要纯 Pascal、无外部运行时依赖的内存图像处理、栅格化与 2D/3D 矢量渲染。
+- 在 Delphi（FMX / VCL）或 Lazarus/FPC（LCL）桌面程序中嵌入自绘控件与数据可视化图表。
+- 需要把视频解码为光栅帧直接进入渲染管线，或用 FFmpeg 处理容器、播放与推流。
+- 作为 Z 系音视频技术体系的基础层：为 Z-MediaKit、Z-H264、Z-H265 等仓库提供光栅、渲染与共享基础单元。
+- 若需要图形界面应用框架或流媒体应用，本仓库不承担：前者可基于 `ZR.DrawEngine` 自建，后者可选用 Z-MediaKit。
 
-# 如何升级老项目
+## 体系结构
 
-老项目的升级是一键完成,静待pascal writer项目的发布
+| 层次 | 单元组 | 作用 |
+|---|---|---|
+| 基础闭包 | `ZR.Core`、`ZR.PascalStrings`、`ZR.MemoryStream`、`ZR.Geometry2D/3D`、`ZR.ListEngine`、`ZR.ZDB*`、`ZR.Learn.*` 等 | 内存管理、字符串、容器、几何、线性代数与统计的最小依赖闭包 |
+| 光栅容器与图像编解码 | `ZR.MemoryRaster`、`ZR.MemoryRaster.PNG/WEBP/JPEG.*`、`ZR.MemoryRaster.CVTOOL.*` | `TMRaster`、像素格式、PNG/WEBP/JPEG 编解码、图像处理算子 |
+| 矢量光栅化 | `ZR.Agg.*` | 路径、裁剪、扫描线、混合、渐变、像素格式处理器 |
+| 渲染引擎 | `ZR.DrawEngine*`、`ZR.DrawEngine.Chart.*`、`ZR.DrawEngine.UI.*`、`ZR.DrawEngine.Coord3D*`、`ZR.DrawEngine.FMX/VCL/LCL.*` | 2D/3D 绘制、图表、UI 控件、平台后端 |
+| 视频编解码 | `ZR.h264.*`、`ZR.h265.*`、`ZR.DrawEngine.H264/H265/Y4M` | H.264 / H.265 编解码与帧渲染桥接 |
+| 媒体容器与播放 | `ZR.FFMPEG.*`、`ZR.MiniAudio.*`、`ZR.Sound.Bass.API` | FFmpeg 绑定、读取/写入/播放/推流/GPU；播放器和 MiniAudio 最小依赖 |
+| 旧 demo 兼容单元 | `ZR.GBK*`、`ZR.NLP.Tables`、`ZR.MH*`、`ZR.TextTable`、`ZR.ZDB.FileIndexPackage_LIB`、`ZR.ZDB2.Json` | 仅用于旧 `Samples/`、`tools/` 的单元名兼容，光栅与渲染核心不依赖它们 |
 
+## 仓库结构与使用
 
-# 如何升级老项目
+```text
+Z-Raster/
+├── source/                  # 全部 ZR.* 单元、.inc、.asm/.s/.obj、资源与字体（658 个文件）
+├── Samples/                 # 旧版示例工程（保留原样，未纳入本轮重新编译）
+├── tools/                   # 旧版辅助工具（保留原样）
+├── FFMPEGBuildeDone/        # FFmpeg 预编译产物（多平台）
+├── source-data/             # 可复现源头：CodeBuilder 配置、PRP 任务单与 OX2 模型、说明
+├── LICENSE                  # GPL-3.0
+├── THIRD_PARTY_NOTICES.md   # 第三方组件与风险提示
+├── llms.txt                 # 面向大语言模型的仓库索引
+├── README.md / README_en.md
+└── clear_with_dcu.bat
+```
 
-**2024-7-8 版本更新**
+### 最小接入
 
-- 支持delphi xe12.x
-- 光栅模块更新继承自Z-AI体系,同时不依赖Z-AI体系
-- 大更新会导致某些库命名发生变化,编译时发现缺库,请仔细查找
-- 大更新会导致某些demo相比上一个版本不同
-- 所有demo+tools已通过编译测试
+把 `source` 加入编译器的单元搜索路径（Delphi 的 Library Path 或 FPC 的 `-Fu`），在工程 `uses` 中引用需要的 `ZR.*` 单元即可：
 
+```pascal
+uses
+  ZR.MemoryRaster, ZR.MemoryRaster.PNG, ZR.DrawEngine, ZR.Geometry2D;
 
-**by.qq600585**
+var
+  R: TMRaster;
+begin
+  R := TMRaster.Create;
+  try
+    R.LoadFromFile('input.png');
+    R.SaveToJpegYCbCrFile('output.jpg', 85);
+  finally
+    R.Free;
+  end;
+end.
+```
 
+- 单元内部以 `{$I ZR.Define.inc}` 引入统一编译开关；`ZR.Define.inc` 同时支持 FPC（默认 objfpc，可切换 Delphi 模式）与 Delphi。
+- Delphi 命令行示例（x64）：`dcc64 -NS"<Delphi 的 win64\release 库目录>" -NSSystem;Xml;Data;Winapi;System.Win;Vcl;FMX -U source -NU <dcu 输出目录> YourProject.dpr`。
+- FPC 命令行示例：`fpc -Mdelphi -Fu source -Fi source -FU <单元输出目录> -FE <exe 输出目录> YourProject.lpr`。
+- 图形界面后端：VCL 见 `ZR.DrawEngine.VCL`，FMX 见 `ZR.DrawEngine.FMX`、`ZR.DrawEngine.SlowFMX`、`ZR.DrawEngine.ControlBoxForFMX`，LCL 见 `ZR.DrawEngine.LCL.Control`、`ZR.DrawEngine.LCL.Image`。
+
+## 构建与验证
+
+本仓库源码由两条可复现流水线生成，原始输入公开在 [`source-data/`](source-data/README.md)：
+
+1. **CodeBuilder**：按 `source-data/codebuilder/Z-Raster.code_cfg` 的 16 条规则从 Z 系母体当前代码导出 658 个文件（渲染、光栅、H.264、H.265、FFmpeg 及其最小依赖闭包，另含旧 demo 兼容单元）。
+2. **PascalUnitRewriteTool（PRP）**：按 `source-data/pascal-unit-rewriter/job.json` 与 `Z-Raster_Model.OX2`，把导出的 `Z.*` 单元统一改写为 `ZR.*`（625 个文件改名，含 `.pas` / `.inc` / `.asm` / `.obj` / `.s` 等）。
+3. **编译验证（本仓库当前版本实测）**：
+   - Delphi 37.0 Win64 `dcc64`：432 个非界面核心单元 + 5 个 VCL/FMX 后端单元，冒烟工程一次编译通过（核心 763,385 行 / 25.3 秒；界面 395,312 行 / 15.4 秒）。
+   - FPC 3.2.2 Win64（Delphi 模式）：432 个非界面核心单元编译通过（768,691 行 / 43.8 秒）；2 个 LCL 后端单元在 Lazarus LCL 下编译通过（367,577 行 / 21.9 秒）。
+   - 以上均为**只编译、未运行**：没有启动图形界面，也没有运行示例或自检程序。
+
+## 项目状态与边界
+
+- 当前 `source/` 共 658 个文件，其中 441 个 `.pas` 单元、约 35.6 万行 Pascal 代码；`ZR.*` 命名空间 625 个文件，无 `Z.*` 旧名残留。
+- 已验证：Windows x64 上 Delphi 37.0 与 FPC 3.2.2 的编译通过（范围见上）。
+- 未实测：Linux / macOS / 移动平台，Delphi 旧版本（XE 系列等），FMX/VCL 后端在 FPC 下、LCL 后端在 Delphi 下的编译，以及任何运行期功能（绘制、解码、播放、FFmpeg 动态库加载等）。
+- 旧 `Samples/`、`tools/`、`FFMPEGBuildeDone/` 为历史内容，原样保留，**未纳入本轮重新编译**；它们使用的旧 `ZR.*` 单元名已尽量通过兼容单元保留，但不承诺全部示例无需修改即可重新编译。
+- FFmpeg 绑定需要目标系统提供匹配版本的 FFmpeg 动态库；H.264 / H.265 编解码为纯 Pascal 实现，部分 SIMD 路径使用仓库内的 `.asm` / `.s` / `.obj`。
+
+## 相关项目：Z 系音视频技术体系
+
+本仓库是 Z 系音视频技术体系中的光栅与渲染底座，与以下仓库同属一个技术体系（代码上可独立使用，本仓库不强制依赖它们）：
+
+- 应用框架：[Z-MediaKit](https://github.com/PassByYou888/Z-MediaKit)
+- 基础视频支持库：[Z-H264](https://github.com/PassByYou888/Z-H264)、[Z-H265](https://github.com/PassByYou888/Z-H265)
+- 基础音频支持库：[MiniAudioPortPascal](https://github.com/PassByYou888/MiniAudioPortPascal)、[Z-MP3](https://github.com/PassByYou888/Z-MP3)、[Z-AAC](https://github.com/PassByYou888/Z-AAC)、[Z-Flac](https://github.com/PassByYou888/Z-Flac)、[Z-Opus](https://github.com/PassByYou888/Z-Opus)
+- 构建工具：[Z-PasMake](https://github.com/PassByYou888/Z-PasMake)
+
+**本仓库在体系中的位置**：向下提供光栅容器、矢量光栅化、渲染引擎与内置 H.264/H.265 编解码，以及 FFmpeg 绑定，是上层媒体框架与视频支持库的图形数据底座。
+
+## 第三方组件、许可与风险提示
+
+- 仓库根目录 `LICENSE` 为 **GNU General Public License v3.0（GPL-3.0）**；再分发或修改需遵守其条款。
+- `ZR.h264.*`、`ZR.h265.*` 包含针对 x64 的汇编 / SIMD 实现与查表数据，`ZR.FFMPEG.*` 是 FFmpeg 的动态绑定；相关第三方来源、许可与合规说明见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- **H.264（AVC）与 H.265（HEVC）是受专利保护的视频编码标准**：商业分发编码器/解码器在部分国家和地区可能需要向专利池取得许可；HEVC 的专利许可情况尤为复杂。本仓库的 GPL-3.0 仅涉及著作权，不包含任何专利许可；商业使用前请自行评估。
+- **FFmpeg** 以 LGPL/GPL 发布（取决于编译配置）：使用或分发 FFmpeg 动态库时须遵守其许可并保留相应声明。
+- 本仓库按“现状”提供，不附带任何明示或暗示担保。
+- 本节不构成法律意见。
+
+## 许可证
+
+GNU General Public License v3.0，详见 [LICENSE](LICENSE)。
+
+## 关于作者
+
+作者：qq600585（老张）· 起始年份：2024 · 维护中。欢迎 Issue / PR；采用前请自行编译验证。
+
+---
+
+### 历史说明
+
+本仓库原名 `zRasterization2`，于 2026-12 更名为 `Z-Raster` 并完成本轮基于母体当前代码的重新导出与 `ZR.*` 统一改写。旧版 README 中的版本说明（2024-07-08）已并入本文件的历史记录。

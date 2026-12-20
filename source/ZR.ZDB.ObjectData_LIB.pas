@@ -1,6 +1,65 @@
-{ ****************************************************************************** }
-{ * Low DB Imp                                                                 * }
-{ ****************************************************************************** }
+(*
+  ******************************************************************************
+  * Unit: Z.ZDB.ObjectData_LIB                                                 *
+  * Purpose: Lightweight embedded database engine for the Z-Series framework.  *
+  *                                                                            *
+  * Overview:                                                                  *
+  *   This unit implements a small, self-contained database that stores        *
+  *   hierarchical data inside a single file or stream. It is conceptually     *
+  *   similar to a file system:                                                *
+  *                                                                            *
+  *     - Field : a directory/folder that groups items and other fields.       *
+  *     - Item  : a file that holds arbitrary binary data.                     *
+  *     - Block : a chunk of an item's data. Items are stored as linked lists  *
+  *               of blocks, so they can grow without fragmentation issues.    *
+  *                                                                            *
+  * Key Features:                                                              *
+  *   - Hierarchical directory structure (nested Field records).               *
+  *   - Doubly linked lists for Fields, Items, and Blocks (Next/Prev links).   *
+  *   - 64-bit file positions (pointers) for all records.                      *
+  *   - Fixed-length strings (FixedStringL) for predictable storage.           *
+  *   - Wildcard search  and  for header and item names.                       *
+  *   - Recursive traversal of the entire database tree.                       *
+  *   - Copy/move items and fields within or across databases.                 *
+  *   - Full event callback system (22 hooks) for read/write interception.     *
+  *   - Works with both disk files and memory streams.                         *
+  *                                                                            *
+  * Core Types:                                                                *
+  *   THeader         - common header shared by every record.                  *
+  *   TField          - directory structure (Field).                           *
+  *   TItem           - file/data entry (Item).                                *
+  *   TItemBlock      - data block of an Item.                                 *
+  *   TObjectDataHandle - main database handle.                                *
+  *   TItemHandle_    - runtime handle for an open Item.                       *
+  *   TSearchHeader_ / TSearchItem_ / TSearchField_ - search state/result.     *
+  *   TRecursionSearch_ - state for recursive traversal.                       *
+  *                                                                            *
+  * Record IDs:                                                                *
+  *   DB_Header_Field_ID = 21  (Field)                                         *
+  *   DB_Header_Item_ID  = 22  (Item)                                          *
+  *                                                                            *
+  * Typical Usage:                                                             *
+  *   1. Init_TTMDB(DB);                                                       *
+  *   2. db_CreateNew / db_Open  - create or open a database.                  *
+  *   3. db_CreateField         - create a directory (Field).                  *
+  *   4. db_ItemCreate / db_ItemOpen - create or open a file (Item).           *
+  *   5. db_ItemWrite / db_ItemRead  - write/read data at the current position.*
+  *   6. db_ItemClose           - close the item handle.                       *
+  *   7. db_ClosePack           - close the database and flush changes.        *
+  *                                                                            *
+  * Version: ObjectDataV2.3 (Major=2, Minor=3)                                 *
+  *                                                                            *
+  * Notes:                                                                     *
+  *   - Not thread-safe. External locking is required for concurrent access.   *
+  *   - Not transactional. There is no rollback support.                       *
+  *   - Data is stored raw (no compression or encryption at this layer).       *
+  *   - FixedStringL is a byte count; for UTF-16 strings one character is 2    *
+  *     bytes, so the default FixedStringL = 65 holds at most 32 characters.   *
+  *   - Always call Init_TTMDB before any other API.                           *
+  *   - Always check return codes; use TranslateReturnCode for human-readable  *
+  *     error messages.                                                        *
+  ******************************************************************************
+*)
 unit ZR.ZDB.ObjectData_LIB;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -11,559 +70,565 @@ interface
 uses ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.UnicodeMixedLib;
 
 const
-  DB_Version_Size = C_Word_Size;
-  DB_Time_Size = C_Double_Size;
-  DB_Counter_Size = C_Int64_Size;
-  DB_DataSize_Size = C_Int64_Size;
-  DB_Position_Size = C_Int64_Size;
-  DB_ID_Size = C_Byte_Size;
-  DB_Property_Size = C_Cardinal_Size;
-  DB_Level_Size = C_Word_Size;
-  DB_ReservedData_Size = 64;
-  DB_FixedStringL_Size = 1;
+  { * Field sizes in bytes - each constant defines the storage size of a        * }
+  { * primitive type in the database file. These are used for record layout     * }
+  { * calculations.                                                             * }
+  DB_Version_Size = C_Word_Size; { Size of version numbers (2 bytes). }
+  DB_Time_Size = C_Double_Size; { Size of time stamps (8 bytes, TDateTime). }
+  DB_Counter_Size = C_Int64_Size; { Size of counters (8 bytes). }
+  DB_DataSize_Size = C_Int64_Size; { Size of data size fields (8 bytes). }
+  DB_Position_Size = C_Int64_Size; { Size of position pointers (8 bytes, file offset). }
+  DB_ID_Size = C_Byte_Size; { Size of ID fields (1 byte). }
+  DB_Property_Size = C_Cardinal_Size; { Size of user property fields (4 bytes). }
+  DB_Level_Size = C_Word_Size; { Size of level fields (2 bytes). }
+  DB_ReservedData_Size = 64; { Size of reserved data area in database header (64 bytes). }
+  DB_FixedStringL_Size = 1; { Size of fixed string length prefix (1 byte). }
 
-  DB_MajorVersion = 2;
-  DB_MinorVersion = 3;
-  DB_Max_Secursion_Level = 128;
+  { * Version numbers for the database format. * }
+  DB_MajorVersion = 2; { Major version of the database format. }
+  DB_MinorVersion = 3; { Minor version of the database format. }
+  DB_Max_Secursion_Level = 128; { Maximum recursion depth for nested directory traversal. }
 
-  DB_FileDescription = 'ObjectDataV2.3';
-  DB_DefaultField = 'Default-Root';
+  DB_FileDescription = 'ObjectDataV2.3'; { Human-readable description of the database format. }
+  DB_DefaultField = 'Default-Root'; { Name of the default root field created in new databases. }
 
-  DB_Path_Delimiter = '/';
+  DB_Path_Delimiter = '/'; { Path separator for field/item names. }
 
-  DB_Header_Field_ID = 21;
-  DB_Header_Item_ID = 22;
+  { * Header ID constants - identify the type of a header record. * }
+  DB_Header_Field_ID = 21; { Header ID for a Field (directory). }
+  DB_Header_Item_ID = 22; { Header ID for an Item (file). }
 
-  DB_Header_First = 11;
-  DB_Header_Medium = 12;
-  DB_Header_Last = 13;
-  DB_Header_1 = 14;
+  { * Position ID constants - identify where a header sits in its linked list. * }
+  DB_Header_First = 11; { Position ID for the first node in a linked list. }
+  DB_Header_Medium = 12; { Position ID for a middle node in a linked list. }
+  DB_Header_Last = 13; { Position ID for the last node in a linked list. }
+  DB_Header_1 = 14; { Position ID for a list with exactly one node. }
 
-  DB_Item_1 = 33;
-  DB_Item_First = 34;
-  DB_Item_Medium = 35;
-  DB_Item_Last = 36;
+  { * Item block ID constants. * }
+  DB_Item_1 = 33; { Block ID for a list with exactly one block. }
+  DB_Item_First = 34; { Block ID for the first block in a linked list. }
+  DB_Item_Medium = 35; { Block ID for a middle block in a linked list. }
+  DB_Item_Last = 36; { Block ID for the last block in a linked list. }
 
 {$REGION 'State Code'}
-  { State code }
-  DB_Header_ok = 300;
-  DB_Header_SetPosError = -301;
-  DB_Header_WritePosError = -303;
-  DB_Header_WriteNextPosError = -304;
-  DB_Header_WritePrevPosError = -305;
-  DB_Header_WritePubMainPosError = -306;
-  DB_Header_WriteIDError = -307;
-  DB_Header_WritePositionIDError = -311;
-  DB_Header_WriteNameError = -308;
-  DB_Header_WriteCreateTimeError = -309;
-  DB_Header_WriteLastEditTimeError = -310;
-  DB_Header_WriteUserPropertyIDError = -332;
-  DB_Header_ReadPosError = -321;
-  DB_Header_ReadNextPosError = -322;
-  DB_Header_ReadPrevPosError = -323;
-  DB_Header_ReadPubMainPosError = -324;
-  DB_Header_ReadIDError = -325;
-  DB_Header_ReadPositionIDError = -312;
-  DB_Header_ReadNameError = -326;
-  DB_Header_ReadCreateTimeError = -327;
-  DB_Header_ReadLastEditTimeError = -328;
-  DB_Header_ReadUserPropertyIDError = -331;
-  DB_Header_NotFindHeader = -320;
-  DB_Item_ok = 200;
-  DB_Item_SetPosError = -201;
-  DB_Item_WriteRecDescriptionError = -204;
-  DB_Item_WriteRecExterIDError = -205;
-  DB_Item_WriteFirstBlockPOSError = -206;
-  DB_Item_WriteLastBlockPOSError = -207;
-  DB_Item_WriteRecBuffSizeError = -208;
-  DB_Item_WriteBlockCountError = -209;
-  DB_Item_ReadRecDescriptionError = -214;
-  DB_Item_ReadRecExterIDError = -215;
-  DB_Item_ReadFirstBlockPOSError = -216;
-  DB_Item_ReadLastBlockPOSError = -217;
-  DB_Item_ReadRecBuffSizeError = -218;
-  DB_Item_ReadBlockCountError = -219;
-  DB_Item_WriteItemBlockIDFlagsError = -220;
-  DB_Item_WriteCurrentBlockPOSError = -221;
-  DB_Item_WriteNextBlockPOSError = -222;
-  DB_Item_WritePrevBlockPOSError = -223;
-  DB_Item_WriteDataBlockPOSError = -224;
-  DB_Item_WriteDataBuffSizeError = -225;
-  DB_Item_ReadItemBlockIDFlagsError = -230;
-  DB_Item_ReadCurrentBlockPOSError = -231;
-  DB_Item_ReadNextBlockPOSError = -232;
-  DB_Item_ReadPrevBlockPOSError = -233;
-  DB_Item_ReadDataBlockPOSError = -234;
-  DB_Item_ReadDataBuffSizeError = -235;
-  DB_Item_BlockPositionError = -240;
-  DB_Item_BlockOverrate = -241;
-  DB_Item_BlockReadError = -242;
-  DB_Item_BlockWriteError = -243;
-  DB_Field_ok = 100;
-  DB_Field_SetPosError = -101;
-  DB_Field_WriteHeaderFieldPosError = -103;
-  DB_Field_WriteDescriptionError = -104;
-  DB_Field_WriteCountError = -106;
-  DB_Field_WriteFirstPosError = -107;
-  DB_Field_WriteLastPosError = -108;
-  DB_Field_ReadHeaderFieldPosError = -110;
-  DB_Field_ReadDescriptionError = -111;
-  DB_Field_ReadCountError = -112;
-  DB_Field_ReadFirstPosError = -113;
-  DB_Field_ReadLastPosError = -114;
-  DB_Field_NotInitSearch = -121;
-  DB_Field_DeleteHeaderError = -124;
-  DB_ok = 400;
-  DB_RepOpenPackError = -401;
-  DB_CreatePackError = -402;
-  DB_WriteReservedDataError = -460;
-  DB_WriteNameError = -403;
-  DB_WriteDescriptionError = -404;
-  DB_PositionSeekError = -405;
-  DB_WriteMajorVersionError = -406;
-  DB_WriteMinorVersionError = -407;
-  DB_WriteCreateTimeError = -408;
-  DB_WriteLastEditTimeError = -409;
-  DB_WriteHeaderCountError = -410;
-  DB_WriteDefaultPositionError = -411;
-  DB_WriteFirstPositionError = -412;
-  DB_WriteLastPositionError = -413;
-  DB_WriteFixedStringLError = -462;
-  DB_ReadReservedDataError = -461;
-  DB_ReadNameError = -414;
-  DB_ReadDescriptionError = -415;
-  DB_ReadMajorVersionError = -416;
-  DB_ReadMinorVersionError = -417;
-  DB_ReadCreateTimeError = -418;
-  DB_ReadLastEditTimeError = -419;
-  DB_ReadHeaderCountError = -420;
-  DB_ReadDefaultPositionError = -421;
-  DB_ReadFirstPositionError = -422;
-  DB_ReadLastPositionError = -423;
-  DB_RepCreatePackError = -424;
-  DB_OpenPackError = -425;
-  DB_ClosePackError = -426;
-  DB_ReadFixedStringLError = -431;
-  DB_WriteCurrentPositionError = -427;
-  DB_WriteCurrentLevelError = -428;
-  DB_ReadCurrentPositionError = -429;
-  DB_ReadCurrentLevelError = -430;
-  DB_PathNameError = -440;
-  DB_RepeatCreateItemError = -450;
-  DB_OpenItemError = -451;
-  DB_ItemNameError = -452;
-  DB_RepeatOpenItemError = -453;
-  DB_CloseItemError = -454;
-  DB_ItemStructNotFindDescription = -455;
-  DB_RecursionSearchOver = -456;
-  DB_FileBufferError = -500;
-  DB_CheckIOError = -501;
-  DB_ExceptionError = -502;
+  { * Return codes - indicate success or specific error conditions for each    * }
+  { * operation. Positive values indicate success; negative values indicate    * }
+  { * specific errors.                                                         * }
+  DB_Header_ok = 300; { Header operation succeeded. }
+  DB_Header_SetPosError = -301; { Failed to seek to header position. }
+  DB_Header_WritePosError = -303; { Failed to write position field. }
+  DB_Header_WriteNextPosError = -304; { Failed to write NextHeader field. }
+  DB_Header_WritePrevPosError = -305; { Failed to write PrevHeader field. }
+  DB_Header_WritePubMainPosError = -306; { Failed to write DataPosition field. }
+  DB_Header_WriteIDError = -307; { Failed to write ID field. }
+  DB_Header_WritePositionIDError = -311; { Failed to write PositionID field. }
+  DB_Header_WriteNameError = -308; { Failed to write Name field. }
+  DB_Header_WriteCreateTimeError = -309; { Failed to write CreateTime field. }
+  DB_Header_WriteLastEditTimeError = -310; { Failed to write ModificationTime field. }
+  DB_Header_WriteUserPropertyIDError = -332; { Failed to write UserProperty field. }
+  DB_Header_ReadPosError = -321; { Failed to read position field. }
+  DB_Header_ReadNextPosError = -322; { Failed to read NextHeader field. }
+  DB_Header_ReadPrevPosError = -323; { Failed to read PrevHeader field. }
+  DB_Header_ReadPubMainPosError = -324; { Failed to read DataPosition field. }
+  DB_Header_ReadIDError = -325; { Failed to read ID field. }
+  DB_Header_ReadPositionIDError = -312; { Failed to read PositionID field. }
+  DB_Header_ReadNameError = -326; { Failed to read Name field. }
+  DB_Header_ReadCreateTimeError = -327; { Failed to read CreateTime field. }
+  DB_Header_ReadLastEditTimeError = -328; { Failed to read ModificationTime field. }
+  DB_Header_ReadUserPropertyIDError = -331; { Failed to read UserProperty field. }
+  DB_Header_NotFindHeader = -320; { Requested header was not found. }
+  DB_Item_ok = 200; { Item operation succeeded. }
+  DB_Item_SetPosError = -201; { Failed to seek to item position. }
+  DB_Item_WriteRecDescriptionError = -204; { Failed to write Description field. }
+  DB_Item_WriteRecExterIDError = -205; { Failed to write ExtID field. }
+  DB_Item_WriteFirstBlockPOSError = -206; { Failed to write FirstBlockPOS field. }
+  DB_Item_WriteLastBlockPOSError = -207; { Failed to write LastBlockPOS field. }
+  DB_Item_WriteRecBuffSizeError = -208; { Failed to write Size field. }
+  DB_Item_WriteBlockCountError = -209; { Failed to write BlockCount field. }
+  DB_Item_ReadRecDescriptionError = -214; { Failed to read Description field. }
+  DB_Item_ReadRecExterIDError = -215; { Failed to read ExtID field. }
+  DB_Item_ReadFirstBlockPOSError = -216; { Failed to read FirstBlockPOS field. }
+  DB_Item_ReadLastBlockPOSError = -217; { Failed to read LastBlockPOS field. }
+  DB_Item_ReadRecBuffSizeError = -218; { Failed to read Size field. }
+  DB_Item_ReadBlockCountError = -219; { Failed to read BlockCount field. }
+  DB_Item_WriteItemBlockIDFlagsError = -220; { Failed to write block ID field. }
+  DB_Item_WriteCurrentBlockPOSError = -221; { Failed to write CurrentBlockPOS field. }
+  DB_Item_WriteNextBlockPOSError = -222; { Failed to write NextBlockPOS field. }
+  DB_Item_WritePrevBlockPOSError = -223; { Failed to write PrevBlockPOS field. }
+  DB_Item_WriteDataBlockPOSError = -224; { Failed to write DataPosition field. }
+  DB_Item_WriteDataBuffSizeError = -225; { Failed to write Size field. }
+  DB_Item_ReadItemBlockIDFlagsError = -230; { Failed to read block ID field. }
+  DB_Item_ReadCurrentBlockPOSError = -231; { Failed to read CurrentBlockPOS field. }
+  DB_Item_ReadNextBlockPOSError = -232; { Failed to read NextBlockPOS field. }
+  DB_Item_ReadPrevBlockPOSError = -233; { Failed to read PrevBlockPOS field. }
+  DB_Item_ReadDataBlockPOSError = -234; { Failed to read DataPosition field. }
+  DB_Item_ReadDataBuffSizeError = -235; { Failed to read Size field. }
+  DB_Item_BlockPositionError = -240; { Block position is invalid. }
+  DB_Item_BlockOverrate = -241; { Block read/write exceeds block bounds. }
+  DB_Item_BlockReadError = -242; { Failed to read block data. }
+  DB_Item_BlockWriteError = -243; { Failed to write block data. }
+  DB_Field_ok = 100; { Field operation succeeded. }
+  DB_Field_SetPosError = -101; { Failed to seek to field position. }
+  DB_Field_WriteHeaderFieldPosError = -103; { Failed to write UpFieldPOS field. }
+  DB_Field_WriteDescriptionError = -104; { Failed to write Description field. }
+  DB_Field_WriteCountError = -106; { Failed to write HeaderCount field. }
+  DB_Field_WriteFirstPosError = -107; { Failed to write FirstHeaderPOS field. }
+  DB_Field_WriteLastPosError = -108; { Failed to write LastHeaderPOS field. }
+  DB_Field_ReadHeaderFieldPosError = -110; { Failed to read UpFieldPOS field. }
+  DB_Field_ReadDescriptionError = -111; { Failed to read Description field. }
+  DB_Field_ReadCountError = -112; { Failed to read HeaderCount field. }
+  DB_Field_ReadFirstPosError = -113; { Failed to read FirstHeaderPOS field. }
+  DB_Field_ReadLastPosError = -114; { Failed to read LastHeaderPOS field. }
+  DB_Field_NotInitSearch = -121; { Search structure not initialised. }
+  DB_Field_DeleteHeaderError = -124; { Failed to delete header from field. }
+  DB_ok = 400; { Database operation succeeded. }
+  DB_RepOpenPackError = -401; { Database is already open. }
+  DB_CreatePackError = -402; { Failed to create database file. }
+  DB_WriteReservedDataError = -460; { Failed to write reserved data. }
+  DB_WriteNameError = -403; { Failed to write database name. }
+  DB_WriteDescriptionError = -404; { Failed to write database description. }
+  DB_PositionSeekError = -405; { Failed to seek to database position. }
+  DB_WriteMajorVersionError = -406; { Failed to write major version. }
+  DB_WriteMinorVersionError = -407; { Failed to write minor version. }
+  DB_WriteCreateTimeError = -408; { Failed to write creation time. }
+  DB_WriteLastEditTimeError = -409; { Failed to write modification time. }
+  DB_WriteHeaderCountError = -410; { Failed to write root header count. }
+  DB_WriteDefaultPositionError = -411; { Failed to write default field position. }
+  DB_WriteFirstPositionError = -412; { Failed to write first header position. }
+  DB_WriteLastPositionError = -413; { Failed to write last header position. }
+  DB_WriteFixedStringLError = -462; { Failed to write fixed string length. }
+  DB_ReadReservedDataError = -461; { Failed to read reserved data. }
+  DB_ReadNameError = -414; { Failed to read database name. }
+  DB_ReadDescriptionError = -415; { Failed to read database description. }
+  DB_ReadMajorVersionError = -416; { Failed to read major version. }
+  DB_ReadMinorVersionError = -417; { Failed to read minor version. }
+  DB_ReadCreateTimeError = -418; { Failed to read creation time. }
+  DB_ReadLastEditTimeError = -419; { Failed to read modification time. }
+  DB_ReadHeaderCountError = -420; { Failed to read root header count. }
+  DB_ReadDefaultPositionError = -421; { Failed to read default field position. }
+  DB_ReadFirstPositionError = -422; { Failed to read first header position. }
+  DB_ReadLastPositionError = -423; { Failed to read last header position. }
+  DB_RepCreatePackError = -424; { Database already exists. }
+  DB_OpenPackError = -425; { Failed to open database. }
+  DB_ClosePackError = -426; { Failed to close database. }
+  DB_ReadFixedStringLError = -431; { Failed to read fixed string length. }
+  DB_WriteCurrentPositionError = -427; { Failed to write current field position. }
+  DB_WriteCurrentLevelError = -428; { Failed to write current field level. }
+  DB_ReadCurrentPositionError = -429; { Failed to read current field position. }
+  DB_ReadCurrentLevelError = -430; { Failed to read current field level. }
+  DB_PathNameError = -440; { Invalid path or name. }
+  DB_RepeatCreateItemError = -450; { Item already exists (when overwrite is disabled). }
+  DB_OpenItemError = -451; { Failed to open item. }
+  DB_ItemNameError = -452; { Invalid item name. }
+  DB_RepeatOpenItemError = -453; { Item is already open. }
+  DB_CloseItemError = -454; { Item is not open. }
+  DB_ItemStructNotFindDescription = -455; { Item description not found. }
+  DB_RecursionSearchOver = -456; { Recursion search completed. }
+  DB_FileBufferError = -500; { File buffer operation error. }
+  DB_CheckIOError = -501; { I/O handle check failed. }
+  DB_ExceptionError = -502; { Generic exception occurred. }
 {$ENDREGION 'State Code'}
 
 
 type
+  { * THeader - common header record for all database entries.                 * }
+  { * Every Field and Item has a THeader that stores linking information,      * }
+  { * identification, timestamps, and the entry name.                          * }
   THeader = record
-    CurrentHeader: Int64; // dynamic runtime
-    //
-    NextHeader, PrevHeader, DataPosition: Int64; // store position
-    ID: Byte; // DB_Header_Field_ID, DB_Header_Item_ID
-    PositionID: Byte; // DB_Header_First, DB_Header_Medium, DB_Header_Last, DB_Header_1
-    CreateTime, ModificationTime: Double; // time
-    UserProperty: Cardinal; // external define
-    Name: U_String; // header name
-    //
-    State: Integer; // dynamic runtime
+    CurrentHeader: Int64; { Position of this header in the file. Set by ReadRec. }
+    NextHeader, PrevHeader, DataPosition: Int64; { Next/Prev links and data position. Stored in file. }
+    ID: Byte; { Record type: DB_Header_Field_ID or DB_Header_Item_ID. Stored in file. }
+    PositionID: Byte; { List position: First/Medium/Last/1. Stored in file. }
+    CreateTime, ModificationTime: Double; { Creation and last modification timestamps. Stored in file. }
+    UserProperty: Cardinal; { User-defined property field. Stored in file. }
+    Name: U_String; { Name of the entry (Field name or Item name). Stored in file. }
+    State: Integer; { Operation return code for this header. Set by read/write functions. }
   end;
 
   PHeader = ^THeader;
 
+  { * TItemBlock - a single data block within an Item.                         * }
+  { * Items are stored as a linked list of blocks. Each block holds a portion  * }
+  { * of the Item's total data.                                                * }
   TItemBlock = record
-    ID: Byte; // block ID
-    CurrentBlockPOS, NextBlockPOS, PrevBlockPOS, DataPosition: Int64; // data pos
-    Size: Int64; // block size
-    //
-    State: Integer; // dynamic runtime
+    ID: Byte; { Block type: DB_Item_1, First, Medium, or Last. Stored in file. }
+    CurrentBlockPOS, NextBlockPOS, PrevBlockPOS, DataPosition: Int64; { Position of this block, next/prev links, and actual data. Stored in file. }
+    Size: Int64; { Size of the data in this block. Stored in file. }
+    State: Integer; { Operation return code for this block. Set by read/write functions. }
   end;
 
   PItemBlock = ^TItemBlock;
 
+  { * TItem - represents a file/data entry in the database.                   * }
+  { * Contains the header, description, and block list management fields.     * }
   TItem = record
-    RHeader: THeader; // header
-    Description: U_String; // descript
-    ExtID: Byte; // item external ID
-    FirstBlockPOS, LastBlockPOS: Int64; // item block pos
-    Size: Int64; // size
-    BlockCount: Int64; // block count
-    //
-    CurrentBlockSeekPOS: Int64; // dynamic runtime
-    CurrentFileSeekPOS: Int64; // dynamic runtime
-    CurrentItemBlock: TItemBlock; // dynamic runtime
-    DataModification: Boolean; // dynamic runtime
-    State: Integer; // dynamic runtime
+    RHeader: THeader; { Header for this item. Stored in file. }
+    Description: U_String; { Human-readable description. Stored in file. }
+    ExtID: Byte; { User-defined external ID. Stored in file. }
+    FirstBlockPOS, LastBlockPOS: Int64; { Positions of the first and last data blocks. Stored in file. }
+    Size: Int64; { Total data size across all blocks. Stored in file. }
+    BlockCount: Int64; { Number of blocks in this item. Stored in file. }
+    CurrentBlockSeekPOS: Int64; { Current read/write position within the current block. Set by block operations. }
+    CurrentFileSeekPOS: Int64; { Current read/write position in the file. Set by block operations. }
+    CurrentItemBlock: TItemBlock; { Currently active block. Set by block operations. }
+    DataModification: Boolean; { Indicates if data has been modified. Set by write operations. }
+    State: Integer; { Operation return code. Set by read/write functions. }
   end;
 
   PItem = ^TItem;
 
+  { * TField - represents a directory/field in the database.                   * }
+  { * Fields contain other Fields and Items, forming a hierarchical structure. * }
   TField = record
-    RHeader: THeader; // header
-    UpFieldPOS: Int64; // up level field
-    Description: U_String; // description
-    HeaderCount: Int64; // children
-    FirstHeaderPOS, LastHeaderPOS: Int64; // header pos
-    //
-    State: Integer; // dynamic runtime
+    RHeader: THeader; { Header for this field. Stored in file. }
+    UpFieldPOS: Int64; { Position of the parent field (0 for root). Stored in file. }
+    Description: U_String; { Human-readable description. Stored in file. }
+    HeaderCount: Int64; { Number of child entries (Fields + Items). Stored in file. }
+    FirstHeaderPOS, LastHeaderPOS: Int64; { Positions of first and last child headers. Stored in file. }
+    State: Integer; { Operation return code. Set by read/write functions. }
   end;
 
   PField = ^TField;
 
-  // internal
+  { * TFieldSearch - internal search state for enumerating headers within a   * }
+  { * field. Used by the FindFirst/FindNext family of functions.              * }
   TFieldSearch = record
-    RHeader: THeader;
-    InitFlags: Boolean;
-    Name: U_String;
-    StartPos, OverPOS: Int64;
-    ID: Byte;
-    PositionID: Byte;
-    State: Integer;
+    RHeader: THeader; { Current header during search. Set by search functions. }
+    InitFlags: Boolean; { True if search has been initialised. Set by FindFirst functions. }
+    Name: U_String; { Name pattern being searched for. Set by FindFirst functions. }
+    StartPos, OverPOS: Int64; { Search range boundaries. Set by FindFirst functions. }
+    ID: Byte; { Header ID being searched for. Set by FindFirst functions. }
+    PositionID: Byte; { Position ID of current header. Set by search functions. }
+    State: Integer; { Operation return code. Set by search functions. }
   end;
 
   PObjectDataHandle = ^TObjectDataHandle;
 
-  // backcall declaration
-  TObjectDataErrorProc = procedure(error: U_String; error_code: Integer) of object;
-  TObjectDataHeaderDeleteProc = procedure(fPos: Int64) of object;
-  TObjectDataHeaderWriteBeforeProc = procedure(fPos: Int64; var wVal: THeader; var Done: Boolean) of object;
-  TObjectDataHeaderWriteAfterProc = procedure(fPos: Int64; var wVal: THeader) of object;
-  TObjectDataHeaderReadProc = procedure(fPos: Int64; var rVal: THeader; var Done: Boolean) of object;
-  TObjectDataItemBlockWriteBeforeProc = procedure(fPos: Int64; var wVal: TItemBlock; var Done: Boolean) of object;
-  TObjectDataItemBlockWriteAfterProc = procedure(fPos: Int64; var wVal: TItemBlock) of object;
-  TObjectDataItemBlockReadProc = procedure(fPos: Int64; var rVal: TItemBlock; var Done: Boolean) of object;
-  TObjectDataItemWriteBeforeProc = procedure(fPos: Int64; var wVal: TItem; var Done: Boolean) of object;
-  TObjectDataItemWriteAfterProc = procedure(fPos: Int64; var wVal: TItem) of object;
-  TObjectDataItemReadProc = procedure(fPos: Int64; var rVal: TItem; var Done: Boolean) of object;
-  TObjectDataFieldWriteBeforeProc = procedure(fPos: Int64; var wVal: TField; var Done: Boolean) of object;
-  TObjectDataFieldWriteAfterProc = procedure(fPos: Int64; var wVal: TField) of object;
-  TObjectDataFieldReadProc = procedure(fPos: Int64; var rVal: TField; var Done: Boolean) of object;
-  TObjectDataTMDBWriteBeforeProc = procedure(fPos: Int64; const wVal: PObjectDataHandle; var Done: Boolean) of object;
-  TObjectDataTMDBWriteAfterProc = procedure(fPos: Int64; const wVal: PObjectDataHandle) of object;
-  TObjectDataTMDBReadProc = procedure(fPos: Int64; const rVal: PObjectDataHandle; var Done: Boolean) of object;
+  { * Callback types - event hooks for database operations. * }
+  TObjectDataErrorProc = procedure(error: U_String; error_code: Integer) of object; { Error callback. Set by user. }
+  TObjectDataHeaderDeleteProc = procedure(fPos: Int64) of object; { Called when a header is deleted. Set by user. }
+  TObjectDataHeaderWriteBeforeProc = procedure(fPos: Int64; var wVal: THeader; var Done: Boolean) of object; { Before header write. Set by user. }
+  TObjectDataHeaderWriteAfterProc = procedure(fPos: Int64; var wVal: THeader) of object; { After header write. Set by user. }
+  TObjectDataHeaderReadProc = procedure(fPos: Int64; var rVal: THeader; var Done: Boolean) of object; { Before header read. Set by user. }
+  TObjectDataItemBlockWriteBeforeProc = procedure(fPos: Int64; var wVal: TItemBlock; var Done: Boolean) of object; { Before block write. Set by user. }
+  TObjectDataItemBlockWriteAfterProc = procedure(fPos: Int64; var wVal: TItemBlock) of object; { After block write. Set by user. }
+  TObjectDataItemBlockReadProc = procedure(fPos: Int64; var rVal: TItemBlock; var Done: Boolean) of object; { Before block read. Set by user. }
+  TObjectDataItemWriteBeforeProc = procedure(fPos: Int64; var wVal: TItem; var Done: Boolean) of object; { Before item write. Set by user. }
+  TObjectDataItemWriteAfterProc = procedure(fPos: Int64; var wVal: TItem) of object; { After item write. Set by user. }
+  TObjectDataItemReadProc = procedure(fPos: Int64; var rVal: TItem; var Done: Boolean) of object; { Before item read. Set by user. }
+  TObjectDataFieldWriteBeforeProc = procedure(fPos: Int64; var wVal: TField; var Done: Boolean) of object; { Before field write. Set by user. }
+  TObjectDataFieldWriteAfterProc = procedure(fPos: Int64; var wVal: TField) of object; { After field write. Set by user. }
+  TObjectDataFieldReadProc = procedure(fPos: Int64; var rVal: TField; var Done: Boolean) of object; { Before field read. Set by user. }
+  TObjectDataTMDBWriteBeforeProc = procedure(fPos: Int64; const wVal: PObjectDataHandle; var Done: Boolean) of object; { Before database write. Set by user. }
+  TObjectDataTMDBWriteAfterProc = procedure(fPos: Int64; const wVal: PObjectDataHandle) of object; { After database write. Set by user. }
+  TObjectDataTMDBReadProc = procedure(fPos: Int64; const rVal: PObjectDataHandle; var Done: Boolean) of object; { Before database read. Set by user. }
 
-  TObjectDataHandle_Reserved_Data = array [0 .. DB_ReservedData_Size - 1] of Byte;
+  { * TObjectDataHandle - the main database handle. Contains file I/O state,  * }
+  { * version information, root field management, and all event callbacks.    * }
+  TObjectDataHandle_Reserved_Data = array [0 .. DB_ReservedData_Size - 1] of Byte; { Reserved data area in file header. }
 
   TObjectDataHandle = record
-    IOHnd: TIOHnd; // IO handle
-    ReservedData: TObjectDataHandle_Reserved_Data; // file: reserved struct
-    FixedStringL: Byte; // file: fixed string length
-    MajorVer, MinorVer: SmallInt; // file: version info
-    CreateTime, ModificationTime: Double; // file: time
-    RootHeaderCount: Int64; // file: header counter
-    DefaultFieldPOS, FirstHeaderPOS, LastHeaderPOS: Int64; // file: field struct pos
-    CurrentFieldPOS: Int64; // file: current field pos
-    CurrentFieldLevel: Word; // file: current field level
+    IOHnd: TIOHnd; { Underlying I/O handle for file operations. Set by Create/Open functions. }
+    ReservedData: TObjectDataHandle_Reserved_Data; { Reserved data from file header. Read/written by db_ReadRec/db_WriteRec. }
+    FixedStringL: Byte; { Fixed string length for name/description fields. Read from file header. }
+    MajorVer, MinorVer: SmallInt; { Database format version. Read from file header. }
+    CreateTime, ModificationTime: Double; { Database creation and modification times. Read from file header. }
+    RootHeaderCount: Int64; { Total number of root-level headers. Read from file header. }
+    DefaultFieldPOS, FirstHeaderPOS, LastHeaderPOS: Int64; { Root field positions. Read from file header. }
+    CurrentFieldPOS: Int64; { Current working field position. Read/written by SetCurrentField functions. }
+    CurrentFieldLevel: Word; { Current field nesting level. Read/written by SetCurrentField functions. }
 
-    OverWriteItem: Boolean;
-    AllowSameHeaderName: Boolean;
-    State: Integer;
+    OverWriteItem: Boolean; { If True, overwrite existing items on creation. Default True. Set by user. }
+    AllowSameHeaderName: Boolean; { If True, allow duplicate header names. Default False. Set by user. }
+    State: Integer; { Overall database operation state. Set by all database functions. }
 
-    OnError: TObjectDataErrorProc;
-    OnDeleteHeader: TObjectDataHeaderDeleteProc;
-    OnPrepareWriteHeader: TObjectDataHeaderWriteBeforeProc;
-    OnWriteHeader: TObjectDataHeaderWriteAfterProc;
-    OnReadHeader: TObjectDataHeaderReadProc;
-    OnPrepareWriteItemBlock: TObjectDataItemBlockWriteBeforeProc;
-    OnWriteItemBlock: TObjectDataItemBlockWriteAfterProc;
-    OnReadItemBlock: TObjectDataItemBlockReadProc;
-    OnPrepareWriteItem: TObjectDataItemWriteBeforeProc;
-    OnWriteItem: TObjectDataItemWriteAfterProc;
-    OnReadItem: TObjectDataItemReadProc;
-    OnPrepareOnlyWriteItemRec: TObjectDataItemWriteBeforeProc;
-    OnOnlyWriteItemRec: TObjectDataItemWriteAfterProc;
-    OnOnlyReadItemRec: TObjectDataItemReadProc;
-    OnPrepareWriteField: TObjectDataFieldWriteBeforeProc;
-    OnWriteField: TObjectDataFieldWriteAfterProc;
-    OnReadField: TObjectDataFieldReadProc;
-    OnPrepareOnlyWriteFieldRec: TObjectDataFieldWriteBeforeProc;
-    OnOnlyWriteFieldRec: TObjectDataFieldWriteAfterProc;
-    OnOnlyReadFieldRec: TObjectDataFieldReadProc;
-    OnPrepareWriteTMDB: TObjectDataTMDBWriteBeforeProc;
-    OnWriteTMDB: TObjectDataTMDBWriteAfterProc;
-    OnReadTMDB: TObjectDataTMDBReadProc;
+    OnError: TObjectDataErrorProc; { Error callback. Set by user. }
+    OnDeleteHeader: TObjectDataHeaderDeleteProc; { Header deletion callback. Set by user. }
+    OnPrepareWriteHeader: TObjectDataHeaderWriteBeforeProc; { Pre-write callback for headers. Set by user. }
+    OnWriteHeader: TObjectDataHeaderWriteAfterProc; { Post-write callback for headers. Set by user. }
+    OnReadHeader: TObjectDataHeaderReadProc; { Pre-read callback for headers. Set by user. }
+    OnPrepareWriteItemBlock: TObjectDataItemBlockWriteBeforeProc; { Pre-write callback for item blocks. Set by user. }
+    OnWriteItemBlock: TObjectDataItemBlockWriteAfterProc; { Post-write callback for item blocks. Set by user. }
+    OnReadItemBlock: TObjectDataItemBlockReadProc; { Pre-read callback for item blocks. Set by user. }
+    OnPrepareWriteItem: TObjectDataItemWriteBeforeProc; { Pre-write callback for items. Set by user. }
+    OnWriteItem: TObjectDataItemWriteAfterProc; { Post-write callback for items. Set by user. }
+    OnReadItem: TObjectDataItemReadProc; { Pre-read callback for items. Set by user. }
+    OnPrepareOnlyWriteItemRec: TObjectDataItemWriteBeforeProc; { Pre-write callback for item record only (no header). Set by user. }
+    OnOnlyWriteItemRec: TObjectDataItemWriteAfterProc; { Post-write callback for item record only. Set by user. }
+    OnOnlyReadItemRec: TObjectDataItemReadProc; { Pre-read callback for item record only. Set by user. }
+    OnPrepareWriteField: TObjectDataFieldWriteBeforeProc; { Pre-write callback for fields. Set by user. }
+    OnWriteField: TObjectDataFieldWriteAfterProc; { Post-write callback for fields. Set by user. }
+    OnReadField: TObjectDataFieldReadProc; { Pre-read callback for fields. Set by user. }
+    OnPrepareOnlyWriteFieldRec: TObjectDataFieldWriteBeforeProc; { Pre-write callback for field record only. Set by user. }
+    OnOnlyWriteFieldRec: TObjectDataFieldWriteAfterProc; { Post-write callback for field record only. Set by user. }
+    OnOnlyReadFieldRec: TObjectDataFieldReadProc; { Pre-read callback for field record only. Set by user. }
+    OnPrepareWriteTMDB: TObjectDataTMDBWriteBeforeProc; { Pre-write callback for database header. Set by user. }
+    OnWriteTMDB: TObjectDataTMDBWriteAfterProc; { Post-write callback for database header. Set by user. }
+    OnReadTMDB: TObjectDataTMDBReadProc; { Pre-read callback for database header. Set by user. }
   end;
 
-  // runtime struct
+  { * TItemHandle_ - runtime handle for an open Item.                        * }
+  { * Holds the item data and state for active read/write operations.        * }
   TItemHandle_ = record
-    Item: TItem;
-    Name: U_String;
-    Description: U_String;
-    CreateTime, ModificationTime: Double;
-    ItemExtID: Byte;
-    OpenFlags: Boolean;
+    Item: TItem; { The underlying item record. Set by Create/Open. }
+    Name: U_String; { Item name. Set by Create/Open. }
+    Description: U_String; { Item description. Set by Create/Open. }
+    CreateTime, ModificationTime: Double; { Item timestamps. Set by Create/Open. }
+    ItemExtID: Byte; { External ID for this item. Set by Create/Open. }
+    OpenFlags: Boolean; { True if the item handle is actively open. Set by Create/Open, cleared by Close. }
   end;
 
-  // runtime struct
+  { * TSearchHeader_ - search result for a header enumeration. * }
   TSearchHeader_ = record
-    Name: U_String;
-    ID: Byte;
-    CreateTime, ModificationTime: Double;
-    HeaderPOS: Int64;
-    CompleteCount: Int64;
-    FieldSearch: TFieldSearch;
+    Name: U_String; { Name of the found header. Set by FindFirst/Next. }
+    ID: Byte; { Header ID (Field or Item). Set by FindFirst/Next. }
+    CreateTime, ModificationTime: Double; { Timestamps. Set by FindFirst/Next. }
+    HeaderPOS: Int64; { File position of the header. Set by FindFirst/Next. }
+    CompleteCount: Int64; { Number of items found so far. Set by FindFirst/Next. }
+    FieldSearch: TFieldSearch; { Internal search state. Set by FindFirst/Next. }
   end;
 
-  // runtime struct
+  { * TSearchItem_ - search result for an Item enumeration. * }
   TSearchItem_ = record
-    Name: U_String;
-    Description: U_String;
-    ExtID: Byte;
-    Size: Int64;
-    HeaderPOS: Int64;
-    CompleteCount: Int64;
-    FieldSearch: TFieldSearch;
+    Name: U_String; { Item name. Set by FindFirst/Next. }
+    Description: U_String; { Item description. Set by FindFirst/Next. }
+    ExtID: Byte; { External ID. Set by FindFirst/Next. }
+    Size: Int64; { Total data size. Set by FindFirst/Next. }
+    HeaderPOS: Int64; { File position of the item header. Set by FindFirst/Next. }
+    CompleteCount: Int64; { Number of items found so far. Set by FindFirst/Next. }
+    FieldSearch: TFieldSearch; { Internal search state. Set by FindFirst/Next. }
   end;
 
-  // runtime struct
+  { * TSearchField_ - search result for a Field enumeration. * }
   TSearchField_ = record
-    Name: U_String;
-    Description: U_String;
-    HeaderCount: Int64;
-    HeaderPOS: Int64;
-    CompleteCount: Int64;
-    FieldSearch: TFieldSearch;
+    Name: U_String; { Field name. Set by FindFirst/Next. }
+    Description: U_String; { Field description. Set by FindFirst/Next. }
+    HeaderCount: Int64; { Number of child entries. Set by FindFirst/Next. }
+    HeaderPOS: Int64; { File position of the field header. Set by FindFirst/Next. }
+    CompleteCount: Int64; { Number of fields found so far. Set by FindFirst/Next. }
+    FieldSearch: TFieldSearch; { Internal search state. Set by FindFirst/Next. }
   end;
 
-  // runtime struct
+  { * TRecursionSearch_ - state for recursive traversal of the entire database * }
+  { * tree. Used by db_RecursionSearchFirst/Next.                              * }
   TRecursionSearch_ = record
-    ReturnHeader: THeader;
-    CurrentField: TField;
-    InitPath: U_String;
-    FilterName: U_String;
-    SearchBuffGo: Integer;
-    SearchBuff: array [0 .. DB_Max_Secursion_Level] of TFieldSearch;
+    ReturnHeader: THeader; { Current header found. Set by search functions. }
+    CurrentField: TField; { Current field being traversed. Set by search functions. }
+    InitPath: U_String; { Starting path for recursion. Set by RecursionSearchFirst. }
+    FilterName: U_String; { Filter pattern for names. Set by RecursionSearchFirst. }
+    SearchBuffGo: Integer; { Current depth in the recursion stack. Set by search functions. }
+    SearchBuff: array [0 .. DB_Max_Secursion_Level] of TFieldSearch; { Stack of search states for each recursion level. Set by search functions. }
   end;
 
-  // internal used
-function Get_DB_StringL(var IOHnd: TIOHnd): Integer;
-function Get_DB_HeaderL(var IOHnd: TIOHnd): Integer;
-function Get_DB_ItemL(var IOHnd: TIOHnd): Integer;
-function Get_DB_BlockL(var IOHnd: TIOHnd): Integer;
-function Get_DB_FieldL(var IOHnd: TIOHnd): Integer;
-function Get_DB_L(var IOHnd: TIOHnd): Integer;
+  { * Internal helper functions - calculate record sizes and manage low-level * }
+  { * I/O operations. These are used internally by the library.               * }
+function Get_DB_StringL(var IOHnd: TIOHnd): Integer; { * Returns the fixed string length configured for the I/O handle. * }
+function Get_DB_HeaderL(var IOHnd: TIOHnd): Integer; { * Returns the total size in bytes of a THeader record. * }
+function Get_DB_ItemL(var IOHnd: TIOHnd): Integer; { * Returns the total size in bytes of a TItem record (without its header). * }
+function Get_DB_BlockL(var IOHnd: TIOHnd): Integer; { * Returns the total size in bytes of a TItemBlock record. * }
+function Get_DB_FieldL(var IOHnd: TIOHnd): Integer; { * Returns the total size in bytes of a TField record (without its header). * }
+function Get_DB_L(var IOHnd: TIOHnd): Integer; { * Returns the total size in bytes of the database header. * }
 
-function TranslateReturnCode(const ReturnCode: Integer): U_String;
+{ * Utility functions - error translation, string/reserved data conversion. * }
+function TranslateReturnCode(const ReturnCode: Integer): U_String; { * Translates a numeric return code to a human-readable string. * }
+function Test_Reserved_String(S: U_String): Boolean; { * Tests if a string can fit into the reserved data area. * }
+function String_To_Reserved(S: U_String): TObjectDataHandle_Reserved_Data; { * Converts a Pascal string to the fixed-size reserved data buffer. * }
+function Reserved_To_String(Reserved: TObjectDataHandle_Reserved_Data): U_String; { * Converts the reserved data buffer back to a Pascal string. * }
 
-function Test_Reserved_String(S: U_String): Boolean;
-function String_To_Reserved(S: U_String): TObjectDataHandle_Reserved_Data;
-function Reserved_To_String(Reserved: TObjectDataHandle_Reserved_Data): U_String;
+{ * Initialisation functions - set default values for all record types.    * }
+procedure Init_THeader(var Header_: THeader); { * Initialises a THeader to default values. * }
+procedure Init_TItemBlock(var Block_: TItemBlock); { * Initialises a TItemBlock to default values. * }
+procedure Init_TItem(var Item_: TItem); { * Initialises a TItem to default values. * }
+procedure Init_TField(var Field_: TField); { * Initialises a TField to default values. * }
+procedure Init_TTMDB(var DB_: TObjectDataHandle); overload; { * Initialises a TObjectDataHandle to default values. * }
+procedure Init_TTMDB(var DB_: TObjectDataHandle; const FixedStringL: Byte); overload; { * Initialises a TObjectDataHandle with a custom fixed string length. * }
 
-// internal: init store struct
-procedure Init_THeader(var Header_: THeader); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-procedure Init_TItemBlock(var Block_: TItemBlock); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-procedure Init_TItem(var Item_: TItem); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-procedure Init_TField(var Field_: TField); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-procedure Init_TTMDB(var DB_: TObjectDataHandle); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}overload;
-procedure Init_TTMDB(var DB_: TObjectDataHandle; const FixedStringL: Byte); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}overload;
+{ * Runtime structure initialisation functions. * }
+procedure Init_TFieldSearch(var FieldS_: TFieldSearch); { * Initialises a TFieldSearch state. * }
+procedure Init_TTMDBItemHandle(var ItemHnd_: TItemHandle_); { * Initialises a TItemHandle_. * }
+procedure Init_TTMDBSearchHeader(var SearchHeader_: TSearchHeader_); { * Initialises a TSearchHeader_. * }
+procedure Init_TTMDBSearchItem(var SearchItem_: TSearchItem_); { * Initialises a TSearchItem_. * }
+procedure Init_TTMDBSearchField(var SearchField_: TSearchField_); { * Initialises a TSearchField_. * }
+procedure Init_TTMDBRecursionSearch(var RecursionSearch_: TRecursionSearch_); { * Initialises a TRecursionSearch_ state. * }
 
-// internal: init runtime struct
-procedure Init_TFieldSearch(var FieldS_: TFieldSearch); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-procedure Init_TTMDBItemHandle(var ItemHnd_: TItemHandle_); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-procedure Init_TTMDBSearchHeader(var SearchHeader_: TSearchHeader_); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-procedure Init_TTMDBSearchItem(var SearchItem_: TSearchItem_); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-procedure Init_TTMDBSearchField(var SearchField_: TSearchField_); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-procedure Init_TTMDBRecursionSearch(var RecursionSearch_: TRecursionSearch_); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+{ * Low-level record I/O functions - read/write individual records to/from  * }
+{ * the file at specified positions. All these functions are internal and   * }
+{ * used by the higher-level API.                                           * }
+function dbHeader_WriteRec(const fPos: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean; { * Writes a THeader record at position fPos. * }
+function dbHeader_ReadRec(const fPos: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean; { * Reads a THeader record from position fPos. * }
+function dbHeader_ReadReservedRec(const fPos: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean; { * Reads only the basic fields of a header (not the full structure). * }
+function dbItem_WriteRec(const fPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean; { * Writes a complete TItem record (header + item data) at position fPos. * }
+function dbItem_ReadRec(const fPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean; { * Reads a complete TItem record from position fPos. * }
+function dbField_WriteRec(const fPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean; { * Writes a complete TField record (header + field data) at position fPos. * }
+function dbField_ReadRec(const fPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean; { * Reads a complete TField record from position fPos. * }
+function dbItem_OnlyWriteItemBlockRec(const fPos: Int64; var IOHnd: TIOHnd; var Block_: TItemBlock): Boolean; { * Writes a TItemBlock record only (no header). * }
+function dbItem_OnlyReadItemBlockRec(const fPos: Int64; var IOHnd: TIOHnd; var Block_: TItemBlock): Boolean; { * Reads a TItemBlock record only. * }
+function db_WriteRec(const fPos: Int64; var IOHnd: TIOHnd; var DB_: TObjectDataHandle): Boolean; { * Writes the database header record at position fPos. * }
+function db_ReadRec(const fPos: Int64; var IOHnd: TIOHnd; var DB_: TObjectDataHandle): Boolean; { * Reads the database header record from position fPos. * }
+function dbItem_OnlyWriteItemRec(const fPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean; { * Writes the item record data only (without the header). * }
+function dbItem_OnlyReadItemRec(const fPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean; { * Reads the item record data only (without the header). * }
+function dbField_OnlyWriteFieldRec(const fPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean; { * Writes the field record data only (without the header). * }
+function dbField_OnlyReadFieldRec(const fPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean; { * Reads the field record data only (without the header). * }
 
-// internal: header data struct
-function dbHeader_WriteRec(const fPos: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean;
-function dbHeader_ReadRec(const fPos: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean;
-function dbHeader_ReadReservedRec(const fPos: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean;
+{ * Search and matching functions - internal helpers for finding entries.  * }
+function dbMultipleMatch(const SourStr, DestStr: U_String): Boolean; { * Performs wildcard matching on header names. Uses ZDB_Header_Multiple_* globals. * }
+function dbHeader_FindNext(const Name: U_String; const FirstHeaderPOS, LastHeaderPOS: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean; { * Finds the next header matching a name pattern within a linked list range. * }
+function dbHeader_FindPrev(const Name: U_String; const LastHeaderPOS, FirstHeaderPOS: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean; { * Finds the previous header matching a name pattern within a linked list range. * }
 
-// internal: item data struct, include header
-function dbItem_WriteRec(const fPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean;
-function dbItem_ReadRec(const fPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean;
+{ * Item block management - low-level block operations. * }
+function dbItem_BlockCreate(var IOHnd: TIOHnd; var Item_: TItem): Boolean; { * Creates a new block for an item. * }
+function dbItem_BlockInit(var IOHnd: TIOHnd; var Item_: TItem): Boolean; { * Initialises the block system for an item (reads first block). * }
+function dbItem_BlockReadData(var IOHnd: TIOHnd; var Item_: TItem; var Buff_; const _Size: Int64): Boolean; { * Reads data from the current block position. * }
+function dbItem_BlockAppendWriteData(var IOHnd: TIOHnd; var Item_: TItem; const Buff_; const Size: Int64): Boolean; { * Appends data to the end of the item, creating new blocks as needed. * }
+function dbItem_BlockWriteData(var IOHnd: TIOHnd; var Item_: TItem; const Buff_; const Size: Int64): Boolean; { * Writes data at the current block position. * }
+function dbItem_BlockSeekPOS(var IOHnd: TIOHnd; var Item_: TItem; const Position: Int64): Boolean; { * Seeks to a specific position within the item's data. * }
+function dbItem_BlockGetPOS(var IOHnd: TIOHnd; var Item_: TItem): Int64; { * Returns the current seek position within the item. * }
+function dbItem_BlockSeekStartPOS(var IOHnd: TIOHnd; var Item_: TItem): Boolean; { * Seeks to the start of the item's data. * }
+function dbItem_BlockSeekLastPOS(var IOHnd: TIOHnd; var Item_: TItem): Boolean; { * Seeks to the end of the item's data. * }
 
-// internal: field data struct, include header
-function dbField_WriteRec(const fPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean;
-function dbField_ReadRec(const fPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean;
+{ * Field-level operations - internal functions for field and header        * }
+{ * management within fields.                                               * }
+function dbField_GetPOSField(const fPos: Int64; var IOHnd: TIOHnd): TField; { * Reads a field at a given position. * }
+function dbField_GetFirstHeader(const fPos: Int64; var IOHnd: TIOHnd): THeader; { * Reads the first header in a field. * }
+function dbField_GetLastHeader(const fPos: Int64; var IOHnd: TIOHnd): THeader; { * Reads the last header in a field. * }
+function dbField_OnlyFindFirstName(const Name: U_String; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; { * Finds the first header matching a name pattern in a field. * }
+function dbField_OnlyFindNextName(var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; { * Finds the next header in a search. * }
+function dbField_OnlyFindLastName(const Name: U_String; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; { * Finds the last header matching a name pattern in a field. * }
+function dbField_OnlyFindPrevName(var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; { * Finds the previous header in a search. * }
+function dbField_FindFirst(const Name: U_String; const ID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; { * Finds the first header matching name and ID in a field. * }
+function dbField_FindNext(var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; { * Finds the next header in a search (with ID filtering). * }
+function dbField_FindLast(const Name: U_String; const ID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; { * Finds the last header matching name and ID in a field. * }
+function dbField_FindPrev(var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; { * Finds the previous header in a search (with ID filtering). * }
 
-// internal: item block struct
-function dbItem_OnlyWriteItemBlockRec(const fPos: Int64; var IOHnd: TIOHnd; var Block_: TItemBlock): Boolean;
-function dbItem_OnlyReadItemBlockRec(const fPos: Int64; var IOHnd: TIOHnd; var Block_: TItemBlock): Boolean;
+{ * Item search functions - find items within fields. * }
+function dbField_FindFirstItem(const Name: U_String; const ItemExtID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch; var Item_: TItem): Boolean; overload; { * Finds the first item matching a name pattern and ExtID. * }
+function dbField_FindNextItem(const ItemExtID: Byte; var IOHnd: TIOHnd; var FieldS_: TFieldSearch; var Item_: TItem): Boolean; overload; { * Finds the next item in a search. * }
+function dbField_FindLastItem(const Name: U_String; const ItemExtID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch; var Item_: TItem): Boolean; overload; { * Finds the last item matching a name pattern and ExtID. * }
+function dbField_FindPrevItem(const ItemExtID: Byte; var IOHnd: TIOHnd; var FieldS_: TFieldSearch; var Item_: TItem): Boolean; overload; { * Finds the previous item in a search. * }
+function dbField_FindFirstItem(const Name: U_String; const ItemExtID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; overload; { * Simplified version of FindFirstItem that does not return the Item. * }
+function dbField_FindNextItem(const ItemExtID: Byte; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; overload; { * Simplified version of FindNextItem that does not return the Item. * }
+function dbField_FindLastItem(const Name: U_String; const ItemExtID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; overload; { * Simplified version of FindLastItem that does not return the Item. * }
+function dbField_FindPrevItem(const ItemExtID: Byte; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; overload; { * Simplified version of FindPrevItem that does not return the Item. * }
+function dbField_ExistItem(const Name: U_String; const ItemExtID: Byte; const fPos: Int64; var IOHnd: TIOHnd): Boolean; { * Checks if an item exists in a field. * }
+function dbField_ExistHeader(const Name: U_String; const ID: Byte; const fPos: Int64; var IOHnd: TIOHnd): Boolean; { * Checks if a header (Field or Item) exists in a field. * }
 
-// internal: DB struct
-function db_WriteRec(const fPos: Int64; var IOHnd: TIOHnd; var DB_: TObjectDataHandle): Boolean;
-function db_ReadRec(const fPos: Int64; var IOHnd: TIOHnd; var DB_: TObjectDataHandle): Boolean;
+{ * Header creation/deletion/movement functions. * }
+function dbField_CreateHeader(const Name: U_String; const ID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean; { * Creates a new header in a field. * }
+function dbField_InsertNewHeader(const Name: U_String; const ID: Byte; const FieldPos, InsertHeaderPos: Int64; var IOHnd: TIOHnd; var NewHeader: THeader): Boolean; { * Inserts a new header at a specific position in a field's linked list. * }
+function dbField_DeleteHeader(const HeaderPOS, FieldPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean; { * Deletes a header from a field. * }
+function dbField_MoveHeader(const HeaderPOS: Int64; const SourcerFieldPOS, TargetFieldPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean; { * Moves a header from one field to another. * }
+function dbField_CreateField(const Name: U_String; const fPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean; { * Creates a new Field. * }
+function dbField_InsertNewField(const Name: U_String; const FieldPos, CurrentInsertPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean; { * Inserts a new Field at a specific position. * }
+function dbField_CreateItem(const Name: U_String; const ExterID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean; { * Creates a new Item. * }
+function dbField_InsertNewItem(const Name: U_String; const ExterID: Byte; const FieldPos, CurrentInsertPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean; { * Inserts a new Item at a specific position. * }
+function dbField_CopyItem(var Item_: TItem; var IOHnd: TIOHnd; const DestFieldPos: Int64; var DestIOHnd: TIOHnd): Boolean; { * Copies an Item to a destination field. * }
+function dbField_CopyItemBuffer(var Item_: TItem; var IOHnd: TIOHnd; var DestItem_: TItem; var DestIOHnd: TIOHnd): Boolean; { * Copies an Item's data buffer to another Item. * }
+function dbField_CopyAllTo(const FilterName: U_String; const FieldPos: Int64; var IOHnd: TIOHnd; const DestFieldPos: Int64; var DestIOHnd: TIOHnd): Boolean; { * Copies all items and sub-fields matching a filter from one field to another. * }
 
-// internal: item data struct, no header
-function dbItem_OnlyWriteItemRec(const fPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean;
-function dbItem_OnlyReadItemRec(const fPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean;
+{ * Database API - public interface for database management. * }
+function db_CreateNew(const FileName: U_String; var DB_: TObjectDataHandle): Boolean; { * Creates a new database file on disk. * }
+function db_Open(const FileName: U_String; var DB_: TObjectDataHandle; _OnlyRead: Boolean): Boolean; { * Opens an existing database file. * }
+function db_CreateAsStream(stream: U_Stream; const Name, Description: U_String; var DB_: TObjectDataHandle): Boolean; { * Creates a database from an existing stream. * }
+function db_OpenAsStream(stream: U_Stream; const Name: U_String; var DB_: TObjectDataHandle; _OnlyRead: Boolean): Boolean; { * Opens a database from an existing stream. * }
+function db_ClosePack(var DB_: TObjectDataHandle): Boolean; { * Closes the database and flushes all changes. * }
 
-// internal: field data struct, no header
-function dbField_OnlyWriteFieldRec(const fPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean;
-function dbField_OnlyReadFieldRec(const fPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean;
+{ * Database copy functions - copy data between databases. * }
+function db_CopyFieldTo(const FilterName: U_String; var DB_: TObjectDataHandle; const SourceFieldPos: Int64; var DestTMDB: TObjectDataHandle; const DestFieldPos: Int64): Boolean; { * Copies a filtered set of data from one field to another database. * }
+function db_CopyAllTo(var DB_: TObjectDataHandle; var DestTMDB: TObjectDataHandle): Boolean; { * Copies all data from one database to another. * }
+function db_CopyAllToDestPath(var DB_: TObjectDataHandle; var DestTMDB: TObjectDataHandle; destPath: U_String): Boolean; { * Copies all data to a specific path in the destination database. * }
 
-// internal: string match
-function dbMultipleMatch(const SourStr, DestStr: U_String): Boolean;
+{ * Database update and maintenance functions. * }
+function db_Update(var DB_: TObjectDataHandle): Boolean; { * Flushes and updates the database header. * }
 
-// internal: find header
-function dbHeader_FindNext(const Name: U_String; const FirstHeaderPOS, LastHeaderPOS: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean;
-function dbHeader_FindPrev(const Name: U_String; const LastHeaderPOS, FirstHeaderPOS: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean;
+{ * Name validation. * }
+function db_TestName(const Name: U_String): Boolean; { * Tests if a name is valid (non-empty and contains no path separators). * }
 
-// internal: item block
-function dbItem_BlockCreate(var IOHnd: TIOHnd; var Item_: TItem): Boolean;
-function dbItem_BlockInit(var IOHnd: TIOHnd; var Item_: TItem): Boolean;
-function dbItem_BlockReadData(var IOHnd: TIOHnd; var Item_: TItem; var Buff_; const _Size: Int64): Boolean;
-function dbItem_BlockAppendWriteData(var IOHnd: TIOHnd; var Item_: TItem; const Buff_; const Size: Int64): Boolean;
-function dbItem_BlockWriteData(var IOHnd: TIOHnd; var Item_: TItem; const Buff_; const Size: Int64): Boolean;
-function dbItem_BlockSeekPOS(var IOHnd: TIOHnd; var Item_: TItem; const Position: Int64): Boolean;
-function dbItem_BlockGetPOS(var IOHnd: TIOHnd; var Item_: TItem): Int64;
-function dbItem_BlockSeekStartPOS(var IOHnd: TIOHnd; var Item_: TItem): Boolean;
-function dbItem_BlockSeekLastPOS(var IOHnd: TIOHnd; var Item_: TItem): Boolean;
+{ * Field management API - create, delete, rename, and navigate fields.  * }
+function db_CheckRootField(const Name: U_String; var Field_: TField; var DB_: TObjectDataHandle): Boolean; { * Ensures a root field exists, creating it if necessary. * }
+function db_CreateRootHeader(const Name: U_String; const ID: Byte; var DB_: TObjectDataHandle; var Header_: THeader): Boolean; { * Creates a root-level header (Field or Item). * }
+function db_CreateRootField(const Name, Description: U_String; var DB_: TObjectDataHandle): Boolean; { * Creates a root-level Field. * }
+function db_CreateAndSetRootField(const Name, Description: U_String; var DB_: TObjectDataHandle): Boolean; { * Creates and sets the default root field. * }
+function db_CreateField(const pathName, Description: U_String; var DB_: TObjectDataHandle): Boolean; { * Creates a Field at a given path. * }
+function db_SetFieldName(const pathName, OriginFieldName, NewFieldName, FieldDescription: U_String; var DB_: TObjectDataHandle): Boolean; { * Renames a Field and updates its description. * }
+function db_SetItemName(const pathName, OriginItemName, NewItemName, ItemDescription: U_String; var DB_: TObjectDataHandle): Boolean; { * Renames an Item and updates its description. * }
+function db_DeleteField(const pathName, FilterName: U_String; var DB_: TObjectDataHandle): Boolean; { * Deletes a Field and all its contents. * }
 
-// internal: field and item
-function dbField_GetPOSField(const fPos: Int64; var IOHnd: TIOHnd): TField;
-function dbField_GetFirstHeader(const fPos: Int64; var IOHnd: TIOHnd): THeader;
-function dbField_GetLastHeader(const fPos: Int64; var IOHnd: TIOHnd): THeader;
-function dbField_OnlyFindFirstName(const Name: U_String; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean;
-function dbField_OnlyFindNextName(var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean;
-function dbField_OnlyFindLastName(const Name: U_String; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean;
-function dbField_OnlyFindPrevName(var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean;
-function dbField_FindFirst(const Name: U_String; const ID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean;
-function dbField_FindNext(var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean;
-function dbField_FindLast(const Name: U_String; const ID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean;
-function dbField_FindPrev(var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean;
-function dbField_FindFirstItem(const Name: U_String; const ItemExtID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch; var Item_: TItem): Boolean; overload;
-function dbField_FindNextItem(const ItemExtID: Byte; var IOHnd: TIOHnd; var FieldS_: TFieldSearch; var Item_: TItem): Boolean; overload;
-function dbField_FindLastItem(const Name: U_String; const ItemExtID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch; var Item_: TItem): Boolean; overload;
-function dbField_FindPrevItem(const ItemExtID: Byte; var IOHnd: TIOHnd; var FieldS_: TFieldSearch; var Item_: TItem): Boolean; overload;
-function dbField_FindFirstItem(const Name: U_String; const ItemExtID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; overload;
-function dbField_FindNextItem(const ItemExtID: Byte; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; overload;
-function dbField_FindLastItem(const Name: U_String; const ItemExtID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; overload;
-function dbField_FindPrevItem(const ItemExtID: Byte; var IOHnd: TIOHnd; var FieldS_: TFieldSearch): Boolean; overload;
-function dbField_ExistItem(const Name: U_String; const ItemExtID: Byte; const fPos: Int64; var IOHnd: TIOHnd): Boolean;
-function dbField_ExistHeader(const Name: U_String; const ID: Byte; const fPos: Int64; var IOHnd: TIOHnd): Boolean;
-function dbField_CreateHeader(const Name: U_String; const ID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var Header_: THeader): Boolean;
-function dbField_InsertNewHeader(const Name: U_String; const ID: Byte; const FieldPos, InsertHeaderPos: Int64; var IOHnd: TIOHnd; var NewHeader: THeader): Boolean;
-function dbField_DeleteHeader(const HeaderPOS, FieldPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean;
-function dbField_MoveHeader(const HeaderPOS: Int64; const SourcerFieldPOS, TargetFieldPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean;
-function dbField_CreateField(const Name: U_String; const fPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean;
-function dbField_InsertNewField(const Name: U_String; const FieldPos, CurrentInsertPos: Int64; var IOHnd: TIOHnd; var Field_: TField): Boolean;
-function dbField_CreateItem(const Name: U_String; const ExterID: Byte; const fPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean;
-function dbField_InsertNewItem(const Name: U_String; const ExterID: Byte; const FieldPos, CurrentInsertPos: Int64; var IOHnd: TIOHnd; var Item_: TItem): Boolean;
-function dbField_CopyItem(var Item_: TItem; var IOHnd: TIOHnd; const DestFieldPos: Int64; var DestIOHnd: TIOHnd): Boolean;
-function dbField_CopyItemBuffer(var Item_: TItem; var IOHnd: TIOHnd; var DestItem_: TItem; var DestIOHnd: TIOHnd): Boolean;
-function dbField_CopyAllTo(const FilterName: U_String; const FieldPos: Int64; var IOHnd: TIOHnd; const DestFieldPos: Int64; var DestIOHnd: TIOHnd): Boolean;
+{ * Header (Field/Item) deletion and movement. * }
+function db_DeleteHeader(const pathName, FilterName: U_String; const ID: Byte; var DB_: TObjectDataHandle): Boolean; { * Deletes a header (Field or Item) by path and name. * }
+function db_MoveItem(const SourcerPathName, FilterName: U_String; const TargetPathName: U_String; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean; { * Moves an Item from one path to another. * }
+function db_MoveField(const SourcerPathName, FilterName: U_String; const TargetPathName: U_String; var DB_: TObjectDataHandle): Boolean; { * Moves a Field from one path to another. * }
+function db_MoveHeader(const SourcerPathName, FilterName: U_String; const TargetPathName: U_String; const HeaderID: Byte; var DB_: TObjectDataHandle): Boolean; { * Moves a header (Field or Item) from one path to another. * }
 
-// API: init
-function db_CreateNew(const FileName: U_String; var DB_: TObjectDataHandle): Boolean;
-function db_Open(const FileName: U_String; var DB_: TObjectDataHandle; _OnlyRead: Boolean): Boolean;
-function db_CreateAsStream(stream: U_Stream; const Name, Description: U_String; var DB_: TObjectDataHandle): Boolean;
-function db_OpenAsStream(stream: U_Stream; const Name: U_String; var DB_: TObjectDataHandle; _OnlyRead: Boolean): Boolean;
-function db_ClosePack(var DB_: TObjectDataHandle): Boolean;
+{ * Current field navigation. * }
+function db_SetCurrentRootField(const Name: U_String; var DB_: TObjectDataHandle): Boolean; { * Sets the current working field to a root field by name. * }
+function db_SetCurrentField(const pathName: U_String; var DB_: TObjectDataHandle): Boolean; { * Sets the current working field by full path. * }
 
-// API: copy
-function db_CopyFieldTo(const FilterName: U_String; var DB_: TObjectDataHandle; const SourceFieldPos: Int64; var DestTMDB: TObjectDataHandle; const DestFieldPos: Int64): Boolean;
-function db_CopyAllTo(var DB_: TObjectDataHandle; var DestTMDB: TObjectDataHandle): Boolean;
-function db_CopyAllToDestPath(var DB_: TObjectDataHandle; var DestTMDB: TObjectDataHandle; destPath: U_String): Boolean;
+{ * Field retrieval. * }
+function db_GetRootField(const Name: U_String; var Field_: TField; var DB_: TObjectDataHandle): Boolean; { * Retrieves a root Field by name. * }
+function db_GetField(const pathName: U_String; var Field_: TField; var DB_: TObjectDataHandle): Boolean; { * Retrieves a Field by full path. * }
+function db_GetPath(const FieldPos, RootFieldPos: Int64; var DB_: TObjectDataHandle; var RetPath: U_String): Boolean; { * Returns the full path of a Field given its position. * }
 
-// API: update
-function db_Update(var DB_: TObjectDataHandle): Boolean;
+{ * Easy Item creation and deletion. * }
+function db_NewItem(const pathName, ItemName, ItemDescription: U_String; const ItemExtID: Byte; var Item_: TItem; var DB_: TObjectDataHandle): Boolean; { * Creates a new Item (file) at the specified path. * }
+function db_DeleteItem(const pathName, FilterName: U_String; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean; { * Deletes an Item by path and name. * }
+function db_DeleteItem2(const FieldPos: Int64; const Item_Name: U_String; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean; { * Deletes an Item by field position and name. * }
+function db_GetItem(const pathName, ItemName: U_String; const ItemExtID: Byte; var Item_: TItem; var DB_: TObjectDataHandle): Boolean; { * Retrieves an Item by path and name. * }
 
-// API: test
-function db_TestName(const Name: U_String): Boolean; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+{ * Advanced Item operations - create/open/close/read/write with handles. * }
+function db_ItemCreate(const pathName, ItemName, ItemDescription: U_String; const ItemExtID: Byte; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Creates an Item and returns a handle for I/O operations. * }
+function db_ItemFastCreate(const ItemName, ItemDescription: U_String; const fPos: Int64; const ItemExtID: Byte; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Fast creates an Item directly in a field position (no path traversal). * }
+function db_ItemFastInsertNew(const ItemName, ItemDescription: U_String; const FieldPos, InsertHeaderPos: Int64; const ItemExtID: Byte; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Inserts a new Item at a specific position in a field. * }
+function db_ItemOpen(const pathName, ItemName: U_String; const ItemExtID: Byte; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Opens an existing Item by path and name, returning a handle. * }
+function db_ItemFastOpen(const fPos: Int64; const ItemExtID: Byte; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Fast opens an Item directly by its header position. * }
+function db_ItemClose(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Closes an Item handle, flushing any pending changes. * }
+function db_ItemUpdate(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Updates an Item's metadata (header and description). * }
+function db_ItemBodyReset(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Resets an Item's body data (clears all blocks). * }
+function db_ItemReName(const FieldPos: Int64; const NewItemName, NewItemDescription: U_String; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Renames an Item and updates its description. * }
 
-// API: field
-function db_CheckRootField(const Name: U_String; var Field_: TField; var DB_: TObjectDataHandle): Boolean;
-function db_CreateRootHeader(const Name: U_String; const ID: Byte; var DB_: TObjectDataHandle; var Header_: THeader): Boolean;
-function db_CreateRootField(const Name, Description: U_String; var DB_: TObjectDataHandle): Boolean;
-function db_CreateAndSetRootField(const Name, Description: U_String; var DB_: TObjectDataHandle): Boolean;
-function db_CreateField(const pathName, Description: U_String; var DB_: TObjectDataHandle): Boolean;
-function db_SetFieldName(const pathName, OriginFieldName, NewFieldName, FieldDescription: U_String; var DB_: TObjectDataHandle): Boolean;
-function db_SetItemName(const pathName, OriginItemName, NewItemName, ItemDescription: U_String; var DB_: TObjectDataHandle): Boolean;
-function db_DeleteField(const pathName, FilterName: U_String; var DB_: TObjectDataHandle): Boolean;
+{ * Item I/O operations - read/write data from/to an open Item. * }
+function db_ItemRead(const Size: Int64; var Buff_; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Reads data from the current position in the Item. * }
+function db_ItemWrite(const Size: Int64; const Buff_; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Writes data to the current position in the Item. * }
 
-// API: item header
-function db_DeleteHeader(const pathName, FilterName: U_String; const ID: Byte; var DB_: TObjectDataHandle): Boolean;
-function db_MoveItem(const SourcerPathName, FilterName: U_String; const TargetPathName: U_String; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean;
-function db_MoveField(const SourcerPathName, FilterName: U_String; const TargetPathName: U_String; var DB_: TObjectDataHandle): Boolean;
-function db_MoveHeader(const SourcerPathName, FilterName: U_String; const TargetPathName: U_String; const HeaderID: Byte; var DB_: TObjectDataHandle): Boolean;
+{ * Item position management - seek and size operations. * }
+function db_ItemSeekPos(const fPos: Int64; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Seeks to a specific position within the Item. * }
+function db_ItemSeekStartPos(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Seeks to the beginning of the Item. * }
+function db_ItemSeekLastPos(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean; { * Seeks to the end of the Item. * }
+function db_ItemGetPos(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Int64; { * Returns the current seek position within the Item. * }
+function db_ItemGetSize(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Int64; { * Returns the total size of the Item's data. * }
+function db_AppendItemSize(var ItemHnd_: TItemHandle_; const Size: Int64; var DB_: TObjectDataHandle): Boolean; { * Appends a zero-filled block of the specified size to the Item. * }
 
-// API: set current field
-function db_SetCurrentRootField(const Name: U_String; var DB_: TObjectDataHandle): Boolean;
-function db_SetCurrentField(const pathName: U_String; var DB_: TObjectDataHandle): Boolean;
+{ * Search API - find headers, items, and fields with wildcard support. * }
+function db_ExistsRootField(const Name: U_String; var DB_: TObjectDataHandle): Boolean; { * Checks if a root field exists. * }
+function db_FindFirstHeader(const pathName, FilterName: U_String; const ID: Byte; var SenderSearch: TSearchHeader_; var DB_: TObjectDataHandle): Boolean; { * Finds the first header (Field or Item) matching a filter in a path. * }
+function db_FindNextHeader(var SenderSearch: TSearchHeader_; var DB_: TObjectDataHandle): Boolean; { * Finds the next header in a search. * }
+function db_FindLastHeader(const pathName, FilterName: U_String; const ID: Byte; var SenderSearch: TSearchHeader_; var DB_: TObjectDataHandle): Boolean; { * Finds the last header matching a filter in a path. * }
+function db_FindPrevHeader(var SenderSearch: TSearchHeader_; var DB_: TObjectDataHandle): Boolean; { * Finds the previous header in a search. * }
+function db_FindFirstItem(const pathName, FilterName: U_String; const ItemExtID: Byte; var SenderSearch: TSearchItem_; var DB_: TObjectDataHandle): Boolean; { * Finds the first Item matching a filter in a path. * }
+function db_FindNextItem(var SenderSearch: TSearchItem_; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean; { * Finds the next Item in a search. * }
+function db_FindLastItem(const pathName, FilterName: U_String; const ItemExtID: Byte; var SenderSearch: TSearchItem_; var DB_: TObjectDataHandle): Boolean; { * Finds the last Item matching a filter in a path. * }
+function db_FindPrevItem(var SenderSearch: TSearchItem_; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean; { * Finds the previous Item in a search. * }
+function db_FastFindFirstItem(const FieldPos: Int64; const FilterName: U_String; const ItemExtID: Byte; var SenderSearch: TSearchItem_; var DB_: TObjectDataHandle): Boolean; { * Fast find first Item - searches directly in a field position. * }
+function db_FastFindNextItem(var SenderSearch: TSearchItem_; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean; { * Fast find next Item. * }
+function db_FastFindLastItem(const FieldPos: Int64; const FilterName: U_String; const ItemExtID: Byte; var SenderSearch: TSearchItem_; var DB_: TObjectDataHandle): Boolean; { * Fast find last Item. * }
+function db_FastFindPrevItem(var SenderSearch: TSearchItem_; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean; { * Fast find previous Item. * }
+function db_FindFirstField(const pathName, FilterName: U_String; var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean; { * Finds the first Field matching a filter in a path. * }
+function db_FindNextField(var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean; { * Finds the next Field in a search. * }
+function db_FindLastField(const pathName, FilterName: U_String; var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean; { * Finds the last Field matching a filter in a path. * }
+function db_FindPrevField(var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean; { * Finds the previous Field in a search. * }
+function db_FastFindFirstField(const FieldPos: Int64; const FilterName: U_String; var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean; { * Fast find first Field - searches directly in a field position. * }
+function db_FastFindNextField(var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean; { * Fast find next Field. * }
+function db_FastFindLastField(const FieldPos: Int64; const FilterName: U_String; var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean; { * Fast find last Field. * }
+function db_FastFindPrevField(var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean; { * Fast find previous Field. * }
 
-// API: get field
-function db_GetRootField(const Name: U_String; var Field_: TField; var DB_: TObjectDataHandle): Boolean;
-function db_GetField(const pathName: U_String; var Field_: TField; var DB_: TObjectDataHandle): Boolean;
-function db_GetPath(const FieldPos, RootFieldPos: Int64; var DB_: TObjectDataHandle; var RetPath: U_String): Boolean;
-
-// API: easy item create and delete
-function db_NewItem(const pathName, ItemName, ItemDescription: U_String; const ItemExtID: Byte; var Item_: TItem; var DB_: TObjectDataHandle): Boolean;
-function db_DeleteItem(const pathName, FilterName: U_String; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean;
-function db_DeleteItem2(const FieldPos: Int64; const Item_Name: U_String; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean;
-function db_GetItem(const pathName, ItemName: U_String; const ItemExtID: Byte; var Item_: TItem; var DB_: TObjectDataHandle): Boolean;
-
-// API: item operation
-function db_ItemCreate(const pathName, ItemName, ItemDescription: U_String; const ItemExtID: Byte; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemFastCreate(const ItemName, ItemDescription: U_String; const fPos: Int64; const ItemExtID: Byte; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemFastInsertNew(const ItemName, ItemDescription: U_String; const FieldPos, InsertHeaderPos: Int64; const ItemExtID: Byte; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemOpen(const pathName, ItemName: U_String; const ItemExtID: Byte; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemFastOpen(const fPos: Int64; const ItemExtID: Byte; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemClose(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemUpdate(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemBodyReset(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemReName(const FieldPos: Int64; const NewItemName, NewItemDescription: U_String; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-
-// API: item IO
-function db_ItemRead(const Size: Int64; var Buff_; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemWrite(const Size: Int64; const Buff_; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-
-// API: item data pos
-function db_ItemSeekPos(const fPos: Int64; var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemSeekStartPos(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemSeekLastPos(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Boolean;
-function db_ItemGetPos(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Int64;
-function db_ItemGetSize(var ItemHnd_: TItemHandle_; var DB_: TObjectDataHandle): Int64;
-function db_AppendItemSize(var ItemHnd_: TItemHandle_; const Size: Int64; var DB_: TObjectDataHandle): Boolean;
-
-// API: find header
-function db_ExistsRootField(const Name: U_String; var DB_: TObjectDataHandle): Boolean;
-function db_FindFirstHeader(const pathName, FilterName: U_String; const ID: Byte; var SenderSearch: TSearchHeader_; var DB_: TObjectDataHandle): Boolean;
-function db_FindNextHeader(var SenderSearch: TSearchHeader_; var DB_: TObjectDataHandle): Boolean;
-function db_FindLastHeader(const pathName, FilterName: U_String; const ID: Byte; var SenderSearch: TSearchHeader_; var DB_: TObjectDataHandle): Boolean;
-function db_FindPrevHeader(var SenderSearch: TSearchHeader_; var DB_: TObjectDataHandle): Boolean;
-
-// API: find item
-function db_FindFirstItem(const pathName, FilterName: U_String; const ItemExtID: Byte; var SenderSearch: TSearchItem_; var DB_: TObjectDataHandle): Boolean;
-function db_FindNextItem(var SenderSearch: TSearchItem_; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean;
-function db_FindLastItem(const pathName, FilterName: U_String; const ItemExtID: Byte; var SenderSearch: TSearchItem_; var DB_: TObjectDataHandle): Boolean;
-function db_FindPrevItem(var SenderSearch: TSearchItem_; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean;
-
-// API: fast find item
-function db_FastFindFirstItem(const FieldPos: Int64; const FilterName: U_String; const ItemExtID: Byte; var SenderSearch: TSearchItem_; var DB_: TObjectDataHandle): Boolean;
-function db_FastFindNextItem(var SenderSearch: TSearchItem_; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean;
-function db_FastFindLastItem(const FieldPos: Int64; const FilterName: U_String; const ItemExtID: Byte; var SenderSearch: TSearchItem_; var DB_: TObjectDataHandle): Boolean;
-function db_FastFindPrevItem(var SenderSearch: TSearchItem_; const ItemExtID: Byte; var DB_: TObjectDataHandle): Boolean;
-
-// API: find field
-function db_FindFirstField(const pathName, FilterName: U_String; var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean;
-function db_FindNextField(var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean;
-function db_FindLastField(const pathName, FilterName: U_String; var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean;
-function db_FindPrevField(var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean;
-
-// API: fast find field
-function db_FastFindFirstField(const FieldPos: Int64; const FilterName: U_String; var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean;
-function db_FastFindNextField(var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean;
-function db_FastFindLastField(const FieldPos: Int64; const FilterName: U_String; var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean;
-function db_FastFindPrevField(var SenderSearch: TSearchField_; var DB_: TObjectDataHandle): Boolean;
-
-// API: recursion search
-function db_RecursionSearchFirst(const InitPath, FilterName: U_String; var SenderRecursionSearch: TRecursionSearch_; var DB_: TObjectDataHandle): Boolean;
-function db_RecursionSearchNext(var SenderRecursionSearch: TRecursionSearch_; var DB_: TObjectDataHandle): Boolean;
+{ * Recursive search - traverse the entire database tree. * }
+function db_RecursionSearchFirst(const InitPath, FilterName: U_String; var SenderRecursionSearch: TRecursionSearch_; var DB_: TObjectDataHandle): Boolean; { * Starts a recursive search from a given path, returning the first match. * }
+function db_RecursionSearchNext(var SenderRecursionSearch: TRecursionSearch_; var DB_: TObjectDataHandle): Boolean; { * Continues a recursive search, returning the next match. * }
 
 var
-  ZDB_Header_Multiple_Char__: U_String;
-  ZDB_Header_Multiple_String__: U_String;
-  ZDB_Field_Separator__: U_String;
+  { Global configuration variables for wildcard matching. }
+  ZDB_Header_Multiple_Char__: U_String; { Single-character wildcard, default '?'. Set by user. }
+  ZDB_Header_Multiple_String__: U_String; { Multi-character wildcard, default '*'. Set by user. }
+  ZDB_Field_Separator__: U_String; { Path separator, default '/\'. Set by user. }
 
 implementation
 

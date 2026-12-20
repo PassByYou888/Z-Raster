@@ -1,10 +1,14 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Frame storage, reference lists and edge preparation.
+  Allocates planar frames with FRAME_PADDING_W total padding (FRAME_EDGE_W on
+  each side) and replicates the visible edge into that border, so motion
+  compensation can read outside the image. The manager owns a fixed frame pool;
+  refs are non-owning pointers into that pool. }
 unit ZR.h264.Frame;
 
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
+{$I ZR.h264.Platform.inc}
+{$POINTERMATH ON}
 
 interface
 
@@ -12,7 +16,7 @@ uses
   SysUtils, ZR.h264.Types, ZR.h264.Stats, ZR.h264.Common, ZR.h264.Image_LIB, ZR.h264.Pixel_LIB, ZR.h264.Util, ZR.Core;
 
 const
-  FRAME_PADDING_W = 16;
+  FRAME_PADDING_W = 32;
   FRAME_EDGE_W = FRAME_PADDING_W div 2;
 
 type
@@ -35,6 +39,13 @@ procedure frame_free(var Frame: TFrame);
 procedure frame_img2frame_copy(var Frame: TFrame; const img: TPlanarImage);
 procedure frame_paint_edges(var Frame: TFrame);
 procedure frame_hpel_interpolate(var Frame: TFrame);
+{ Row-range half-pel interpolation for multithreaded decoding. y_from/y_to are
+  half-pel scanline indices in [0, Frame.h + FRAME_PADDING_W); index 0 is the
+  first padded scanline (visible y = -FRAME_EDGE_W).
+  tmp is a caller-owned scratch buffer with at least
+  Frame.w + FRAME_EDGE_W*2 + 10 smallints and is passed pointing at index 2. }
+procedure frame_hpel_interpolate_range(var Frame: TFrame; const y_from, y_to: Int32; tmp: psmallint);
+procedure frame_hpel_paint_edges(var Frame: TFrame);
 
 implementation
 
@@ -156,10 +167,9 @@ begin
   Frame.frame_mem_offset := frame_mem_offset;
   Frame.frame_mem_offset_cr := frame_mem_offset_cr;
 
-  // luma plane
   Frame.mem[0] := fev_malloc(pfsize + pfsize_cr * 2);
   Frame.plane[0] := Frame.mem[0] + frame_mem_offset;
-  // chroma planes
+
   Frame.mem[1] := Frame.mem[0] + pfsize;
   Frame.mem[2] := Frame.mem[1] + pfsize_cr;
   Frame.plane[1] := Frame.mem[1] + frame_mem_offset_cr;
@@ -181,7 +191,6 @@ begin
   Frame.plane_dec[1] := Frame.mem[4] + frame_mem_offset_cr;
   Frame.plane_dec[2] := Frame.mem[5] + frame_mem_offset_cr;
 
-  // 4x4 block offsets
   with Frame do
     begin
       blk_offset[0] := 0;
@@ -210,7 +219,6 @@ begin
       blk_chroma_offset[3] := 4 + 4 * stride_c;
     end;
 
-  // other
   Frame.filter_hv_temp := fev_malloc(padded_width * 2);
   Frame.bs_buf := fev_malloc(Frame.w * Frame.h * 3);
 
@@ -278,7 +286,7 @@ begin
 
       for x := 0 to (Frame.mbw - 1) do
         begin
-          pixel_load_16x16(pix, pfenc, Frame.stride);
+          DSP.pixel_load_16x16(pix, pfenc, Frame.stride);
           vari := DSP.var_16x16(pix);
           inc(pfenc, 16);
           qp := base_qp - QP_RANGE;
@@ -326,7 +334,7 @@ var
 begin
   w := img.width;
   h := img.height;
-  // y
+
   dstride := Frame.stride;
   sstride := img.stride;
   d := Frame.plane[0];
@@ -337,7 +345,7 @@ begin
       inc(s, sstride);
       inc(d, dstride);
     end;
-  // u/v
+
   dstride := Frame.stride_c;
   sstride := img.stride_c;
   for j := 1 to 2 do
@@ -385,74 +393,84 @@ procedure frame_paint_edges(var Frame: TFrame);
 var
   i: int32_t;
 begin
-  plane_paint_edges(Frame.plane_dec[0], Frame.w, Frame.h, Frame.stride, 16);
+  plane_paint_edges(Frame.plane_dec[0], Frame.w, Frame.h, Frame.stride, FRAME_PADDING_W);
   for i := 1 to 2 do
       plane_paint_edges(Frame.plane_dec[i], Frame.w_cr, Frame.h_cr, Frame.stride_c, 8);
+end;
+
+{ The half-pel planes are computed for the 16-pixel interpolation border.
+  Motion vectors can start beyond the picture, so extend the planes to the full
+  32-pixel frame padding by replicating the border samples. At the 16-pixel
+  border every filter tap is already outside the picture in that axis, so the
+  sample is constant along that axis and replication is exact. }
+procedure frame_hpel_paint_edges(var Frame: TFrame);
+var
+  i: int32_t;
+begin
+  for i := 1 to 3 do
+      plane_paint_edges(Frame.luma_mc[i] - FRAME_EDGE_W - FRAME_EDGE_W * Frame.stride,
+        Frame.w + FRAME_PADDING_W, Frame.h + FRAME_PADDING_W, Frame.stride, FRAME_EDGE_W);
 end;
 
 (* ******************************************************************************
   h.264 6tap hpel filter
 *)
-{$IF Defined(WIN64)}
+
+{$IF Defined(H264_X64_SIMD)}
 {$L frame_x64.obj}
 procedure filter_horiz_line_sse2(Src, Dst: pbyte; width: integer); external name 'filter_horiz_line_sse2';
 procedure filter_vert_line_sse2(Src, Dst: pbyte; width, stride: integer; tmp: psmallint); external name 'filter_vert_line_sse2';
 procedure filter_hvtemp_line_sse2(Src: psmallint; Dst: pbyte; width: integer); external name 'filter_hvtemp_line_sse2';
 
-{$POINTERMATH ON}
+procedure frame_hpel_interpolate_range(var Frame: TFrame; const y_from, y_to: Int32; tmp: psmallint);
+var
+  width, stride: integer;
+  Src: pbyte;
+  Dst: array [0 .. 2] of pbyte;
+  y, i: integer;
+  edge_offset: integer;
+begin
+  if y_to <= y_from then
+      Exit;
+  width := Frame.w;
+  stride := Frame.stride;
+  edge_offset := FRAME_EDGE_W + FRAME_EDGE_W * stride;
+  Src := Frame.plane_dec[0] - edge_offset + y_from * stride;
+  for i := 0 to 2 do
+      Dst[i] := Frame.luma_mc[i + 1] - edge_offset + y_from * stride;
 
+  for y := y_from to y_to - 1 do
+    begin
+      filter_horiz_line_sse2(Src, Dst[0], width + FRAME_EDGE_W * 2);
+      // vert: +8 pre dalsie temp hodnoty pre hvtemp filter
+      filter_vert_line_sse2(Src, Dst[1], width + FRAME_EDGE_W * 2 + 8, stride, tmp);
+
+      tmp[-1] := tmp[0];
+      tmp[-2] := tmp[0];
+      filter_hvtemp_line_sse2(tmp, Dst[2], width + FRAME_EDGE_W * 2);
+
+      inc(Src, stride);
+      for i := 0 to 2 do
+          inc(Dst[i], stride);
+    end;
+end;
 
 procedure frame_hpel_interpolate(var Frame: TFrame);
-
-  procedure filter_asm(tmp: psmallint);
-  var
-    width, height: integer;
-    stride: integer;
-    Src: pbyte;
-    Dst: array [0 .. 2] of pbyte;
-    y, i: integer;
-    edge_offset: integer;
-  begin
-    width := Frame.w;
-    height := Frame.h;
-    stride := Frame.stride;
-    edge_offset := FRAME_EDGE_W + FRAME_EDGE_W * stride;
-    Src := Frame.plane_dec[0] - edge_offset;
-    for i := 0 to 2 do
-        Dst[i] := Frame.luma_mc[i + 1] - edge_offset;
-
-    for y := -FRAME_EDGE_W to height - 1 + FRAME_EDGE_W do
-      begin
-        // horiz
-        filter_horiz_line_sse2(Src, Dst[0], width + FRAME_EDGE_W * 2);
-        // vert: +8 pre dalsie temp hodnoty pre hvtemp filter
-        filter_vert_line_sse2(Src, Dst[1], width + FRAME_EDGE_W * 2 + 8, stride, tmp);
-        // h+v
-        tmp[-1] := tmp[0];
-        tmp[-2] := tmp[0];
-        filter_hvtemp_line_sse2(tmp, Dst[2], width + FRAME_EDGE_W * 2);
-        // next
-        inc(Src, stride);
-        for i := 0 to 2 do
-            inc(Dst[i], stride);
-      end;
-  end;
-
 begin
-  filter_asm(Frame.filter_hv_temp + 2)
+  frame_hpel_interpolate_range(Frame, 0, Frame.h + FRAME_PADDING_W, Frame.filter_hv_temp + 2);
+  frame_hpel_paint_edges(Frame);
 end;
 
 {$ELSE}
 
-
-procedure frame_hpel_interpolate(var Frame: TFrame);
+procedure frame_hpel_interpolate_range(var Frame: TFrame; const y_from, y_to: Int32; tmp: psmallint);
 var
   width, height: int32_t;
   stride: int32_t;
-  Src: uint8_p;
-  Dst: array [0 .. 2] of uint8_p;
+  SrcBase, SrcRow: uint8_p;
+  Dst0Row, Dst1Row, Dst2Row: uint8_p;
   Row: array [-2 .. 3] of uint8_p;
-  x, y, i, j: int32_t;
+  x, yp, i, j, yp_from, yp_to: int32_t;
   t: array [-2 .. 3] of int32_t;
   edge_offset: int32_t;
 
@@ -466,34 +484,38 @@ var
   end;
 
 begin
+  if y_to <= y_from then
+      Exit;
   width := Frame.w;
   height := Frame.h;
   stride := Frame.stride;
   edge_offset := FRAME_EDGE_W + FRAME_EDGE_W * stride;
-  Src := Frame.plane_dec[0] - edge_offset;
-  for i := 0 to 2 do
-      Dst[i] := Frame.luma_mc[i + 1] - edge_offset;
+  SrcBase := Frame.plane_dec[0] - edge_offset;
+  yp_from := y_from;
+  yp_to := y_to;
 
-  // horizontal
-  for y := 0 to height - 1 + FRAME_EDGE_W * 2 do
+  // horizontal (and half-pel diagonal horizontal output) rows
+  Dst0Row := Frame.luma_mc[1] - edge_offset + yp_from * stride;
+  for yp := yp_from to yp_to - 1 do
     begin
+      SrcRow := SrcBase + yp * stride;
       for x := 0 to width - 1 + FRAME_EDGE_W * 2 do
         begin
-          i := Src[-2 + x] - 5 * Src[-1 + x] + 20 * Src[0 + x] + 20 * Src[1 + x] - 5 * Src[2 + x] + Src[3 + x] + 16;
+          i := SrcRow[-2 + x] - 5 * SrcRow[-1 + x] + 20 * SrcRow[0 + x] + 20 * SrcRow[1 + x] - 5 * SrcRow[2 + x] + SrcRow[3 + x] + 16;
           if i < 0 then
               i := 0;
-          Dst[0][x] := Clip(i shr 5);
+          Dst0Row[x] := Clip(i shr 5);
         end;
-      inc(Src, stride);
-      inc(Dst[0], stride);
+      inc(Dst0Row, stride);
     end;
 
   // vertical + hv
-  Src := Frame.plane_dec[0] - edge_offset;
   for i := -2 to 3 do
-      Row[i] := Src + i * stride;
+      Row[i] := SrcBase + (yp_from + i) * stride;
 
-  for y := 0 to height - 1 + FRAME_EDGE_W * 2 do
+  Dst1Row := Frame.luma_mc[2] - edge_offset + yp_from * stride;
+  Dst2Row := Frame.luma_mc[3] - edge_offset + yp_from * stride;
+  for yp := yp_from to yp_to - 1 do
     begin
       // fill temps first
       x := -1;
@@ -508,23 +530,30 @@ begin
           // get new vertical intermed
           j := x + 3;
           t[3] := Row[-2, j] - 5 * Row[-1, j] + 20 * Row[0, j] + 20 * Row[1, j] - 5 * Row[2, j] + Row[3, j];
-          // vert
+
           i := t[0] + 16;
           if i < 0 then
               i := 0;
-          Dst[1][y * stride + x] := Clip(i shr 5);
+          Dst1Row[x] := Clip(i shr 5);
           // vert + horiz
           i := t[-2] - 5 * t[-1] + 20 * t[0] + 20 * t[1] - 5 * t[2] + t[3] + 512;
           if i < 0 then
               i := 0;
-          Dst[2][y * stride + x] := Clip(i shr 10);
+          Dst2Row[x] := Clip(i shr 10);
         end;
 
+      inc(Dst1Row, stride);
+      inc(Dst2Row, stride);
       for i := -2 to 3 do
           inc(Row[i], stride);
     end;
 end;
-{$IFEND}
 
+procedure frame_hpel_interpolate(var Frame: TFrame);
+begin
+  frame_hpel_interpolate_range(Frame, 0, Frame.h + FRAME_PADDING_W, nil);
+  frame_hpel_paint_edges(Frame);
+end;
+{$IFEND}
 
 end.

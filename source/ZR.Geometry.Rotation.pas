@@ -1,7 +1,37 @@
-{ ****************************************************************************** }
-{ * geometry Rotation imp                                                      * }
-{ ****************************************************************************** }
-
+{
+  ******************************************************************************
+  * Unit: Z.Geometry.Rotation
+  * Purpose: High-level rotation (Euler angle) manipulation for 3D orientations.
+  *          Provides routines to compute, step, and set pitch, turn (yaw), and
+  *          roll angles from up/direction vectors or rotation matrices.
+  *
+  * Key Features:
+  *  - Decode Euler angles (pitch, turn, roll) from left/up/direction vectors
+  *    or from a 4x4 transformation matrix (DecodeOrderAngle).
+  *  - Compute individual angles: ComputePitch, ComputeTurn, ComputeRoll.
+  *  - Incremental (step) updates: StepPitch, StepTurn, StepRoll ¨C rotate
+  *    orientation by a given angle around local axes (right, up, direction).
+  *  - Absolute (set) updates: SetPitch, SetTurn, SetRoll ¨C force a specific
+  *    Euler angle while preserving the other axes.
+  *  - Matrix normalization (NormalizeMat) and scaling application (MulRMat)
+  *    for orientation matrices.
+  *  - Multiple overloads for TAffineVector, TVector, and TMatrix types.
+  *  - All angles are in degrees (input/output), internally converted to radians.
+  *  - Intended for camera, object, and character orientation control in 3D
+  *    engines (e.g., FPS-style or flight-sim controls).
+  *
+  * Dependencies: Z.Geometry.Low (provides vector/matrix/rotation primitives).
+  *
+  * Remarks:
+  *  - Pitch is rotation around the local right axis, Turn (yaw) around the
+  *    local up axis, and Roll around the local direction axis.
+  *  - The functions assume orthogonal (or orthonormal) up/direction vectors.
+  *  - Step routines apply incremental changes; Set routines use absolute
+  *    targeting.
+  *  - Scaling can be preserved through the ScaleXYZ parameter in matrix
+  *    versions.
+  ******************************************************************************
+}
 unit ZR.Geometry.Rotation;
 
 {$DEFINE FPC_DELPHI_MODE}

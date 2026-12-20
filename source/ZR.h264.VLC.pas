@@ -1,6 +1,7 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ H.264 CAVLC and Exp-Golomb writing.
+  Encodes residual blocks (coeff_token, levels, total_zeros, run_before) and
+  provides UE/SE code writers plus bit-length estimators used by RD cost.
+  vlc_init allocates process-global length tables; vlc_done must release them. }
 unit ZR.h264.VLC;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -10,7 +11,7 @@ unit ZR.h264.VLC;
 interface
 
 uses
-  ZR.h264.Types, ZR.h264.Common, ZR.h264.BitStream, ZR.h264.tables;
+  ZR.Core, ZR.h264.Types, ZR.h264.Common, ZR.h264.BitStream, ZR.h264.tables;
 
 type
   residual_type_t = (RES_LUMA, RES_LUMA_DC, RES_LUMA_AC, RES_DC, RES_AC_U, RES_AC_V);
@@ -88,8 +89,25 @@ begin
 end;
 
 procedure write_ue_code(var bs: TBitStreamWriter; const n: int32_t);
+var
+  v: uint32_t;
+  bits: int32_t;
 begin
-  bs.write(n + 1, ue_code_length_table[n]);
+  if (n >= 0) and (n < VLC_TAB_SIZE) then
+      bs.write(n + 1, ue_code_length_table[n])
+  else
+    begin
+      // Values outside the length table (e.g. first_mb_in_slice of a lower
+      // slice in a large frame: 1080p slice 3 at 4 threads starts at MB 6120,
+      // the table only covers 0..4094) are exp-golomb encoded directly.
+      // ue(v) = (bits-1) zero bits followed by the bits-bit value v = n + 1,
+      // total length 2*bits - 1.
+      v := uint32_t(n) + 1;
+      bits := 1;
+      while (bits < 32) and ((v shr bits) <> 0) do
+          inc(bits);
+      bs.write(v, uint32_t(bits * 2 - 1));
+    end;
 end;
 
 function se_code_len(n: int32_t): int32_t;
@@ -98,8 +116,21 @@ begin
 end;
 
 function ue_code_len(const n: int32_t): int32_t;
+var
+  v: uint32_t;
+  bits: int32_t;
 begin
-  Result := ue_code_length_table[n];
+  if (n >= 0) and (n < VLC_TAB_SIZE) then
+      Result := ue_code_length_table[n]
+  else
+    begin
+      // same direct computation as write_ue_code for values beyond the table
+      v := uint32_t(n) + 1;
+      bits := 1;
+      while (bits < 32) and ((v shr bits) <> 0) do
+          inc(bits);
+      Result := bits * 2 - 1;
+    end;
 end;
 
 procedure zigzag16(const a, b: int16_p);
@@ -243,9 +274,6 @@ begin
     end;
 end;
 
-(*
-  cavlc_encode
-*)
 procedure cavlc_encode(const mb: TMacroblock; const blok: TBlock; const blk_idx: uint8_t; const res: residual_type_t; var bs: TBitStreamWriter);
 var
   i: int32_t;
@@ -259,6 +287,9 @@ var
   suffix_length: uint8_t;
   VLC: vlc_bits_len;
 begin
+  { All residual_type_t values are handled by the branches below; initialize
+    tab defensively so an impossible future enum value is deterministic. }
+  tab := 0;
   t0 := blok.t0;
   t1 := blok.t1;
   t1_signs := blok.t1_signs;
@@ -406,6 +437,8 @@ var
   suffix_length: uint8_t;
   VLC: vlc_bits_len;
 begin
+  { Match cavlc_encode's defensive initialization for the same enum dispatch. }
+  tab := 0;
   Result := 0;
   t0 := blok.t0;
   t1 := blok.t1;
@@ -508,7 +541,6 @@ begin
   Block.nlevel := 0;
   Block.ncoef := ncoef;
 
-  // zigzag16
   if ncoef = 4 then
     begin
       int64_p(@p)^ := int64_p(dct_coefs)^;

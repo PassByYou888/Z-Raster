@@ -1,10 +1,13 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Pixel copy, difference and distortion primitives.
+  Provides 4x4/8x8/16x16 load/save, add/sub/average blocks plus SAD, SSD and
+  SATD metrics used by ME, mode decision and decoder reconstruction.
+  pixel_init() installs the active implementations into the function pointers;
+  call it before any codec path that uses those pointers. }
 unit ZR.h264.Pixel_LIB;
 
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
+{$I ZR.h264.Platform.inc}
 {$POINTERMATH ON}
 
 interface
@@ -12,11 +15,12 @@ interface
 uses
   ZR.h264.Types, ZR.h264.Util, ZR.Core;
 
-procedure pixel_load_4x4(dest, Src: uint8_p; stride: int32_t);
-procedure pixel_save_4x4(Src, dest: uint8_p; stride: int32_t);
 procedure pixel_init;
 
 var
+  pixel_load_4x4: pixmove_func_t;
+  pixel_save_4x4: pixmove_func_t;
+
   sad_16x16: mbcmp_func_t;
   sad_8x8: mbcmp_func_t;
   sad_4x4: mbcmp_func_t;
@@ -38,8 +42,18 @@ var
   pixel_sub_4x4: pixoper_func_t;
 
   pixel_avg_16x16: pixavg_func_t;
+  pixel_avg_8x8: pixavg_func_t;
 
 implementation
+
+{ Only the Win64 x64 build links this COFF object. Delphi resolves each unit's
+  external symbols independently, so every consuming unit names the object
+  before its external declarations. FPC links it once in Z.h264.Util. }
+{$IF Defined(H264_X64_SIMD)}
+{$IFNDEF FPC}
+{$L h264_simd_x64.obj}
+{$ENDIF}
+{$IFEND}
 
 function sad_16x16_pas(pix1, pix2: uint8_p; stride: int32_t): int32_t;
 var
@@ -114,8 +128,8 @@ end;
 function var_16x16_pas(pix: uint8_p): UInt32;
 var
   x, y: int32_t;
-  s: uint16_t; // sum
-  SS: uint32_t; // sum squared
+  s: uint16_t;
+  SS: uint32_t;
 begin
   s := 0;
   SS := 0;
@@ -180,6 +194,12 @@ begin
       inc(Result, Abs(int16_p(@t)[i]));
 end;
 
+{$IF Defined(H264_X64_SIMD)}
+{ External SSE2 entry point. It is referenced by satd_8x8_sse2 only; both are
+  compiled out on non-Win64 targets so the linker never looks for this symbol. }
+function h264_satd_4x4_sse2(pix1, pix2: uint8_p; stride: int32_t): int32_t; external name 'h264_satd_4x4_sse2';
+{$IFEND}
+
 function satd_8x8_pas(pix1, pix2: uint8_p; stride: int32_t): int32_t;
 var
   i: int32_t;
@@ -193,6 +213,19 @@ begin
       inc(pix2, 4 * stride);
     end
 end;
+
+{$IF Defined(H264_X64_SIMD)}
+{ 8x8 SATD is exactly four 4x4 SATDs. The asm core already sums absolute
+  coefficients with SSE2, so this wrapper only performs the four calls and
+  avoids the legacy MMX path entirely. }
+function satd_8x8_sse2(pix1, pix2: uint8_p; stride: int32_t): int32_t;
+begin
+  Result := h264_satd_4x4_sse2(pix1, pix2, stride) +
+            h264_satd_4x4_sse2(pix1 + 4, pix2 + 4, stride) +
+            h264_satd_4x4_sse2(pix1 + 4 * 16, pix2 + 4 * stride, stride) +
+            h264_satd_4x4_sse2(pix1 + 4 * 16 + 4, pix2 + 4 * stride + 4, stride);
+end;
+{$IFEND}
 
 function satd_16x16_pas(pix1, pix2: uint8_p; stride: int32_t): int32_t;
 var
@@ -273,7 +306,7 @@ begin
     end;
 end;
 
-procedure pixel_load_4x4(dest, Src: uint8_p; stride: int32_t);
+procedure pixel_load_4x4_pas(dest, Src: uint8_p; stride: int32_t);
 var
   i: int32_t;
 begin
@@ -309,7 +342,7 @@ begin
     end;
 end;
 
-procedure pixel_save_4x4(Src, dest: uint8_p; stride: int32_t);
+procedure pixel_save_4x4_pas(Src, dest: uint8_p; stride: int32_t);
 var
   i: int32_t;
 begin
@@ -335,7 +368,28 @@ begin
     end;
 end;
 
-{$IF Defined(WIN64)}
+procedure pixel_avg_8x8_pas(src1, src2, dest: uint8_p; stride: int32_t);
+var
+  x, y: int32_t;
+begin
+  for y := 0 to 7 do
+    begin
+      for x := 0 to 7 do
+          dest[x] := (src1[x] + src2[x] + 1) shr 1;
+      inc(src1, stride);
+      inc(src2, stride);
+      inc(dest, 16);
+    end;
+end;
+
+{$IF Defined(H264_X64_SIMD)}
+{ 4x4 load/save use the Win64 leaf ABI: RCX=dest/src, RDX=src/dest, R8=stride.
+  pixel_4x4_x64.obj is assembled from pixel_4x4_x64.s and is shared by encoder
+  and decoder through the same function pointers. }
+{$L pixel_4x4_x64.obj}
+procedure pixel_load_4x4_x64(dest, Src: uint8_p; stride: int32_t); external name 'pixel_load_4x4_x64';
+procedure pixel_save_4x4_x64(Src, dest: uint8_p; stride: int32_t); external name 'pixel_save_4x4_x64';
+
 {$L pixel_x64.obj}
 function sad_16x16_sse2(pix1, pix2: pbyte; stride: integer): integer; external name 'sad_16x16_sse2';
 function sad_8x8_mmx(pix1, pix2: pbyte; stride: integer): integer; external name 'sad_8x8_mmx';
@@ -359,8 +413,13 @@ procedure pixel_save_8x8_sse2(Src, dest: uint8_p; stride: integer); external nam
 procedure pixel_sub_4x4_mmx(pix1, pix2: pbyte; Diff: int16_p); external name 'pixel_sub_4x4_mmx';
 procedure pixel_add_4x4_mmx(pix1, pix2: pbyte; Diff: int16_p); external name 'pixel_add_4x4_mmx';
 procedure pixel_avg_16x16_sse2(src1, src2, dest: uint8_p; stride: integer); external name 'pixel_avg_16x16_sse2';
-{$IFEND}
 
+function h264_sad_4x4_sse2(pix1, pix2: pbyte; stride: integer): integer; external name 'h264_sad_4x4_sse2';
+function h264_sad_8x8_sse2(pix1, pix2: pbyte; stride: integer): integer; external name 'h264_sad_8x8_sse2';
+procedure h264_pixel_add_4x4_sse2(pix1, pix2: pbyte; Diff: int16_p); external name 'h264_pixel_add_4x4_sse2';
+procedure h264_pixel_sub_4x4_sse2(pix1, pix2: pbyte; Diff: int16_p); external name 'h264_pixel_sub_4x4_sse2';
+procedure h264_pixel_avg_8x8_sse2(src1, src2, dest: uint8_p; stride: integer); external name 'h264_pixel_avg_8x8_sse2';
+{$IFEND}
 
 procedure pixel_init;
 begin
@@ -381,32 +440,41 @@ begin
   pixel_load_8x8 := @pixel_load_8x8_pas;
   pixel_save_16x16 := @pixel_save_16x16_pas;
   pixel_save_8x8 := @pixel_save_8x8_pas;
+  pixel_load_4x4 := @pixel_load_4x4_pas;
+  pixel_save_4x4 := @pixel_save_4x4_pas;
   pixel_add_4x4 := @pixel_add_4x4_pas;
   pixel_sub_4x4 := @pixel_sub_4x4_pas;
   pixel_avg_16x16 := @pixel_avg_16x16_pas;
+  pixel_avg_8x8 := @pixel_avg_8x8_pas;
 
-{$IF Defined(WIN64)}
-  sad_16x16 := @sad_16x16_sse2;
-  sad_8x8 := @sad_8x8_mmx;
-  sad_4x4 := @sad_4x4_mmx;
-  ssd_16x16 := @ssd_16x16_sse2;
-  ssd_8x8 := @ssd_8x8_sse2;
+{$IF Defined(H264_X64_SIMD)}
+  if H264_SIMD_PIXEL_ENABLED then
+    begin
+      sad_16x16 := @sad_16x16_sse2;
+      sad_8x8 := @h264_sad_8x8_sse2;
+      sad_4x4 := @h264_sad_4x4_sse2;
+      ssd_16x16 := @ssd_16x16_sse2;
+      ssd_8x8 := @ssd_8x8_sse2;
 
-  satd_4x4 := @satd_4x4_mmx;
-  satd_8x8 := @satd_8x8_mmx;
-  satd_16x16 := @satd_16x16_sse2;
+      satd_4x4 := @h264_satd_4x4_sse2;
+      satd_8x8 := @satd_8x8_sse2;
+      satd_16x16 := @satd_16x16_sse2;
 
-  var_16x16 := @var_16x16_sse2;
+      var_16x16 := @var_16x16_sse2;
 
-  pixel_loadu_16x16 := @pixel_loadu_16x16_sse2;
-  pixel_load_16x16 := @pixel_load_16x16_sse2;
-  pixel_save_16x16 := @pixel_save_16x16_sse2;
-  pixel_load_8x8 := @pixel_load_8x8_sse2;
-  pixel_save_8x8 := @pixel_save_8x8_sse2;
+      pixel_loadu_16x16 := @pixel_loadu_16x16_sse2;
+      pixel_load_16x16 := @pixel_load_16x16_sse2;
+      pixel_save_16x16 := @pixel_save_16x16_sse2;
+      pixel_load_8x8 := @pixel_load_8x8_sse2;
+      pixel_save_8x8 := @pixel_save_8x8_sse2;
+      pixel_load_4x4 := @pixel_load_4x4_x64;
+      pixel_save_4x4 := @pixel_save_4x4_x64;
 
-  pixel_add_4x4 := @pixel_add_4x4_mmx;
-  pixel_sub_4x4 := @pixel_sub_4x4_mmx;
-  pixel_avg_16x16 := @pixel_avg_16x16_sse2;
+      pixel_add_4x4 := @h264_pixel_add_4x4_sse2;
+      pixel_sub_4x4 := @h264_pixel_sub_4x4_sse2;
+      pixel_avg_8x8 := @h264_pixel_avg_8x8_sse2;
+      pixel_avg_16x16 := @pixel_avg_16x16_sse2;
+    end;
 {$IFEND}
 
 end;

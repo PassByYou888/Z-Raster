@@ -1,6 +1,34 @@
-﻿{ ****************************************************************************** }
-{ * Expression sequence                                                        * }
-{ ****************************************************************************** }
+﻿{ ******************************************************************************
+  * Z.Expression.Sequence - Non-Blocking Sequential Expression Execution Engine
+  *
+  * This unit provides the ability to execute a sequence of expressions (code
+  * lines) in a non-blocking, asynchronous manner. It leverages the non-linear
+  * execution capabilities of TOpCode_NonLinear to allow each expression to
+  * pause and resume (e.g., for delays, I/O, or external events) without
+  * blocking the main thread.
+  *
+  * Architecture:
+  *   - TExpression_Sequence: Container and controller for a list of runtime
+  *     instances. It parses source text, checks syntax, runs the sequence,
+  *     and drives progress.
+  *   - TExpression_Sequence_RunTime: Represents a single expression instance.
+  *     It holds the compiled non-linear OpCode, manages its execution state,
+  *     and provides methods to begin, end, or error the operation.
+  *   - TExpression_Sequence_Pool: A pool for managing multiple sequences,
+  *     allowing centralized progress processing.
+  *
+  * Typical Use:
+  *   1. Create a TExpression_Sequence instance.
+  *   2. Call Extract_Code to load the script (text) into the sequence.
+  *   3. Optionally call Check_Syntax to validate.
+  *   4. Call Run to start execution.
+  *   5. In the main loop, call Progress periodically to drive execution.
+  *   6. Use Wait to block until completion (if needed).
+  *
+  * Asynchronous Support: Expressions can contain custom functions that call
+  * Do_Begin (to pause) and later Do_End (to resume), enabling non-blocking
+  * operations like delays, network waits, or user input.
+  ****************************************************************************** }
 unit ZR.Expression.Sequence;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -8,98 +36,182 @@ unit ZR.Expression.Sequence;
 
 interface
 
-uses SysUtils, Variants, Math,
-  ZR.Core, TypInfo, ZR.Parsing, ZR.PascalStrings, ZR.UPascalStrings, ZR.UnicodeMixedLib, ZR.Notify,
-  ZR.Status, ZR.ListEngine, ZR.Expression, ZR.OpCode;
+uses
+  SysUtils, Variants, Math,
+  ZR.Core, TypInfo, ZR.Parsing, ZR.PascalStrings, ZR.UPascalStrings, ZR.UnicodeMixedLib,
+  ZR.Notify, ZR.Status, ZR.ListEngine, ZR.Expression, ZR.OpCode;
 
 type
   TExpression_Sequence = class;
   TExpression_Sequence_RunTime = class;
   TExpression_Sequence_RunTime_Class = class of TExpression_Sequence_RunTime;
 
+  { Event callbacks for sequence lifecycle }
   TOn_Expression_Sequence_Create_RunTime = procedure(Sender: TExpression_Sequence; NewRunTime: TExpression_Sequence_RunTime) of object;
   TOn_Expression_Sequence_Step = procedure(Sender: TExpression_Sequence; Current_Step: TExpression_Sequence_RunTime) of object;
   TOn_Expression_Sequence_Done = procedure(Sender: TExpression_Sequence) of object;
 
+  {
+    TExpression_Sequence manages a list of TExpression_Sequence_RunTime objects
+    that represent sequential expressions. It orchestrates parsing, validation,
+    execution, and progress monitoring.
+  }
   TExpression_Sequence = class(TBig_Object_List<TExpression_Sequence_RunTime>)
   private
-    FDebugMode: Boolean;
-    FRun_Num, FRun_Done_Num: Integer;
-    FFocus: TExpression_Sequence_RunTime;
-    FError: Boolean;
-    FPost___: TThreadPost;
-    FN_Progress: TCadencer_N_Progress_Tool;
-    FSequence_Class: TExpression_Sequence_RunTime_Class;
+    FDebugMode: Boolean; { Enables debug output of executed expressions }
+    FRun_Num, FRun_Done_Num: Integer; { Total runs initiated and completed }
+    FFocus: TExpression_Sequence_RunTime; { Currently executing runtime instance }
+    FError: Boolean; { True if any error occurred during execution }
+    FPost___: TThreadPost; { Thread post dispatcher for main-thread tasks }
+    FN_Progress: TCadencer_N_Progress_Tool; { Timer tool for delayed operations (e.g., Do_End) }
+    FSequence_Class: TExpression_Sequence_RunTime_Class; { Class type used to create runtime instances }
     FOn_Expression_Sequence_Create_RunTime: TOn_Expression_Sequence_Create_RunTime;
     FOn_Expression_Sequence_Step: TOn_Expression_Sequence_Step;
     FOn_Expression_Sequence_Done: TOn_Expression_Sequence_Done;
-    procedure Do_Step; virtual;
+    procedure Do_Step; virtual; { Advances to the next expression after current one finishes }
   public
     property DebugMode: Boolean read FDebugMode write FDebugMode;
     property Sequence_Class: TExpression_Sequence_RunTime_Class read FSequence_Class write FSequence_Class;
     property On_Expression_Sequence_Create_RunTime: TOn_Expression_Sequence_Create_RunTime read FOn_Expression_Sequence_Create_RunTime write FOn_Expression_Sequence_Create_RunTime;
     property On_Expression_Sequence_Step: TOn_Expression_Sequence_Step read FOn_Expression_Sequence_Step write FOn_Expression_Sequence_Step;
     property On_Expression_Sequence_Done: TOn_Expression_Sequence_Done read FOn_Expression_Sequence_Done write FOn_Expression_Sequence_Done;
-    constructor Create;
-    destructor Destroy; override;
-    function Extract_Code(Style: TTextStyle; Code: TCore_Strings): Boolean; overload;
-    function Extract_Code(Style: TTextStyle; Code: U_String): Boolean; overload;
-    function Check_Syntax: Boolean;
-    procedure Run;
     property Run_Num: Integer read FRun_Num;
     property Run_Done_Num: Integer read FRun_Done_Num;
+
+    constructor Create;
+    destructor Destroy; override;
+
+    { Parses source code from a TCore_Strings list (each line is an expression or vector).
+      Returns True if all lines are valid. }
+    function Extract_Code(Style: TTextStyle; Code: TCore_Strings): Boolean; overload;
+
+    { Parses source code from a single U_String (multi-line string).
+      Returns True on success. }
+    function Extract_Code(Style: TTextStyle; Code: U_String): Boolean; overload;
+
+    { Validates the syntax of all parsed expressions without executing them.
+      Returns True if all expressions are syntactically correct. }
+    function Check_Syntax: Boolean;
+
+    { Starts the execution of the sequence. If already running, does nothing. }
+    procedure Run;
+
+    { Blocks the calling thread until the sequence finishes execution. }
     procedure Wait;
+
+    { Returns True if the sequence is currently executing. }
     function Is_Running: Boolean;
+
+    { Returns True if any error occurred during execution. }
     property Is_Error: Boolean read FError;
+
+    { Returns the currently executing runtime instance, or nil if idle. }
     property Focus: TExpression_Sequence_RunTime read FFocus;
+
+    { Called internally when a sequence finishes; outputs debug info if DebugMode. }
     procedure Do_End; virtual;
+
+    { Drives the execution progress of the sequence. Should be called in the main loop.
+      Also processes posted tasks and timer events. }
     procedure Progress; virtual;
+
+    { Provides access to the timer tool for scheduling delayed callbacks. }
     property Post_Progress: TCadencer_N_Progress_Tool read FN_Progress;
     property N_Progress: TCadencer_N_Progress_Tool read FN_Progress;
+
+    { Unit test procedure demonstrating sequence execution with Direct and Delay functions. }
     class procedure Test();
   end;
 
+  {
+    TExpression_Sequence_Pool_ is the base list type for managing multiple
+    TExpression_Sequence instances.
+  }
   TExpression_Sequence_Pool_ = TBig_Object_List<TExpression_Sequence>;
 
+  {
+    TExpression_Sequence_Pool provides a centralized manager for multiple
+    sequences, allowing them all to be progressed with a single call.
+  }
   TExpression_Sequence_Pool = class(TExpression_Sequence_Pool_)
   public
-    procedure Progress;
+    procedure Progress; { Calls Progress on every sequence in the pool }
   end;
 
+  {
+    TExpression_Sequence_RunTime represents a single expression within a sequence.
+    It acts as the runtime context for the OpCode execution, handling the
+    non-linear flow (pause/resume) and interfacing with the owner sequence.
+
+    Each runtime instance can be paused via Do_Begin and resumed via Do_End,
+    enabling asynchronous operations within a single expression.
+  }
   TExpression_Sequence_RunTime = class(TOpCustomRunTime)
   private
-    Queue_Data: TExpression_Sequence.PQueueStruct;
-    NonLinear_Tool: TOpCode_NonLinear;
-    Done: Boolean;
-    Error: Boolean;
+    Queue_Data: TExpression_Sequence.PQueueStruct; { Pointer to this item in the owner's list }
+    NonLinear_Tool: TOpCode_NonLinear; { Non-linear OpCode executor for the expression }
+    Done: Boolean; { True when expression has completed successfully }
+    Error: Boolean; { True when expression ended with an error }
     procedure Do_NonLinear_Done(Sender: TOpCode_NonLinear);
-    procedure Do_Run__;
-    procedure Do_End__;
-    procedure Do_Error__;
+    procedure Do_Run__; { Thread-posted entry point to start execution }
+    procedure Do_End__; { Thread-posted handler for successful completion }
+    procedure Do_Error__; { Thread-posted handler for error completion }
   public
-    Owner: TExpression_Sequence;
-    Line: Integer;
-    Style: TTextStyle;
-    Code_: U_String;
+    Owner: TExpression_Sequence; { The sequence that owns this runtime }
+    Line: Integer; { Source line number (for debugging) }
+    Style: TTextStyle; { Text style (Pascal/C/XML) used for parsing }
+    Code_: U_String; { The expression source code string }
+
     constructor Create(Owner_: TExpression_Sequence); virtual;
     destructor Destroy; override;
+
+    { Override this method to register custom functions or APIs for this runtime.
+      Called during construction. }
     procedure Reg_RunTime; virtual;
+
+    { Starts the execution of the expression. This method is non-blocking;
+      the actual work is performed by the NonLinear_Tool. }
     procedure Do_Run;
+
+    { Pauses execution and enters a waiting state. Must be paired with a later
+      Do_End call to resume. }
     procedure Do_Begin;
+
+    { Resumes execution after a pause, marking the expression as completed successfully. }
     procedure Do_End; overload;
+
+    { Resumes execution and sets the result value. }
     procedure Do_End(Result_: Variant); overload;
+
+    { Alias for Do_End(Result_) }
     procedure Do_End_And_Result(Result_: Variant);
+
+    { Returns True if the expression is currently executing (not yet done). }
     function Running: Boolean;
+
+    { Returns True if the expression is waiting for Do_End to be called. }
     function Is_Wait_End: Boolean;
+
+    { Gets/Sets the result value of the expression. }
     function Get_Code_Result: Variant;
     procedure Set_Code_Result(Value: Variant);
     property Code_Result: Variant read Get_Code_Result write Set_Code_Result;
     property Enb_Result: Variant read Get_Code_Result write Set_Code_Result;
     property Result_: Variant read Get_Code_Result write Set_Code_Result;
+
+    { Signals an error and terminates the expression abnormally. }
     procedure Do_Error;
+
+    { Drives the non-linear execution progress. Should be called periodically. }
     procedure Progress; virtual;
   end;
 
+  {
+    TTest_Expression_Sequence_RunTime is a demonstration subclass that registers
+    two custom functions:
+    - Direct: executes immediately.
+    - Delay: delays for a specified number of seconds before completing.
+  }
   TTest_Expression_Sequence_RunTime = class(TExpression_Sequence_RunTime)
   public
     function OP_Test_Direct_Execute(Sender: TOpCustomRunTime; OP_RT_Data: POpRTData; OP_Code: TOpCode; var OP_Param: TOpParam): Variant;
@@ -246,7 +358,10 @@ begin
           if tmp <> nil then
               DisposeObjectAndNil(tmp)
           else
-              exit(False);
+            begin
+              Result := False;
+              exit;
+            end;
         until not Next;
     end;
 end;

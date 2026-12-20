@@ -1,5 +1,26 @@
-﻿{ ****************************************************************************** }
+{ ****************************************************************************** }
 { * GBK media Data                                                             * }
+{ *                                                                            * }
+{ * Container policy (see Z.NLP.Tables for the typed family):                  * }
+{ *                                                                            * }
+{ * The dictionaries below -- CharDict, PYDict, S2TDict, WordPartDict,         * }
+{ * bigKeyDict, bigWordDict, the emotion and replace tables -- are the          * }
+{ * in memory image of the *.BuildIn databases, and every one of them is a      * }
+{ * published field that other units read directly.  Their types (THashString-  * }
+{ * List, THashTextEngine, THashList) therefore stay as they are: they are the  * }
+{ * serialisation format, not a private detail.  Converting them to the typed  * }
+{ * templates of Z.HashList.Templet would silently change the on disk layout for * }
+{ * every project that already ships a .BuildIn file.                           * }
+{ *                                                                            * }
+{ * Where a typed container does belong is the data a unit derives for itself;  * }
+{ * that is where Z.NLP.* uses TNLP_CountMap / TNLP_WeightMap etc.  (Z.GBKBig  * }
+{ * now offers both a typed and a legacy entry point for exactly this reason.)  * }
+{ *                                                                            * }
+{ * Sizing note: THashList fixes its bucket count at creation and never         * }
+{ * rehashes, so the hashSiz argument of GetGBKHashDict / GetGBKHashStringDict  * }
+{ * must already match the population of the database.  bigWordDict is created   * }
+{ * with 200*10000 buckets for 767,904 words; a table created with the default  * }
+{ * 64 buckets would degrade every lookup into a chain walk.                   * }
 { ****************************************************************************** }
 unit ZR.GBKMediaCenter;
 
@@ -8,7 +29,7 @@ unit ZR.GBKMediaCenter;
 
 interface
 
-uses Classes, ZR.Status, ZR.Core, ZR.PascalStrings, ZR.UPascalStrings,
+uses ZR.Status, ZR.Core, ZR.PascalStrings, ZR.UPascalStrings,
   ZR.MemoryStream, ZR.ListEngine, ZR.TextDataEngine, ZR.UnicodeMixedLib,
   ZR.ZDB.ObjectData_LIB, ZR.ZDB, ZR.ZDB.ItemStream_LIB;
 
@@ -84,9 +105,15 @@ var
 
 implementation
 
-uses Types;
+uses Types, SysUtils;
 
+{$IFDEF FPC}
+// See the note in Z.FastGBK: under FPC the Delphi .RES cannot be embedded by
+// the compiler itself.  The build links a windres COFF object instead
+// (gbk_res.obj), which carries a valid PE resource directory.
+{$ELSE FPC}
 {$RESOURCE GBK.RES}
+{$ENDIF FPC}
 
 
 var
@@ -469,9 +496,6 @@ function GetGBKTextEngineDict(dbEng: TObjectDataManagerOfCache; fn: U_String; ha
 var
   stream: TMS64;
 begin
-{$IFDEF initializationStatus}
-  DoStatusNoLn('Load INI Dict %s', [fn.Text]);
-{$ENDIF initializationStatus}
   stream := TMS64.Create;
   dbEng.ItemReadToStream('/', fn, stream);
   stream.Position := 0;
@@ -479,30 +503,18 @@ begin
   Result := THashTextEngine.Create(hashSiz);
   Result.LoadFromStream(stream);
   disposeObject(stream);
-
-{$IFDEF initializationStatus}
-  DoStatusNoLn(' done.');
-  DoStatusNoLn;
-{$ENDIF initializationStatus}
 end;
 
 function GetGBKHashStringDict(dbEng: TObjectDataManagerOfCache; fn: U_String; hashSiz: NativeInt): THashStringList;
 var
   stream: TMS64;
 begin
-{$IFDEF initializationStatus}
-  DoStatusNoLn('Load Hash Dict %s', [fn.Text]);
-{$ENDIF initializationStatus}
   stream := TMS64.Create;
   dbEng.ItemReadToStream('/', fn, stream);
   stream.Position := 0;
   Result := THashStringList.CustomCreate(hashSiz);
   Result.LoadFromStream(stream);
   disposeObject(stream);
-{$IFDEF initializationStatus}
-  DoStatusNoLn(' done.');
-  DoStatusNoLn;
-{$ENDIF initializationStatus}
 end;
 
 function GetGBKHashDict(dbEng: TObjectDataManagerOfCache; fn: U_String; hashSiz: NativeInt): THashList;
@@ -511,9 +523,6 @@ var
   lst: TListPascalString;
   i: Integer;
 begin
-{$IFDEF initializationStatus}
-  DoStatusNoLn('Load Big Dict %s', [fn.Text]);
-{$ENDIF initializationStatus}
   stream := TMS64.Create;
   dbEng.ItemReadToStream('/', fn, stream);
   stream.Position := 0;
@@ -526,54 +535,255 @@ begin
   for i := 0 to lst.Count - 1 do
       Result.Add(lst[i], nil, True);
   disposeObject(lst);
-{$IFDEF initializationStatus}
-  DoStatusNoLn(' done.');
-  DoStatusNoLn;
-{$ENDIF initializationStatus}
 end;
 
-procedure InitGBKMediaThread(th: TCompute);
+// Where the flat *.BuildIn files live when the exe carries no PE resource.
+// Windows reads the RCDATA payload built by build_res.ps1; every other target
+// has no PE resource at all, so TCore_ResourceStream hands back nothing and the
+// init thread used to die silently -- leaving WaitGBKMediaInit spinning forever.
+// A directory of flat BuildIn files (the same payloads that went into GBK.RES)
+// is the portable substitute.  Candidates are tried in order: $Z_GBK_DIR, then
+// GBK\ beside the exe, then GBK\ under the current directory.
+function GBK_Dict_Dir_(const Root_: SystemString): SystemString;
+var
+  cand, exeDir, cwd: SystemString;
+begin
+  Result := '';
+  cand := GetEnvironmentVariable('Z_GBK_DIR');
+  if (cand <> '') and DirectoryExists(cand) then
+    begin
+      Result := cand;
+      exit;
+    end;
+
+  exeDir := ExtractFileDir(ParamStr(0));
+  cwd := GetCurrentDir;
+  if DirectoryExists(exeDir + PathDelim + 'GBK') then
+      Result := exeDir + PathDelim + 'GBK'
+  else if DirectoryExists(exeDir + PathDelim + 'gbk') then
+      Result := exeDir + PathDelim + 'gbk'
+  else if DirectoryExists(cwd + PathDelim + 'GBK') then
+      Result := cwd + PathDelim + 'GBK'
+  else if DirectoryExists(cwd + PathDelim + 'gbk') then
+      Result := cwd + PathDelim + 'gbk';
+end;
+
+function DictFile_Stream_(const Dir_, fName_: SystemString): TMS64;
+var
+  fn: SystemString;
+begin
+  Result := TMS64.Create;
+  if Dir_ <> '' then
+    begin
+      fn := Dir_ + PathDelim + fName_;
+      if FileExists(fn) then
+          Result.LoadFromFile(fn);
+    end;
+end;
+
+// Rebuild every dictionary from flat BuildIn files.  Returns the number of
+// dictionaries that actually loaded, so a caller can tell "no directory" from
+// "directory present but only some files".
+function LoadGBKDicts_From_Dir_(const Dir_: SystemString): Integer;
+var
+  s: TMS64;
+  lst: TListPascalString;
+  i: Integer;
+begin
+  Result := 0;
+  if Dir_ = '' then
+      exit;
+  if not FileExists(Dir_ + PathDelim + 'CharDict.BuildIn') then
+      exit;
+
+  s := DictFile_Stream_(Dir_, 'CharDict.BuildIn');
+  CharDict := THashStringList.CustomCreate(20000);
+  CharDict.LoadFromStream(s);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'PYDict.BuildIn');
+  PYDict := THashStringList.CustomCreate(20000);
+  PYDict.LoadFromStream(s);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'S2T.BuildIn');
+  S2TDict := THashStringList.CustomCreate(20000);
+  S2TDict.LoadFromStream(s);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'T2HK.BuildIn');
+  T2HKDict := THashStringList.CustomCreate(20000);
+  T2HKDict.LoadFromStream(s);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'T2S.BuildIn');
+  T2SDict := THashStringList.CustomCreate(20000);
+  T2SDict.LoadFromStream(s);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'T2TW.BuildIn');
+  T2TWDict := THashStringList.CustomCreate(20000);
+  T2TWDict.LoadFromStream(s);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'WordPart.BuildIn');
+  WordPartDict := THashTextEngine.Create(50000);
+  WordPartDict.LoadFromStream(s);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'WillVec.BuildIn');
+  WillVecDict := THashTextEngine.Create(5000);
+  WillVecDict.LoadFromStream(s);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'WordVec.BuildIn');
+  WordVecDict := THashTextEngine.Create(5000);
+  WordVecDict.LoadFromStream(s);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'BadEmotion.BuildIn');
+  BadEmotionDict := THashList.CustomCreate(20000);
+  lst := TListPascalString.Create;
+  lst.LoadFromStream(s);
+  for i := 0 to lst.Count - 1 do
+      BadEmotionDict.Add(lst[i], nil, True);
+  disposeObject(lst);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'BadRep.BuildIn');
+  BadRepDict := THashList.CustomCreate(20000);
+  lst := TListPascalString.Create;
+  lst.LoadFromStream(s);
+  for i := 0 to lst.Count - 1 do
+      BadRepDict.Add(lst[i], nil, True);
+  disposeObject(lst);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'GoodEmotion.BuildIn');
+  GoodEmotionDict := THashList.CustomCreate(20000);
+  lst := TListPascalString.Create;
+  lst.LoadFromStream(s);
+  for i := 0 to lst.Count - 1 do
+      GoodEmotionDict.Add(lst[i], nil, True);
+  disposeObject(lst);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'GoodRep.BuildIn');
+  GoodRepDict := THashList.CustomCreate(20000);
+  lst := TListPascalString.Create;
+  lst.LoadFromStream(s);
+  for i := 0 to lst.Count - 1 do
+      GoodRepDict.Add(lst[i], nil, True);
+  disposeObject(lst);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'MiniKey.BuildIn');
+  bigKeyDict := THashStringList.CustomCreate(200 * 10000);
+  bigKeyDict.LoadFromStream(s);
+  disposeObject(s);
+  inc(Result);
+
+  s := DictFile_Stream_(Dir_, 'MiniDict.BuildIn');
+  bigWordDict := THashList.CustomCreate(200 * 10000);
+  lst := TListPascalString.Create;
+  lst.LoadFromStream(s);
+  for i := 0 to lst.Count - 1 do
+      bigWordDict.Add(lst[i], nil, True);
+  disposeObject(lst);
+  disposeObject(s);
+  inc(Result);
+end;
+
+procedure InitGBKMediaThread();
 var
   dbEng: TObjectDataManagerOfCache;
   rs: TCore_ResourceStream;
   tmpStream_: TMS64;
+  dir_: SystemString;
+  loaded: Integer;
 begin
-  rs := TCore_ResourceStream.Create(HInstance, 'GBK', RT_RCDATA);
-  tmpStream_ := TMS64.Create;
-  DecompressStream(rs, tmpStream_);
-  disposeObject(rs);
+  try
+    dir_ := GBK_Dict_Dir_('');
+    rs := nil;
+    tmpStream_ := nil;
+    try
+        rs := TCore_ResourceStream.Create(HInstance, 'GBK', RT_RCDATA);
+        tmpStream_ := TMS64.Create;
+        DecompressStream(rs, tmpStream_);
+    except
+      // No PE resource on this target (linux / freebsd / arm64): fall through
+      // to the flat file directory instead of leaving the waiters hanging.
+      if rs <> nil then
+          disposeObject(rs);
+      if tmpStream_ <> nil then
+          disposeObject(tmpStream_);
+      tmpStream_ := nil;
+    end;
 
-  dbEng := TObjectDataManagerOfCache.CreateAsStream(tmpStream_, '', DBmarshal.ID, True, False, True);
+    if tmpStream_ <> nil then
+      begin
+        disposeObject(rs);
+        dbEng := TObjectDataManagerOfCache.CreateAsStream(tmpStream_, '', DBmarshal.ID, True, False, True);
 
-  // base gbk dict
-  CharDict := GetGBKHashStringDict(dbEng, 'CharDict.BuildIn', 20000);
-  PYDict := GetGBKHashStringDict(dbEng, 'PYDict.BuildIn', 20000);
-  S2TDict := GetGBKHashStringDict(dbEng, 'S2T.BuildIn', 20000);
-  T2HKDict := GetGBKHashStringDict(dbEng, 'T2HK.BuildIn', 20000);
-  T2SDict := GetGBKHashStringDict(dbEng, 'T2S.BuildIn', 20000);
-  T2TWDict := GetGBKHashStringDict(dbEng, 'T2TW.BuildIn', 20000);
+        // base gbk dict
+        CharDict := GetGBKHashStringDict(dbEng, 'CharDict.BuildIn', 20000);
+        PYDict := GetGBKHashStringDict(dbEng, 'PYDict.BuildIn', 20000);
+        S2TDict := GetGBKHashStringDict(dbEng, 'S2T.BuildIn', 20000);
+        T2HKDict := GetGBKHashStringDict(dbEng, 'T2HK.BuildIn', 20000);
+        T2SDict := GetGBKHashStringDict(dbEng, 'T2S.BuildIn', 20000);
+        T2TWDict := GetGBKHashStringDict(dbEng, 'T2TW.BuildIn', 20000);
 
-  // word part dict
-  WordPartDict := GetGBKTextEngineDict(dbEng, 'WordPart.BuildIn', 50000);
+        // word part dict
+        WordPartDict := GetGBKTextEngineDict(dbEng, 'WordPart.BuildIn', 50000);
 
-  // will vec dict
-  WillVecDict := GetGBKTextEngineDict(dbEng, 'WillVec.BuildIn', 5000);
-  WordVecDict := GetGBKTextEngineDict(dbEng, 'WordVec.BuildIn', 5000);
+        // will vec dict
+        WillVecDict := GetGBKTextEngineDict(dbEng, 'WillVec.BuildIn', 5000);
+        WordVecDict := GetGBKTextEngineDict(dbEng, 'WordVec.BuildIn', 5000);
 
-  // emotion and rep dict
-  BadEmotionDict := GetGBKHashDict(dbEng, 'BadEmotion.BuildIn', 20000);
-  BadRepDict := GetGBKHashDict(dbEng, 'BadRep.BuildIn', 20000);
-  GoodEmotionDict := GetGBKHashDict(dbEng, 'GoodEmotion.BuildIn', 20000);
-  GoodRepDict := GetGBKHashDict(dbEng, 'GoodRep.BuildIn', 20000);
+        // emotion and rep dict
+        BadEmotionDict := GetGBKHashDict(dbEng, 'BadEmotion.BuildIn', 20000);
+        BadRepDict := GetGBKHashDict(dbEng, 'BadRep.BuildIn', 20000);
+        GoodEmotionDict := GetGBKHashDict(dbEng, 'GoodEmotion.BuildIn', 20000);
+        GoodRepDict := GetGBKHashDict(dbEng, 'GoodRep.BuildIn', 20000);
 
-  // big key
-  bigKeyDict := GetGBKHashStringDict(dbEng, 'MiniKey.BuildIn', 200 * 10000);
-  // big word
-  bigWordDict := GetGBKHashDict(dbEng, 'MiniDict.BuildIn', 200 * 10000);
+        // big key
+        bigKeyDict := GetGBKHashStringDict(dbEng, 'MiniKey.BuildIn', 200 * 10000);
+        // big word
+        bigWordDict := GetGBKHashDict(dbEng, 'MiniDict.BuildIn', 200 * 10000);
 
-  disposeObject(dbEng);
-
-  GBKMediaInited.V := True;
+        disposeObject(dbEng);
+      end
+    else
+      begin
+        // portable path: flat BuildIn files, no PE resource involved
+        loaded := 0;
+        if dir_ <> '' then
+          try
+              loaded := LoadGBKDicts_From_Dir_(dir_);
+          except
+              loaded := 0;
+          end;
+        if loaded = 0 then
+            DoStatus('GBK dictionaries unavailable (no resource, no %s)', [dir_]);
+      end;
+  finally
+      // Always release the waiters: a dead init thread must never deadlock
+      // WaitGBKMediaInit / GBKIsBusy on any platform.
+      GBKMediaInited.V := True;
+  end;
 end;
 
 procedure FreeGBKMedia;
@@ -602,7 +812,7 @@ initialization
 
 GBKMediaInited := TAtomBool.Create(False);
 GBKProgressInfo := TAtomString.Create('');
-TCompute.RunC(InitGBKMediaThread);
+TCompute.RunC_NP(InitGBKMediaThread);
 
 finalization
 

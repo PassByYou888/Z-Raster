@@ -5,6 +5,7 @@ unit ZR.MemoryRaster;
 
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
+{$POINTERMATH ON}
 
 interface
 
@@ -129,6 +130,59 @@ type
   TDrawMode = (dmOpaque, dmBlend, dmTransparent);
   TCombineMode = (cmBlend, cmMerge);
 
+  { How glyph coverage is reconstructed when a text raster is drawn at a size
+    other than the size the atlas was baked at.
+
+    This is deliberately a SEPARATE switch from the vertex sampler policy in
+    Z.MemoryRaster.Vertex.inc: a triangle texture wants a smooth reconstruction
+    (the eye integrates it over a perspective surface), while small text wants
+    the opposite - thin stems must keep their weight and their edge must stay
+    narrow, because the reader recognises a letter by the shape of its stems,
+    not by the average of its area.
+
+    fsSmooth - legacy path, now opt in.  Reduce the atlas by the nearest power
+               of two that still leaves >= 2 cells per output pixel, then
+               integrate the exact box footprint over those cells.  Correct
+               area average, which is why it looks soft at 28 -> 11 (2.55x).
+               Kept only for callers signed off against that exact output.
+
+    fsCrisp  - measure the coverage of each glyph from the full resolution
+               atlas with ONE kernel (a tent of the exact footprint width,
+               nothing is pre reduced), snap every glyph cell to whole pixels
+               so that the sub pixel phase cannot shimmer from glyph to glyph,
+               and finally widen the coverage curve slightly, because a torn
+               down coverage value is what reads as "grey" at 11 px.
+
+    Both modes only change how the baked atlas is SAMPLED.  No glyph is
+    re-rasterized at run time, so the result is identical on every platform. }
+  TFontSampling = (fsSmooth, fsCrisp);
+
+var
+  { fsCrisp glyph mask cache (see Z.MemoryRaster.Font.inc).
+
+    On by default: for axis aligned text the snapped glyph cell is a pure
+    translation, so its coverage is a property of (character, cell size, sigma)
+    and can be baked once instead of gathered per pixel every frame - worth
+    roughly 1700x on a text heavy page.
+
+    Off runs the per pixel gather again, which is what an A/B of a rendering
+    change needs, and what to reach for if a caller ever draws text in a way
+    the cache cannot reproduce exactly. }
+  FontGlyphMaskCache: Boolean = True;
+
+  { axis aligned one to one projections take a row copy instead of two
+    rasterized triangles; keep the switch so an A/B run can compare both paths
+    in one process, and so the old behaviour is one assignment away }
+  VertexAxisBlitFastPath: Boolean = True;
+
+  { diagnostics for the mask cache: how many cells were served from memory, how
+    many had to be baked, and how many destination pixels the blits touched.
+    Kept as plain counters so a caller can log them from --perf style probes. }
+  FontGlyphMaskHits: Int64 = 0;
+  FontGlyphMaskBakes: Int64 = 0;
+  FontGlyphMaskBlitPixels: Int64 = 0;
+
+type
   TByteZR = array of array of Byte;
   PByteZR = ^TByteZR;
   TWordZR = array of array of Word;
@@ -196,7 +250,7 @@ type
     rsJPEG_YCbCrA_Qualily50, rsJPEG_YCbCr_Qualily50, rsJPEG_Gray_Qualily50, rsJPEG_GrayA_Qualily50,
     rsJPEG_CMYK_Qualily90, rsJPEG_CMYK_Qualily80, rsJPEG_CMYK_Qualily70, rsJPEG_CMYK_Qualily60, rsJPEG_CMYK_Qualily50,
     rsJPEG_YCbCrA_Qualily100, rsJPEG_YCbCr_Qualily100, rsJPEG_Gray_Qualily100, rsJPEG_GrayA_Qualily100, rsJPEG_CMYK_Qualily100,
-    rsGrayscale, rsColor255, rsPNG
+    rsGrayscale, rsColor255, rsPNG, rsWebP
     );
 
   TOnGetZR_Memory = procedure(Sender: TMZR) of object;
@@ -222,11 +276,27 @@ type
   TMR_2DArray = TMR_Matrix;
   TMR_2D_Matrix = class;
 
-  TMR_Pool = TBig_Object_List<TMZR>;
-  TMR_Critical_Pool = TCritical_Big_Object_List<TMZR>;
+  TMR_Pool = class(TBig_Object_List<TMZR>)
+  end;
+
+  TMR_Critical_Pool = class(TCritical_Big_Object_List<TMZR>)
+  end;
+
   TMR_CPool = TMR_Critical_Pool;
 
-  TSerialized_History_Pool = TCritical_ZR_BL<TMZR>;
+  TSerialized_History_Pool = class(TCritical_ZR_BL<TMZR>)
+  end;
+
+  { One cached step of a progressive downsampling chain.
+    Raster is the source raster reduced by 2^LX on X and 2^LY on Y. }
+  TDownsampleLevelItem = record
+    LX, LY: Integer;
+    Raster: TMZR;
+  end;
+
+  TDownsampleLevelArray = array of TDownsampleLevelItem;
+
+  TMRaster_Format = (rfUnknow, rfBMP, rfJpg, rfPNG, rfJLS, rfZLib, rfDeflate, rfBRRC, rfYV12, rfHalfYUV, rfQuartYUV, rfGrapscale, rfColor255, rfColor64k, rfWebP);
 
   TMZR = class(TCore_Object_Intermediate)
   private
@@ -257,6 +327,14 @@ type
     FMasterAlpha: Cardinal;
     FOuterColor: TRColor;
 
+    FLast_Loaded_Format: TMRaster_Format;
+
+    { progressive downsampling (mip chain) cache: FDownsample_Levels holds the
+      reduced copies, FDownsample_Stamp the content signature they were built
+      from (0 = no cache). See Downsample_Level. }
+    FDownsample_Levels: TDownsampleLevelArray;
+    FDownsample_Stamp: Int64;
+
     FUserObject: TCore_Object;
     FUserData: Pointer;
     FUserFloat: Double;
@@ -270,6 +348,9 @@ type
 
     function GetExtra: TPascalString_Hash_Pool;
     function GetVertex: TZRVertex;
+
+    { one axis 2x2 box halving, the building block of Downsample_Level }
+    procedure Downsample_HalveFrom(const Source: TMZR; const AxisX: Boolean);
 
     function GetFont: TFontZR;
     procedure SetFont(f: TFontZR); overload;
@@ -454,7 +535,8 @@ type
     procedure NonlinearZoomLine(const Source, dest: TMZR; const pass: Integer);
     procedure NonlinearZoomFrom(const Source: TMZR; const NewWidth, NewHeight: Integer);
     procedure NonlinearZoom(const NewWidth, NewHeight: Integer);
-    procedure ZoomLine(const Source, dest: TMZR; const pass: Integer);
+    procedure ZoomLine(const Source, dest: TMZR; const pass: Integer;
+      const SigmaX, SigmaY: TGeoFloat);
     procedure ZoomFrom(const Source: TMZR; const NewWidth, NewHeight: Integer); overload;
     procedure ZoomFrom(const Source: TMZR; const f: TGeoFloat); overload;
     procedure Zoom(const NewWidth, NewHeight: Integer);
@@ -515,20 +597,28 @@ type
     function ComputeAreaScaleSpace_NoEdge_Clip(clipArea: TRectV2; SS_width, SS_height: TGeoFloat): TRectV2;
     function ComputeAreaScaleSpace(clipArea: TRectV2; SS_width, SS_height: TGeoFloat): TRectV2; overload;
     function ComputeAreaScaleSpace(clipArea: TRect; SS_width, SS_height: Integer): TRect; overload;
+    // min-loss
     function BuildAreaOffset_MinLoss_ScaleSpace(clipArea: TRectV2; SS_width, SS_height: Integer): TMZR; overload;
     function BuildAreaOffset_MinLoss_ScaleSpace(clipArea: TRect; SS_width, SS_height: Integer): TMZR; overload;
+    function BuildAreaOffset_MinLoss_ScaleSpace(clipArea: TRectV2; SS_width, SS_height: Integer; var Real_Area: TRectV2): TMZR; overload;
+    // area-ss
     function BuildAreaOffsetScaleSpace(clipArea: TRectV2; SS_width, SS_height: Integer): TMZR; overload;
     function BuildAreaOffsetScaleSpace(clipArea: TRect; SS_width, SS_height: Integer): TMZR; overload;
+    // copy
     function BuildAreaCopyAs(clipArea: TRectV2): TMZR; overload;
     function BuildAreaCopyAs(clipArea: TRect): TMZR; overload;
+    // jitter
     function Build_Jitter_Fit_Box_Raster(rand: TMT19937Random; scale_size, scale_pos: TVec2; XY_Offset_Scale_, Rotate_, Scale_: TGeoFloat; Fit_Matrix_Box_: Boolean; output_Size: TVec2; lock_sampler: Boolean; var sampling_box: TV2R4): TMZR; overload;
     function Build_Jitter_Fit_Box_Raster(rand: TMT19937Random; scale_size, scale_pos: TVec2; XY_Offset_Scale_, Rotate_, Scale_: TGeoFloat; Fit_Matrix_Box_: Boolean; output_Size: TVec2; lock_sampler: Boolean): TMZR; overload;
     function Build_Jitter_Fit_Box_Raster(scale_size, scale_pos: TVec2; XY_Offset_Scale_, Rotate_, Scale_: TGeoFloat; Fit_Matrix_Box_: Boolean; output_Size: TVec2; lock_sampler: Boolean; var sampling_box: TV2R4): TMZR; overload;
     function Build_Jitter_Fit_Box_Raster(scale_size, scale_pos: TVec2; XY_Offset_Scale_, Rotate_, Scale_: TGeoFloat; Fit_Matrix_Box_: Boolean; output_Size: TVec2; lock_sampler: Boolean): TMZR; overload;
+    // fit
     function Build_Fit_Box_Raster(scale_size, scale_pos: TVec2; output_Size: TVec2; Fit_Matrix_Box_, lock_sampler: Boolean; var sampling_box: TV2R4): TMZR; overload;
     function Build_Fit_Box_Raster(scale_size, scale_pos: TVec2; output_Size: TVec2; Fit_Matrix_Box_, lock_sampler: Boolean): TMZR; overload;
+    // fast-copy
     function FastAreaCopyAs(X1, Y1, X2, Y2: TGeoInt): TMZR;
     procedure FastAreaCopyFrom(Source: TMZR; DestX, DestY: Integer);
+    // misc
     function ExistsColor(C: TRColor): Boolean;
     function FindFirstColor(C: TRColor): TPoint;
     function FindLastColor(C: TRColor): TPoint;
@@ -543,9 +633,9 @@ type
     procedure Black();
 
     { shape support }
-    procedure Line(X1, Y1, X2, Y2: Integer; Color: TRColor; L: Boolean); virtual; { L = draw closed pixel }
-    procedure LineF(X1, Y1, X2, Y2: TGeoFloat; Color: TRColor; L: Boolean); overload; { L = draw closed pixel }
-    procedure LineF(p1, p2: TVec2; Color: TRColor; L: Boolean); overload; { L = draw closed pixel }
+    procedure Line(X1, Y1, X2, Y2: Integer; Color: TRColor; L: Boolean); virtual;                              { L = draw closed pixel }
+    procedure LineF(X1, Y1, X2, Y2: TGeoFloat; Color: TRColor; L: Boolean); overload;                          { L = draw closed pixel }
+    procedure LineF(p1, p2: TVec2; Color: TRColor; L: Boolean); overload;                                      { L = draw closed pixel }
     procedure LineF(p1, p2: TVec2; Color: TRColor; L: Boolean; LineDist: TGeoFloat; Cross: Boolean); overload; { L = draw closed pixel }
     procedure FillRect(X1, Y1, X2, Y2: Integer; Color: TRColor); overload;
     procedure FillRect(Dstx, Dsty, LineDist: Integer; Color: TRColor); overload;
@@ -597,6 +687,10 @@ type
 
     { rasterization text support }
     function TextSize(Text: SystemString; siz: TGeoFloat): TVec2;
+    { same as TextSize, but the width and height of the ink instead of the cell
+      box; InkTop is the offset from the draw origin down to the first ink line }
+    function TextInkSize(Text: SystemString; siz: TGeoFloat): TVec2; overload;
+    function TextInkSize(Text: SystemString; siz: TGeoFloat; var InkTop: TGeoFloat): TVec2; overload;
     procedure DrawText(Text: SystemString; X, Y: TGeoFloat; RotateVec: TVec2; Angle, Alpha, siz: TGeoFloat; TextColor: TRColor); overload;
     procedure DrawText(Text: SystemString; X, Y: TGeoFloat; siz: TGeoFloat; TextColor: TRColor); overload;
     procedure DrawText(Text: SystemString; X, Y: TGeoFloat; RotateVec: TVec2; Angle, Alpha, siz: TGeoFloat; TextColor: TRColor; var DrawCoordinate: TArrayV2R4); overload;
@@ -622,6 +716,16 @@ type
     procedure ProjectionPolygonTo(const sour_Polygon: TV2L; Dst: TMZR; DestRect: TRectV2; const bilinear_sampling: Boolean; const Alpha: TGeoFloat); overload;
     procedure ProjectionPolygonTo(const sour_Polygon: T2DPolygonGraph; Dst: TMZR; DestRect: TRectV2; const bilinear_sampling: Boolean; const Alpha: TGeoFloat); overload;
 
+    { Progressive downsampling: when a projection covers more than one source
+      texel per destination pixel, sampling a single 2x2 bilinear footprint
+      skips source texels and loses detail.  Downsample_Level returns the source
+      reduced by 2^LX / 2^LY through repeated 2x2 box averaging (level 0 = the
+      raster itself); the chain is cached and content validated.
+      Downsample_Invalidate drops the cache, for callers that mutate pixels
+      without going through DoChange. }
+    function Downsample_Level(const LX, LY: Integer): TMZR;
+    procedure Downsample_Invalidate;
+    function Downsample_Stamp: Int64;
     { blend draw }
     procedure Draw(Src: TMZR); overload;
     procedure Draw(Dstx, Dsty: Integer; Src: TMZR); overload;
@@ -645,66 +749,73 @@ type
     function BuildHistogram(MorphPix_: TMorphologyPixel; Height_: Integer; hColor: TRColor): TMZR;
 
     { load stream format }
+    class function Get_Raster_Format(stream: TCore_Stream): TMRaster_Format; virtual;
     class function CanLoadStream(stream: TCore_Stream): Boolean; virtual;
     procedure LoadFromBmpStream(stream: TCore_Stream);
     procedure LoadFromStream(stream: TCore_Stream); virtual;
 
     { save stream format }
     procedure SaveToStream(stream: TCore_Stream; ZRSave_: TZRSaveFormat); overload; { selected format }
-    procedure SaveToStream(stream: TCore_Stream); overload; virtual; { published,32bit bitmap }
-    procedure SaveToBmp32Stream(stream: TCore_Stream); { published,32bit bitmap,include alpha }
-    procedure SaveToBmp24Stream(stream: TCore_Stream); { published,24bit bitmap,no alpha }
-    procedure SaveToZLibCompressStream(stream: TCore_Stream); { custom,32bit include alpha }
-    procedure SaveToDeflateCompressStream(stream: TCore_Stream); { custom,32bit include alpha }
-    procedure SaveToBRRCCompressStream(stream: TCore_Stream); { custom,32bit include alpha }
-    procedure SaveToJpegLS1Stream(stream: TCore_Stream); { published,jls8bit }
-    procedure SaveToJpegLS3Stream(stream: TCore_Stream); { published,jls24bit }
-    procedure SaveToYV12Stream(stream: TCore_Stream); { custom,no alpha }
-    procedure SaveToFastYV12Stream(stream: TCore_Stream); { custom,no alpha }
-    procedure SaveToHalfYUVStream(stream: TCore_Stream); { custom,no alpha }
-    procedure SaveToFastHalfYUVStream(stream: TCore_Stream); { custom,no alpha }
-    procedure SaveToQuartYUVStream(stream: TCore_Stream); { custom,no alpha }
-    procedure SaveToFastQuartYUVStream(stream: TCore_Stream); { custom,no alpha }
-    procedure SaveToJpegYCbCrAStream(stream: TCore_Stream; Quality: TJpegQuality); { custom,32bit YCbCrA }
-    procedure SaveToJpegYCbCrStream(stream: TCore_Stream; Quality: TJpegQuality); { published,24bit YCbCr }
-    procedure SaveToJpegCMYKStream(stream: TCore_Stream; Quality: TJpegQuality); { custom,24bit CMYK }
-    procedure SaveToJpegGrayStream(stream: TCore_Stream; Quality: TJpegQuality); { published,8bit grayscale }
-    procedure SaveToJpegGrayAStream(stream: TCore_Stream; Quality: TJpegQuality); { custom,16bit grayscale+alpha }
-    procedure SaveToGrayscaleStream(stream: TCore_Stream); { custom grayscale,no alpha }
-    procedure SaveToColor255Stream(stream: TCore_Stream); { custom color 255,no alpha }
-    procedure SaveToColor65535Stream(stream: TCore_Stream); { custom color 65535,no alpha }
+    procedure SaveToStream(stream: TCore_Stream); overload; virtual;                        { published,32bit bitmap }
+    procedure SaveToBmp32Stream(stream: TCore_Stream);                                      { published,32bit bitmap,include alpha }
+    procedure SaveToBmp24Stream(stream: TCore_Stream);                                      { published,24bit bitmap,no alpha }
+    procedure SaveToZLibCompressStream(stream: TCore_Stream);                               { custom,32bit include alpha }
+    procedure SaveToDeflateCompressStream(stream: TCore_Stream);                            { custom,32bit include alpha }
+    procedure SaveToBRRCCompressStream(stream: TCore_Stream);                               { custom,32bit include alpha }
+    procedure SaveToJpegLS1Stream(stream: TCore_Stream);                                    { published,jls8bit }
+    procedure SaveToJpegLS3Stream(stream: TCore_Stream);                                    { published,jls24bit }
+    procedure SaveToYV12Stream(stream: TCore_Stream);                                       { custom,no alpha }
+    procedure SaveToFastYV12Stream(stream: TCore_Stream);                                   { custom,no alpha }
+    procedure SaveToHalfYUVStream(stream: TCore_Stream);                                    { custom,no alpha }
+    procedure SaveToFastHalfYUVStream(stream: TCore_Stream);                                { custom,no alpha }
+    procedure SaveToQuartYUVStream(stream: TCore_Stream);                                   { custom,no alpha }
+    procedure SaveToFastQuartYUVStream(stream: TCore_Stream);                               { custom,no alpha }
+    procedure SaveToJpegYCbCrAStream(stream: TCore_Stream; Quality: TJpegQuality);          { custom,32bit YCbCrA }
+    procedure SaveToJpegYCbCrStream(stream: TCore_Stream; Quality: TJpegQuality);           { published,24bit YCbCr }
+    procedure SaveToJpegCMYKStream(stream: TCore_Stream; Quality: TJpegQuality);            { custom,24bit CMYK }
+    procedure SaveToJpegGrayStream(stream: TCore_Stream; Quality: TJpegQuality);            { published,8bit grayscale }
+    procedure SaveToJpegGrayAStream(stream: TCore_Stream; Quality: TJpegQuality);           { custom,16bit grayscale+alpha }
+    procedure SaveToGrayscaleStream(stream: TCore_Stream);                                  { custom grayscale,no alpha }
+    procedure SaveToColor255Stream(stream: TCore_Stream);                                   { custom color 255,no alpha }
+    procedure SaveToColor65535Stream(stream: TCore_Stream);                                 { custom color 65535,no alpha }
     { png support }
-    procedure SaveToPNGStream(stream: TCore_Stream); { published, Portable Network Graphic, automated detect and save as gray,rgb24,rgba32 format }
+    procedure SaveToPNGStream(stream: TCore_Stream); { published, Portable Network Graphic, rgba32 format }
+    procedure SaveToPNG24Stream(stream: TCore_Stream); { published, Portable Network Graphic, rgb24 format }
+    { webp support }
+    procedure SaveToWebPStream(stream: TCore_Stream); { published, lossless WebP, alpha kept when present }
+    procedure SaveToWebPLossyStream(stream: TCore_Stream; const Quality: Integer); { published, lossy VP8, 0..100, alpha kept }
 
     { load file format }
     class function CanLoadFile(fn: SystemString): Boolean;
     procedure LoadFromFile(fn: SystemString); virtual;
 
     { save file format }
-    procedure SaveToBmp32File(fn: SystemString); { published,32bit bitmap,include alpha }
-    procedure SaveToBmp24File(fn: SystemString); { published,24bit bitmap,no alpha }
-    procedure SaveToFile(fn: SystemString); { save format from ext name .jpg .jpeg .png .bmp .yv12 .jls .hyuv .qyuv .zlib_bmp .deflate_bmp .BRRC_bmp .gray .grayscale .255 .256 .64K }
-    procedure SaveToZLibCompressFile(fn: SystemString); { custom,32bit include alpha }
-    procedure SaveToDeflateCompressFile(fn: SystemString); { custom,32bit include alpha }
-    procedure SaveToBRRCCompressFile(fn: SystemString); { custom,32bit include alpha }
-    procedure SaveToJpegLS1File(fn: SystemString); { published,jls8bit }
-    procedure SaveToJpegLS3File(fn: SystemString); { published,jls24bit }
-    procedure SaveToYV12File(fn: SystemString); { custom,no alpha }
-    procedure SaveToFastYV12File(fn: SystemString); { custom,no alpha }
-    procedure SaveToHalfYUVFile(fn: SystemString); { custom,no alpha }
-    procedure SaveToFastHalfYUVFile(fn: SystemString); { custom,no alpha }
-    procedure SaveToQuartYUVFile(fn: SystemString); { custom,no alpha }
-    procedure SaveToFastQuartYUVFile(fn: SystemString); { custom,no alpha }
+    procedure SaveToBmp32File(fn: SystemString);                             { published,32bit bitmap,include alpha }
+    procedure SaveToBmp24File(fn: SystemString);                             { published,24bit bitmap,no alpha }
+    procedure SaveToFile(fn: SystemString);                                  { save format from ext name .jpg .jpeg .png .bmp .yv12 .jls .hyuv .qyuv .zlib_bmp .deflate_bmp .BRRC_bmp .gray .grayscale .255 .256 .64K }
+    procedure SaveToZLibCompressFile(fn: SystemString);                      { custom,32bit include alpha }
+    procedure SaveToDeflateCompressFile(fn: SystemString);                   { custom,32bit include alpha }
+    procedure SaveToBRRCCompressFile(fn: SystemString);                      { custom,32bit include alpha }
+    procedure SaveToJpegLS1File(fn: SystemString);                           { published,jls8bit }
+    procedure SaveToJpegLS3File(fn: SystemString);                           { published,jls24bit }
+    procedure SaveToYV12File(fn: SystemString);                              { custom,no alpha }
+    procedure SaveToFastYV12File(fn: SystemString);                          { custom,no alpha }
+    procedure SaveToHalfYUVFile(fn: SystemString);                           { custom,no alpha }
+    procedure SaveToFastHalfYUVFile(fn: SystemString);                       { custom,no alpha }
+    procedure SaveToQuartYUVFile(fn: SystemString);                          { custom,no alpha }
+    procedure SaveToFastQuartYUVFile(fn: SystemString);                      { custom,no alpha }
     procedure SaveToJpegYCbCrAFile(fn: SystemString; Quality: TJpegQuality); { custom,32bit YCbCrA }
-    procedure SaveToJpegYCbCrFile(fn: SystemString; Quality: TJpegQuality); { published,24bit YCbCr }
-    procedure SaveToJpegCMYKFile(fn: SystemString; Quality: TJpegQuality); { custom,24bit CMYK }
-    procedure SaveToJpegGrayFile(fn: SystemString; Quality: TJpegQuality); { published,8bit grayscale }
-    procedure SaveToJpegGrayAFile(fn: SystemString; Quality: TJpegQuality); { custom,8bit grayscale + 8bit alpha }
-    procedure SaveToGrayscaleFile(fn: SystemString); { custom grapscale,no alpha }
-    procedure SaveToColor255File(fn: SystemString); { custom color 255,no alpha }
-    procedure SaveToColor65535File(fn: SystemString); { custom color 65535,no alpha }
-    { published, Portable Network Graphic, automated detect and save as gray,rgb24,rgba32 format }
-    procedure SaveToPNGFile(fn: SystemString);
+    procedure SaveToJpegYCbCrFile(fn: SystemString; Quality: TJpegQuality);  { published,24bit YCbCr }
+    procedure SaveToJpegCMYKFile(fn: SystemString; Quality: TJpegQuality);   { custom,24bit CMYK }
+    procedure SaveToJpegGrayFile(fn: SystemString; Quality: TJpegQuality);   { published,8bit grayscale }
+    procedure SaveToJpegGrayAFile(fn: SystemString; Quality: TJpegQuality);  { custom,8bit grayscale + 8bit alpha }
+    procedure SaveToGrayscaleFile(fn: SystemString);                         { custom grapscale,no alpha }
+    procedure SaveToColor255File(fn: SystemString);                          { custom color 255,no alpha }
+    procedure SaveToColor65535File(fn: SystemString);                        { custom color 65535,no alpha }
+    procedure SaveToPNGFile(fn: SystemString); { published, Portable Network Graphic, rgba32 format }
+    procedure SaveToPNG24File(fn: SystemString); { published, Portable Network Graphic, rgba24 format }
+    procedure SaveToWebPFile(fn: SystemString); { published, lossless WebP }
+    procedure SaveToWebPLossyFile(fn: SystemString; const Quality: Integer); { published, lossy WebP }
 
     { Rasterization pixel }
     property Pixel[const X, Y: Integer]: TRColor read GetPixel write SetPixel; default;
@@ -758,9 +869,7 @@ type
     property Extra: TPascalString_Hash_Pool read GetExtra;
   end;
 
-  TMR_List___ = TGenericsList<TMZR>;
-
-  TMR_List = class(TMR_List___)
+  TMR_List = class(TGenericsList<TMZR>)
   private
     FCritical: TCritical;
   public
@@ -783,9 +892,7 @@ type
 
   TMemoryZRList = TMR_List;
 
-  TMR_List_Hash_Pool___ = TString_Big_Hash_Pair_Pool<TMR_List>;
-
-  TMR_List_Hash_Pool = class(TMR_List_Hash_Pool___)
+  TMR_List_Hash_Pool = class(TString_Big_Hash_Pair_Pool<TMR_List>)
   public
     AutoFreeZR: Boolean;
     constructor Create; overload;
@@ -795,9 +902,7 @@ type
     procedure GetNameList(L_: TPascalStringList);
   end;
 
-  TMR_2D_Matrix___ = TGenericsList<TMR_List>;
-
-  TMR_2D_Matrix = class(TMR_2D_Matrix___)
+  TMR_2D_Matrix = class(TGenericsList<TMR_List>)
   private
     FCritical: TCritical;
   public
@@ -820,9 +925,7 @@ type
   TZR2DMatrix = TMR_2D_Matrix;
   TMemoryZR2DMatrix = TMR_2D_Matrix;
 
-  TByteZRList_Decl = TGenericsList<TByteZR>;
-
-  TByteZRList = class(TByteZRList_Decl)
+  TByteZRList = class(TGenericsList<TByteZR>)
   public
     procedure SaveToStream(stream: TCore_Stream);
     procedure LoadFromStream(stream: TCore_Stream);
@@ -831,7 +934,8 @@ type
 {$ENDREGION 'memory Rasterization'}
 {$REGION 'Serialized_ZDB2'}
 
-  TRasterSerialized_Instance_Pool = TCritical_ZR_BL<TZRSerialized>;
+  TRasterSerialized_Instance_Pool = class(TCritical_ZR_BL<TZRSerialized>)
+  end;
 
   TRasterSerialized_Pixel_Model = (rspmBGR, rspmBGRA);
 
@@ -840,7 +944,7 @@ type
     FInstance_Queue_Ptr: TRasterSerialized_Instance_Pool.PQueueStruct;
     FIOHnd: TIOHnd;
     FZDB2: TZDB2_Core_Space;
-    FZDB2_Block: Word; // default $FFFF
+    FZDB2_Block: Word;  // default $FFFF
     FZDB2_Delta: Int64; // default 500 * 1024 * 1024
     FCritical: TCritical;
     FPixel_Model: TRasterSerialized_Pixel_Model; // default rspmBGRA;
@@ -865,8 +969,8 @@ type
     procedure Format_Space;
 
     property Pixel_Model: TRasterSerialized_Pixel_Model read FPixel_Model write FPixel_Model; // default rspmBGRA;
-    property ZDB2_Block: Word read FZDB2_Block write FZDB2_Block; // default $FFFF
-    property ZDB2_Delta: Int64 read FZDB2_Delta write FZDB2_Delta; // default 500 * 1024 * 1024
+    property ZDB2_Block: Word read FZDB2_Block write FZDB2_Block;                             // default $FFFF
+    property ZDB2_Delta: Int64 read FZDB2_Delta write FZDB2_Delta;                            // default 500 * 1024 * 1024
     property AutoFreeStream: Boolean read Get_AutoFreeStream write Set_AutoFreeStream;
     property Remove_Serialized_File_On_Destroy: Boolean read FRemove_Serialized_File_On_Destroy write FRemove_Serialized_File_On_Destroy; // default is False
     property Critical: TCritical read FCritical;
@@ -980,10 +1084,13 @@ type
     { fill triangle }
     procedure ZR_Triangle(const FS: TFragmentSampling; const sc: TRColor; const tex: TMZR; const SamplerTri, RenderTri: TTriangle);
     { fragment }
-    procedure FillFragment(const FS: TFragmentSampling; const sc: TRColor; const tex: TMZR;
+    procedure FillFragment(const FS: TFragmentSampling; const sc: TRColor; const tex: TMZR; const texAlpha: Cardinal;
       const bitDst, j, start_x, frag_count: Int64; var attr_v, attr_u: TBilerpConsts);
     { nearest state buffer }
+    procedure EnsureWriterBuffer;
     procedure NewWriterBuffer;
+    { axis aligned one to one blit fast path, see Vertex.inc }
+    function TryDrawRectAxis(const SamVec, RenVec: TV2Rect4; const Sampler: TMZR; const alpha: TGeoFloat): Boolean;
     { internal }
     procedure internal_Draw(const RenderTri: TTriangle; const Sampler: TRColor); overload;
     procedure internal_Draw(const SamplerTri, RenderTri: TTriangle; const Sampler: TMZR; const bilinear_sampling: Boolean); overload;
@@ -997,6 +1104,20 @@ type
     class var ParallelHeightTrigger, ParallelWidthTrigger: Int64;
   public
     LockSamplerCoord: Boolean;
+    { Enables progressive downsampling of the texture: minified projections are
+      sampled from a pre-reduced level instead of a single 2x2 bilinear
+      footprint.  Custom sampler shaders that do not read tex pixels (the font
+      rasterizer does its own glyph reduction) must turn this off. }
+    SamplerLOD: Boolean;
+    { Residual texture footprint per axis, in texels of the raster that is
+      actually sampled: 1 means one texel per destination pixel, values in
+      (1, 2) mean the chosen level still leaves more than one texel per pixel.
+      RasterizeTriangle derives it from the projection; the linear sampler then
+      integrates a box of exactly that width, so the pyramid reduction and the
+      reconstruction together form one area filter of the full footprint
+      instead of two filters in series (which was 1.7 to 3 times too wide and
+      made minified images and small text look foggy). }
+    FilterSigmaX, FilterSigmaY: TGeoFloat;
     { local: parallel vertex }
     LocalParallel: Boolean;
     { render window }
@@ -1067,7 +1188,8 @@ type
 {$ENDREGION 'Rasterization Vertex'}
 {$REGION 'TFontRaster'}
 
-  TFontZRList = TGenericsList<TFontZR>;
+  TFontZRList = class(TGenericsList<TFontZR>)
+  end;
 
   TFontZR = class(TCore_Object_Intermediate)
   public type
@@ -1088,6 +1210,21 @@ type
     TFontDrawState = record
       Owner: TFontZR;
       DestColor: TRColor;
+      { Non-nil when the glyph is drawn below its atlas size: the sampler then
+        holds the progressively reduced alpha bitmap of that glyph (see
+        TFontRaster.BuildRegionLOD) instead of the whole atlas. }
+      LodRaster: TMZR;
+      { Residual glyph footprint in texels of LodRaster (or of the atlas when
+        LodRaster is nil): how many glyph texels one destination pixel covers.
+        The linear glyph sampler integrates a box of that width, which keeps a
+        solid stem solid at small sizes instead of spreading it into a grey
+        haze.  Values below 1 mean the text is magnified and stay bilinear. }
+      LodSigma: TGeoFloat;
+      { fsCrisp was in effect when this glyph was set up.  Kept per glyph so
+        that flipping FontSampling cannot change a draw that is already in
+        flight and so the sampler does not re-read a global in the inner
+        pixel loop. }
+      Crisp: Boolean;
     end;
 
     PFontDrawState = ^TFontDrawState;
@@ -1096,6 +1233,18 @@ type
       Cache: Boolean;
       Box: TRect;
     end;
+
+    { One baked glyph cell of the fsCrisp path: the coverage the vertex sampler
+      produced for a cell of W x H pixels, as one byte per pixel.  Key packs the
+      character code, the snapped cell size and the exact footprint sigma, which
+      together determine that coverage (see the cache block in
+      Z.MemoryRaster.Font.inc). }
+    TGlyphMask = record
+      Key: Int64;
+      W, H: Integer;
+      Bits: PByte;
+    end;
+    PGlyphMask = ^TGlyphMask;
 
     TCharacterBoundBoxCache = array [0 .. MaxInt div SizeOf(TCharacterBoundBox) - 1] of TCharacterBoundBox;
     PCharacterBoundBoxCache = ^TCharacterBoundBoxCache;
@@ -1132,6 +1281,19 @@ type
     FWidth: Integer;
     FHeight: Integer;
     FFontInfo: TFontZRString;
+    { fsCrisp glyph mask cache (see the cache block in Z.MemoryRaster.Font.inc).
+      The masks are owned by this instance; a shared view builds its own. }
+    FGlyphMasks: array of TGlyphMask;
+    FGlyphMaskNum: Integer;
+    { atlas sized sampler proxy: the vertex path normalises glyph uv against an
+      atlas sized raster but never reads its pixels, so one instance is enough
+      for every draw instead of allocating one per DrawText call. }
+    FGlyphSampler: TMZR;
+    { one snapped cell, reused by the capture pass }
+    FGlyphCell: TMZR;
+    { guards the cache and the two scratch rasters; separate from FCritical so
+      the two can never nest and deadlock }
+    FGlyphLock: TCritical;
   public
     X_Spacing, Y_Spacing: Integer;
     property FontInfo: TFontZRString read FFontInfo;
@@ -1156,6 +1318,12 @@ type
     function ComputeBoundBox(C: TFontZRChar): TRect;
     function IsVisibled(C: TFontZRChar): Boolean;
     property Visibled[C: TFontZRChar]: Boolean read IsVisibled;
+
+    { Maps a character that the table has no cell for onto a cell that can stand
+      for it: the ideographic space (U+3000) is a spacing character, not ink,
+      and a text without its cell would measure zero and silently close the gap
+      between two runs.  Everything else is returned unchanged. }
+    function EffectiveCellChar(C: TFontZRChar): TFontZRChar;
     property FontSize: Integer read FFontSize;
     property ActivtedWord: Integer read FActivtedWord;
     property Width: Integer read FWidth;
@@ -1175,12 +1343,29 @@ type
     procedure ExportZR(stream: TCore_Stream; partitionLine: Boolean); overload;
     procedure ExportZR(filename: TPascalString; partitionLine: Boolean); overload;
 
+    { Progressive glyph downsampling.  Reduces the atlas region
+      (Left, Top, W, H) by 2^Level through repeated 2x2 box averaging and stores
+      the result as a grayscale raster in Dest.  Used when a glyph is drawn
+      below its atlas size, where one bilinear footprint per destination pixel
+      would drop whole atlas rows/columns. }
+    procedure BuildRegionLOD(const Left, Top, W, H, Level: Integer; const Dest: TMZR);
+
     { draw font }
     function CharSize(const C: TFontZRChar): TPoint;
     function TextSize(const S: TFontZRString; charVec2List: TV2L): TVec2; overload;
     function TextSize(const S: TFontZRString): TVec2; overload;
     function TextWidth(const S: TFontZRString): Word;
     function TextHeight(const S: TFontZRString): Word;
+
+    { Ink extents of one line: the visible coverage of the glyphs, in atlas
+      pixels, which is what a layout needs to centre text optically.  The cell
+      box of TextSize carries the font leading (the shipped atlas packs every
+      glyph into a cell twice the nominal size), so a box centred by TextSize
+      puts the ink about a quarter of the type below the optical centre.
+      InkTop receives the distance from the cell top of the first line to the
+      topmost ink pixel.  Both values scale by Size / FontSize, like TextSize. }
+    function TextInkSize(const S: TFontZRString): TVec2; overload;
+    function TextInkSize(const S: TFontZRString; var InkTop: TGeoFloat): TVec2; overload;
 
     { compute coordinate }
     function ComputeDrawBoundBox(Text: TFontZRString; dstVec, Axis: TVec2; Angle, Scale: TGeoFloat; var DrawCoordinate, BoundBoxCoordinate: TArrayV2R4): TVec2; overload;
@@ -1190,6 +1375,15 @@ type
 
     { draw }
     procedure DrawBit(fontRect: TRect; Dst: TMZR; DstRect: TV2Rect4; dstColor: TRColor; bilinear_sampling: Boolean; Alpha: TGeoFloat);
+
+    { fsCrisp glyph mask cache - see the cache block in Z.MemoryRaster.Font.inc }
+    procedure GlyphMaskClear;
+    function GlyphMaskFind(const Key: Int64): PGlyphMask;
+    function GlyphMaskBake(DD: PFontDrawState; const Key: Int64; const Code: Word;
+      SrcX, SrcY, SrcW, SrcH, CellW, CellH: Integer): PGlyphMask;
+    function GlyphMaskDraw(Dst: TMZR; VM: TZRVertex; DD: PFontDrawState;
+      const Code: Word; SrcX, SrcY, SrcW, SrcH, CellX, CellY, CellW, CellH: Integer;
+      const Alpha: TGeoFloat): Boolean;
     function Draw(Text: TFontZRString; Dst: TMZR; dstVec: TVec2; dstColor: TRColor; bilinear_sampling: Boolean; Alpha: TGeoFloat; Axis: TVec2; Angle, Scale: TGeoFloat; var DrawCoordinate: TArrayV2R4): TVec2; overload;
     function Draw(Text: TFontZRString; Dst: TMZR; dstVec: TVec2; dstColor: TRColor; bilinear_sampling: Boolean; Alpha: TGeoFloat; Axis: TVec2; Angle, Scale: TGeoFloat): TVec2; overload;
     procedure Draw(Text: TFontZRString; Dst: TMZR; dstVec: TVec2; dstColor: TRColor); overload;
@@ -1245,11 +1439,9 @@ type
 
   TMorphFilter = (mfAverage, mfWeightedAVG, mfGeometricMean, mfMedian, mfMax, mfMin, mfMiddlePoint, mfTruncatedAVG, mfPrevitt, mfSobel, mfSharr, mfLaplace);
 
-  TMorphomaticsDraw = TLine_2D_Templet<TMorphomaticsValue>;
+  TMorphomaticsDraw = class(TLine_2D_Templet<TMorphomaticsValue>);
 
-  TMorphomaticsList_Decl = TGenericsList<TMorphomatics>;
-
-  TMorphomaticsList = class(TMorphomaticsList_Decl)
+  TMorphomaticsList = class(TGenericsList<TMorphomatics>)
   public
     procedure Clean;
   end;
@@ -1439,24 +1631,20 @@ type
     boDilatation, boErosion, boOpening, boClosing, boOpeningAndClosing, boClosingAndOpening,
     boOR, boAND, boXOR);
 
-  TMorphologyBinaryzationDraw_ = TLine_2D_Templet<TBinaryzationValue>;
-  TMorphologyBinaryzationDraw = class(TMorphologyBinaryzationDraw_);
+  TMorphologyBinaryzationDraw = class(TLine_2D_Templet<TBinaryzationValue>)
+  end;
 
-  TMorphologyBinaryzationLineHitAnalysis_ = TLine_2D_Templet<TBinaryzationValue>;
-
-  TMorphologyBinaryzationLineHitAnalysis = class(TMorphologyBinaryzationLineHitAnalysis_)
+  TMorphologyBinaryzationLineHitAnalysis = class(TLine_2D_Templet<TBinaryzationValue>)
   private
     FPixelSum: NativeInt;
     FPixelValue: TBinaryzationValue;
   public
     function AnalysisBox(const X1, Y1, X2, Y2: NativeInt; const PixelValue_: TBinaryzationValue): NativeInt;
     function AnalysisLine(const X1, Y1, X2, Y2: NativeInt; const PixelValue_: TBinaryzationValue): NativeInt;
-    procedure Process(const vp: TMorphologyBinaryzationLineHitAnalysis_.PT_; const v: TBinaryzationValue); override;
+    procedure Process(const vp: TMorphologyBinaryzationLineHitAnalysis.PT_; const v: TBinaryzationValue); override;
   end;
 
-  TMorphologyBinaryzation_Decl = TGenericsList<TMorphologyBinaryzation>;
-
-  TMorphologyBinaryzationList = class(TMorphomaticsList_Decl)
+  TMorphologyBinaryzationList = class(TGenericsList<TMorphologyBinaryzation>)
   public
     procedure Clean;
   end;
@@ -1620,20 +1808,21 @@ type
   end;
 
   TMorphologySegData = record
-    Y, L, R: Integer; { (L,Y) (R,Y) }
-    LTop: PMorphologySegData; { connection to left top }
-    RTop: PMorphologySegData; { connection to right top }
-    LBot: PMorphologySegData; { connection to left bottom }
-    RBot: PMorphologySegData; { connection to right bottom }
-    Left: PMorphologySegData; { connection to left }
-    Right: PMorphologySegData; { connection to right }
-    GroupID: Integer; { Morphology group ID }
-    Classify: TMorphologyClassify; { classify }
+    Y, L, R: Integer;                            { (L,Y) (R,Y) }
+    LTop: PMorphologySegData;                    { connection to left top }
+    RTop: PMorphologySegData;                    { connection to right top }
+    LBot: PMorphologySegData;                    { connection to left bottom }
+    RBot: PMorphologySegData;                    { connection to right bottom }
+    Left: PMorphologySegData;                    { connection to left }
+    Right: PMorphologySegData;                   { connection to right }
+    GroupID: Integer;                            { Morphology group ID }
+    Classify: TMorphologyClassify;               { classify }
     LGeometry, RGeometry: TSegmentationGeometry; { internal geometry }
-    index: Integer; { container index from TMorphologyPool_Decl }
+    index: Integer;                              { container index from TMorphologyPool_Decl }
   end;
 
-  TMorphologyPool_Decl = TGenericsList<PMorphologySegData>;
+  TMorphologyPool_Decl = class(TGenericsList<PMorphologySegData>)
+  end;
 
   TMorphologyPool = class(TMorphologyPool_Decl)
   private
@@ -1671,6 +1860,8 @@ type
     function IsGroup(const X, Y: Integer): Boolean;
     function IsEdge(const X, Y: Integer): Boolean;
     function ScanEdge(const Y, L, R: Integer): Boolean;
+    function BuildGeometryV1(Reduction: TGeoFloat): T2DPolygonGraph;
+    function BuildGeometryV2(Reduction: TGeoFloat): T2DPolygonGraph;
     function BuildGeometry(Reduction: TGeoFloat): T2DPolygonGraph;
     function BuildConvolutionGeometry(Reduction: TGeoFloat; Operation_: TBinaryzationOperation; ConvolutionKernel: TMorphologyBinaryzation): T2DPolygonGraph; overload;
     function BuildConvolutionGeometry(Reduction: TGeoFloat): T2DPolygonGraph; overload;
@@ -1678,7 +1869,8 @@ type
     property GroupID: Integer read FGroupID;
   end;
 
-  TMorphologyPoolList = TGenericsList<TMorphologyPool>;
+  TMorphologyPoolList = class(TGenericsList<TMorphologyPool>)
+  end;
 
   TMorphologySegMap = array of array of PMorphologySegData;
   TMorphologySegClassifyMap = array of array of TMorphologyClassify;
@@ -2033,6 +2225,17 @@ function DocumentRotationDetected_MaxMatched(var BestLines: THoughLineArry): TGe
 function DocumentRotationDetected_MaxDistance(var BestLines: THoughLineArry): TGeoFloat;
 function DocumentRotationDetected_AVG(var BestLines: THoughLineArry): TGeoFloat;
 
+
+{
+   yv12 <-> raster
+}
+procedure Build_YV12_Lut;
+procedure Free_YV12_Lut;
+procedure YV12ToZR(const luma_ptr, u_ptr, v_ptr: PByte; const w, h, stride, stride_cr: Integer; const dest: TMZR; const forceITU_BT_709, lumaFull: Boolean); overload;
+// Precise version compatible with Delphi7/FPC: fully matched with YV12ToRaster
+procedure ZRToYV12(const sour: TMZR; const luma_ptr, u_ptr, v_ptr: PByte; const w, h, stride, stride_cr: Integer; const forceITU_BT_709, lumaFull: Boolean); overload;
+procedure RasterToYV12_OLD(const sour: TMZR; const luma_ptr, u_ptr, v_ptr: PByte; const w, h: Integer);
+
 {
   YV12
 }
@@ -2300,11 +2503,29 @@ var
   }
   FBGB_bkColor, FBGB_color1, FBGB_color2: TRColor;
 
+  {
+    Glyph reconstruction policy for every text raster (see TFontSampling).
+
+    Library default is fsCrisp.  The baked atlas is 28 px while almost every
+    consumer draws UI text between 9 and 14 px, so the normal case is a 2 to 3
+    times reduction, and a correct area average at that ratio turns a stem into
+    a grey haze: measured as 43.8 percent solid coverage at 11 px, against 63.9
+    percent for the tent reconstruction.  Crisp therefore is what a caller gets
+    unless it asks for something else, and it costs nothing when the atlas is
+    used 1:1 (mean difference of 5.1 levels at 28 px).
+
+    fsSmooth stays available for callers signed off against the older pixel
+    exact output.  The policy is read per glyph into TFontDrawState.Crisp, so it
+    may also be flipped at run time to compare the two, and a draw already in
+    flight is never half converted.
+  }
+  FontSampling: TFontSampling = fsCrisp;
+
 {$ENDREGION 'Var'}
 
 implementation
 
-uses ZR.h264.Common, ZR.Compress, ZR.Status, ZR.DFE, ZR.MemoryRaster.JPEG, ZR.Raster.PNG, ZR.Expression, ZR.OpCode, ZR.DrawEngine;
+uses ZR.Compress, ZR.Status, ZR.DFE, ZR.MemoryRaster.JPEG, ZR.MemoryRaster.PNG, ZR.MemoryRaster.WEBP, ZR.Expression, ZR.OpCode, ZR.DrawEngine;
 
 {$REGION 'InternalDefines'}
 
@@ -2361,6 +2582,11 @@ var
   RcTable: array [Byte, Byte] of Byte;
   DivTable: array [Byte, Byte] of Byte;
   SystemFont: TAtomFontZR;
+
+  { Guards building of the progressive downsampling chains: two render threads
+    may project the same source raster at the same time.  Created in the unit
+    initialization below. }
+  Downsample_Critical: TCritical = nil;
 
 {$ENDREGION 'InternalDefines'}
 
@@ -2439,6 +2665,7 @@ TZRVertex.DebugTriangleColor := RColor($FF, $7F, $7F, $7F);
 TZRVertex.Parallel := {$IFDEF Vertex_Parallel}True{$ELSE Vertex_Parallel}False{$ENDIF Vertex_Parallel};
 TZRVertex.ParallelHeightTrigger := 300;
 TZRVertex.ParallelWidthTrigger := 300;
+Downsample_Critical := TCritical.Create('Z.MemoryRaster.Downsample');
 TMorphomatics.Parallel := {$IFDEF Morphomatics_Parallel}True{$ELSE Morphomatics_Parallel}False{$ENDIF Morphomatics_Parallel};
 TMorphologyBinaryzation.Parallel := {$IFDEF MorphologyBinaryzation_Parallel}True{$ELSE MorphologyBinaryzation_Parallel}False{$ENDIF MorphologyBinaryzation_Parallel};
 
@@ -2447,6 +2674,7 @@ NewZRFromFile := NewZRFromFile_;
 NewZRFromStream := NewZRFromStream_;
 SaveZR := SaveZR_;
 
+Build_YV12_Lut;
 MakeMergeTables;
 Init_DefaultFont;
 InitBinaryzationPreset;
@@ -2461,8 +2689,11 @@ FBGB_color2 := RColor(38, 38, 38);
 
 finalization
 
+Free_YV12_Lut;
 disposeObject(RasterSerialized_Instance_Pool);
 Free_DefaultFont;
 FreeBinaryzationPreset;
+{ last: rasters destroyed while the unit shuts down still call into it }
+disposeObject(Downsample_Critical);
 
 end.

@@ -58,14 +58,25 @@ procedure PixelSigmaGaussianRow(const sour, dest: PRColorArray; const L: Integer
 var
   j, n: Integer;
   V: TVector4;
+  LSource: PRColorArray;
 begin
+  { The filter reads neighbours on both sides of the current sample. When the
+    caller passes the same buffer for sour and dest, writing dest^[j] would
+    change the input of the following samples and turn a symmetric kernel into
+    a one sided smear. Copy the row into private storage first, so the
+    routine is correct for aliased and for distinct buffers alike. }
+  LSource := System.GetMemory(SizeOf(TRColor) * L);
+  Move(sour^[0], LSource^[0], SizeOf(TRColor) * L);
+
   for j := 0 to L - 1 do
     begin
       V := 0;
       for n := -k.SigmaCenter to k.SigmaCenter do
-          V := V + (RColor2Vector4(sour^[GK(j + n, 0, L - 1)]) * k.Weights^[n + k.SigmaCenter]);
+          V := V + (RColor2Vector4(LSource^[GK(j + n, 0, L - 1)]) * k.Weights^[n + k.SigmaCenter]);
       dest^[j] := RColor(V.buff);
     end;
+
+  System.FreeMemory(LSource);
 end;
 
 procedure PixelSigmaGaussianSampler(Parallel_: Boolean; const sour, dest: TMZR; const SIGMA: TGeoFloat; const SigmaGaussianKernelFactor: Integer); overload;
@@ -211,14 +222,22 @@ procedure MorphSigmaGaussianRow(const sour, dest: PMorphomaticsBits; const L: In
 var
   j, n: Integer;
   V: TMorphomaticsValue;
+  LSource: PMorphomaticsBits;
 begin
+  { Same aliasing hazard as in PixelSigmaGaussianRow: the column pass always
+    calls this routine with one shared buffer. }
+  LSource := System.GetMemory(SizeOf(TMorphomaticsValue) * L);
+  Move(sour^[0], LSource^[0], SizeOf(TMorphomaticsValue) * L);
+
   for j := 0 to L - 1 do
     begin
       V := 0;
       for n := -k.SigmaCenter to k.SigmaCenter do
-          V := V + (sour^[GK(j + n, 0, L - 1)]) * k.Weights^[n + k.SigmaCenter];
+          V := V + (LSource^[GK(j + n, 0, L - 1)]) * k.Weights^[n + k.SigmaCenter];
       dest^[j] := V;
     end;
+
+  System.FreeMemory(LSource);
 end;
 
 procedure MorphSigmaGaussianSampler(Parallel_: Boolean; const sour, dest: TMorphomatics; const SIGMA: TGeoFloat; const SigmaGaussianKernelFactor: Integer); overload;

@@ -1,14 +1,20 @@
-{ ****************************************************************************** }
-{ * JPEG-LS Codec https://github.com/zekiguven/pascal_jls                      * }
-{ ****************************************************************************** }
 {
-  JPEG-LS Codec
-  This code is based on http://www.stat.columbia.edu/~jakulin/jpeg-ls/mirror.htm
-  Converted from C to Pascal. 2017
+  Z.JLS.Jpegmark - JPEG-LS marker segments (ISO/IEC 14495-1, C.2).
 
-  https://github.com/zekiguven/pascal_jls
+  The writer side only emits what the codec needs:
+    SOI, SOF55 (start of frame), LSE type 1 (preset coding parameters),
+    DRI (restart interval), SOS (start of scan), RSTn and EOI.
+  Mapping tables (LSE type 2/3) are not used by the codec and are skipped when
+  reading.
 
-  author : Zeki Guven
+  The reader side is a thin cursor over an in-memory JPEG-LS file: it locates
+  marker prefixes and reads big-endian segment fields.  The entropy-coded scan
+  data itself is handled by Z.JLS.BitIO.
+
+  Legacy note: streams produced by the 2017 port started with 0xFF8D and ended
+  with 0xFF9D instead of the standard 0xFFD8 / 0xFFD9.  The decoder accepts both
+  forms so that old archives remain readable; the encoder always writes the
+  standard markers.
 }
 unit ZR.JLS.Jpegmark;
 
@@ -18,582 +24,302 @@ unit ZR.JLS.Jpegmark;
 interface
 
 uses
-  ZR.JLS.Global,
-  ZR.JLS.BitIO,
-  ZR.Core,
-  ZR.MemoryStream;
+  ZR.Core, ZR.JLS.Global;
 
-{ Marker identifiers }
 const
-  // publish marker
-  JPEGLS_MARKER_SOI = $FFD8; { start of image } // modify by 600585@qq.com
-  JPEGLS_MARKER_EOI = $FFD9; { end of image }   // modify by 600585@qq.com
-  // custom marker
-  JPEGLS_MARKER_SOI2 = $FF8D; { start of image } // modify by 600585@qq.com
-  JPEGLS_MARKER_EOI2 = $FF9D; { end of image }   // modify by 600585@qq.com
-  // publish marker
-  JPEGLS_MARKER_SOS = $FFDA; { Start of scan }
-  JPEGLS_MARKER_DNL = $FFDC; { Define number of lines }
-  JPEGLS_MARKER_DRI = $FFDD; { Define restart interval }
-  JPEGLS_MARKER_RSTm = $FFD0; { Restart marker (FFD0-FFD7) }
-  JPEGLS_MARKER_COM = $FFFE; { Comment }
+  JPEGLS_MARKER_SOI = $FFD8;  { start of image }
+  JPEGLS_MARKER_EOI = $FFD9;  { end of image }
+  JPEGLS_MARKER_SOI_LEGACY = $FF8D; { start of image, 2017 port }
+  JPEGLS_MARKER_EOI_LEGACY = $FF9D; { end of image, 2017 port }
+  JPEGLS_MARKER_SOS = $FFDA;  { start of scan }
+  JPEGLS_MARKER_DNL = $FFDC;  { define number of lines }
+  JPEGLS_MARKER_DRI = $FFDD;  { define restart interval }
+  JPEGLS_MARKER_RSTm = $FFD0; { restart marker, FFD0-FFD7 }
+  JPEGLS_MARKER_COM = $FFFE;  { comment }
 
-  { JPEG-LS specific }
-  SOF_LS = $FFF7; { Start of JPEG-LS regular frame }
-  LSE = $FFF8; { JPEG-LS extension marker }
-  LSE_PARAMS = 1; { Marker type within LSE - parameters }
-  LSE_MAPTABLE = 2; { Marker type within LSE - map tables }
-  LSE_XMAPTABLE = 3; { Marker type within LSE - map table continuation }
-  LSE_XY = 4; { Marker type within LSE - image dimensions }
+  SOF_LS = $FFF7;             { start of JPEG-LS frame }
+  LSE = $FFF8;                { JPEG-LS extension }
+  LSE_PARAMS = 1;             { LSE payload: preset coding parameters }
+  LSE_MAPTABLE = 2;           { LSE payload: mapping table specification }
+  LSE_XMAPTABLE = 3;          { LSE payload: mapping table continuation }
+  LSE_XY = 4;                 { LSE payload: oversize image dimensions }
 
 type
-  TJLSJpegMark = class(TCore_Object_Intermediate)
-  private
-    FBitIO: TJLSBitIO;
-    FImageInfo: PImageInfo;
+  { Writes the marker segments of a JPEG-LS file to a stream. }
+  TJlsJpegMark = class(TCore_Object_Intermediate)
   public
-    constructor Create(ABitIO: TJLSBitIO; AImageInfo: PImageInfo);
+    class procedure WriteMarker(const Stream: TCore_Stream; Marker: Word);
+    class procedure WriteUInt16(const Stream: TCore_Stream; Value: Word);
+    class procedure WriteStartOfImage(const Stream: TCore_Stream);
+    class procedure WriteStartOfFrame(const Stream: TCore_Stream;
+      Width, Height, ComponentCount, BitsPerSample: Integer);
+    class procedure WritePresetParameters(const Stream: TCore_Stream;
+      MaxVal, T1, T2, T3, ResetValue: Integer);
+    class procedure WriteRestartInterval(const Stream: TCore_Stream; Interval: Integer);
+    class procedure WriteStartOfScan(const Stream: TCore_Stream;
+      ComponentCount, FirstComponentIndex, NearLossless, InterleaveMode: Integer);
+    class procedure WriteRestartMarker(const Stream: TCore_Stream; Counter: Integer);
+    class procedure WriteEndOfImage(const Stream: TCore_Stream);
+  end;
 
-    { Functions to write markers }
-    function write_n_bytes(outstrm: TCore_Stream; Value, n: Int): Int;
-    function write_2_bytes(outstrm: TCore_Stream; Value: Int): Int;
-    function write_marker(outstrm: TCore_Stream; Marker: Int): Int;
-    function write_jpegls_frame(outstrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-    function write_jpegls_scan(outstrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-    function write_jpegls_extmarker(outstrm: TCore_Stream; JP: pjpeg_ls_header; IDtype: Int): Int;
-    function write_jpegls_restartmarker(outstrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-
-    { Functions to read markers }
-    function read_n_bytes(instrm: TCore_Stream; n: Int): uint;
-    function read_marker(instrm: TCore_Stream; mkp: pint): Int;
-    function seek_marker(instrm: TCore_Stream; mkp: pint): Int;
-    function read_jpegls_frame(instrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-    function read_jpegls_scan(instrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-    function read_jpegls_extmarker(instrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-    function read_jpegls_restartmarker(instrm: TCore_Stream; JP: pjpeg_ls_header): Int;
+  { Cursor over an in-memory JPEG-LS file, used by Z.JLS.Decoder. }
+  TJlsMarkerReader = class(TCore_Object_Intermediate)
+  private
+    FBuffer: PByte;
+    FLength: Integer;
+    FPos: Integer;
+    function GetPosition: Integer;
+    procedure SetPosition(const Value: Integer);
+  public
+    procedure Attach(ABuffer: PByte; ALength: Integer);
+    { Advances to the next marker prefix and returns its full code (0xFFxx).
+      Returns False when the end of the buffer is reached. }
+    function NextMarker(out AMarker: Word): Boolean;
+    function ReadUInt8: Integer;
+    function ReadUInt16: Integer;
+    function ReadUInt32: Cardinal;
+    function PeekUInt16: Integer;
+    procedure Skip(ACount: Integer);
+    property Position: Integer read GetPosition write SetPosition;
+    property Length: Integer read FLength;
   end;
 
 implementation
 
+{ TJlsJpegMark }
 
-procedure check_range(Param: Int; Name: string; low, high: Int);
+class procedure TJlsJpegMark.WriteMarker(const Stream: TCore_Stream; Marker: Word);
 begin
-  if (Param < low) or (Param > high) then
+  WriteUInt16(Stream, Marker);
+end;
+
+class procedure TJlsJpegMark.WriteUInt16(const Stream: TCore_Stream; Value: Word);
+var
+  B: array [0 .. 1] of Byte;
+begin
+  { Marker segments store 16 bit fields in big endian order (T.81, B.1.1.4). }
+  B[0] := Byte(Value shr 8);
+  B[1] := Byte(Value and $FF);
+  Stream.WriteBuffer(B[0], 2);
+end;
+
+class procedure TJlsJpegMark.WriteStartOfImage(const Stream: TCore_Stream);
+begin
+  WriteMarker(Stream, JPEGLS_MARKER_SOI);
+end;
+
+class procedure TJlsJpegMark.WriteStartOfFrame(const Stream: TCore_Stream;
+  Width, Height, ComponentCount, BitsPerSample: Integer);
+var
+  i: Integer;
+  V: Word;
+  B: Byte;
+begin
+  if (Width < 1) or (Width > 65535) or (Height < 1) or (Height > 65535) then
+      JlsError('Frame dimensions must be in [1..65535]');
+  if (ComponentCount < 1) or (ComponentCount > 255) then
+      JlsError('Frame component count must be in [1..255]');
+  if (BitsPerSample < JLS_MIN_BITS_PER_SAMPLE) or (BitsPerSample > JLS_MAX_BITS_PER_SAMPLE) then
+      JlsError('Bits per sample must be in [2..16]');
+
+  WriteMarker(Stream, SOF_LS);
+
+  V := 8 + 3 * ComponentCount;
+  WriteUInt16(Stream, V);
+
+  B := BitsPerSample;
+  Stream.WriteBuffer(B, 1);
+
+  V := Height;
+  WriteUInt16(Stream, V);
+  V := Width;
+  WriteUInt16(Stream, V);
+
+  B := ComponentCount;
+  Stream.WriteBuffer(B, 1);
+
+  for i := 0 to ComponentCount - 1 do
     begin
-      RaiseInfo('Allowed range for %s is [%d..%d]: got %d', [Name, low, high, Param]);
+      B := i + 1; { component identifier, 1-based }
+      Stream.WriteBuffer(B, 1);
+      B := $11;   { sampling factors 1x1: no subsampling in JPEG-LS baseline }
+      Stream.WriteBuffer(B, 1);
+      B := 0;     { Tq is unused by JPEG-LS }
+      Stream.WriteBuffer(B, 1);
+    end;
+end;
+
+class procedure TJlsJpegMark.WritePresetParameters(const Stream: TCore_Stream;
+  MaxVal, T1, T2, T3, ResetValue: Integer);
+var
+  V: Word;
+  Id: Integer;
+begin
+  WriteMarker(Stream, LSE);
+  V := 13;
+  WriteUInt16(Stream, V);
+
+  Id := LSE_PARAMS;
+  Stream.WriteBuffer(Id, 1);
+
+  V := MaxVal;
+  WriteUInt16(Stream, V);
+  V := T1;
+  WriteUInt16(Stream, V);
+  V := T2;
+  WriteUInt16(Stream, V);
+  V := T3;
+  WriteUInt16(Stream, V);
+  V := ResetValue;
+  WriteUInt16(Stream, V);
+end;
+
+class procedure TJlsJpegMark.WriteRestartInterval(const Stream: TCore_Stream; Interval: Integer);
+var
+  V: Word;
+begin
+  if Interval < 1 then
       Exit;
-    end;
+  WriteMarker(Stream, JPEGLS_MARKER_DRI);
+  V := 4;
+  WriteUInt16(Stream, V);
+  V := Interval;
+  WriteUInt16(Stream, V);
 end;
 
-{ *
-  *
-  *   Marker output functions
-  *
-  * }
-
-function TJLSJpegMark.write_n_bytes(outstrm: TCore_Stream; Value, n: Int): Int;
+class procedure TJlsJpegMark.WriteStartOfScan(const Stream: TCore_Stream;
+  ComponentCount, FirstComponentIndex, NearLossless, InterleaveMode: Integer);
 var
-  L: Int;
-  i: Byte;
+  i: Integer;
+  V: Word;
+  B: Byte;
 begin
+  if (FirstComponentIndex < 0) then
+      JlsError('Scan first component index must not be negative');
+  if (ComponentCount < 1) or (ComponentCount > JLS_MAX_COMPONENTS_IN_SCAN) then
+      JlsError('Scan component count must be in [1..4]');
+  if (NearLossless < 0) or (NearLossless > JLS_MAX_NEAR) then
+      JlsError('NEAR must be in [0..255]');
+  if (InterleaveMode < PLANE_INT) or (InterleaveMode > PIXEL_INT) then
+      JlsError('ILV must be in [0..2]');
 
-  if (n > 4) then
+  WriteMarker(Stream, JPEGLS_MARKER_SOS);
+  V := 6 + 2 * ComponentCount;
+  WriteUInt16(Stream, V);
+
+  B := ComponentCount;
+  Stream.WriteBuffer(B, 1);
+  for i := 0 to ComponentCount - 1 do
     begin
-      RaiseInfo('write_n_bytes: Only 32 bits variables supported.');
-      Result := 10;
-      Exit;
+      { Component identifier of this scan, 1 based frame index. Non interleaved
+        scans code exactly one component, so FirstComponentIndex selects it. }
+      B := FirstComponentIndex + i + 1;
+      Stream.WriteBuffer(B, 1);
+      B := 0;     { Td/Ta are unused by JPEG-LS }
+      Stream.WriteBuffer(B, 1);
     end;
 
-  for L := n - 1 downto 0 do
-    begin
-      i := shr_c(Value, 8 * L) and $000000FF;
-      outstrm.write(i, 1 { sizeof(i) } );
-    end;
-  Result := n;
+  B := NearLossless;    { Ss = NEAR }
+  Stream.WriteBuffer(B, 1);
+  B := InterleaveMode;  { Se = ILV }
+  Stream.WriteBuffer(B, 1);
+  B := 0;               { Ah/Al = transformation }
+  Stream.WriteBuffer(B, 1);
 end;
 
-function TJLSJpegMark.write_2_bytes(outstrm: TCore_Stream; Value: Int): Int;
-begin
-  Result := write_n_bytes(outstrm, Value, 2);
-end;
-
-function TJLSJpegMark.write_marker(outstrm: TCore_Stream; Marker: Int): Int;
-{ Write a two-byte marker (just the marker identifier) }
-begin
-  write_n_bytes(outstrm, Marker, 2);
-  Result := 2;
-end;
-
-function TJLSJpegMark.write_jpegls_frame(outstrm: TCore_Stream; JP: pjpeg_ls_header): Int;
+class procedure TJlsJpegMark.WriteRestartMarker(const Stream: TCore_Stream; Counter: Integer);
 var
-  i, marker_len,
-    bpp, ct: Int;
-  SX, SY: Int;
+  M: Word;
 begin
-  ct := 0;
-
-  ct := ct + write_marker(outstrm, SOF_LS); { write JPEG-LS frame marker }
-
-  check_range(JP^.comp, 'frame components', 1, 255);
-  marker_len := 8 + 3 * JP^.comp;
-
-  ct := ct + write_n_bytes(outstrm, marker_len, 2); { write marker length }
-  bpp := 1;
-  while ((1 shl bpp) < JP^.alp) do
-      inc(bpp);
-
-  ct := ct + write_n_bytes(outstrm, bpp, 1); { write bits/sample }
-
-  { current implementation only supports up to 64K samples in
-    either direction. Also, they must be specified in the frame header }
-  check_range(JP^.Rows, 'rows', 1, 65535);
-  check_range(JP^.columns, 'columns', 1, 65535);
-
-  ct := ct + write_n_bytes(outstrm, JP^.Rows, 2); { write number of rows }
-  ct := ct + write_n_bytes(outstrm, JP^.columns, 2); { write number of cols }
-
-  ct := ct + write_n_bytes(outstrm, JP^.comp, 1);
-
-  { now write a triplet of bytes per component }
-  for i := 0 to pred(JP^.comp) do
-    begin
-      SX := JP^.samplingx[i];
-      SY := JP^.samplingy[i];
-
-      check_range(SX, 'sampling(x)', 1, 4);
-      check_range(SY, 'sampling(y)', 1, 4);
-      ct := ct + write_n_bytes(outstrm, JP^.comp_ids[i], 1); { component identifier }
-      ct := ct + write_n_bytes(outstrm, (SX shl 4) or SY, 1); { sampling rates }
-      ct := ct + write_n_bytes(outstrm, 0, 1); { Tq unused }
-    end;
-
-  Result := ct;
+  M := JPEGLS_MARKER_RSTm + Word(Counter and 7);
+  WriteMarker(Stream, M);
 end;
 
-function TJLSJpegMark.write_jpegls_scan(outstrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-var
-  i, marker_len, ct: Int;
-
+class procedure TJlsJpegMark.WriteEndOfImage(const Stream: TCore_Stream);
 begin
-  ct := 0;
-
-  ct := ct + write_marker(outstrm, JPEGLS_MARKER_SOS); { write JPEG-LS scan marker }
-
-  check_range(JP^.comp, 'scan components', 1, 4);
-
-  if (JP^.comp = 1) and (JP^.color_mode <> PLANE_INT) then
-    begin
-      RaiseInfo('Interleave for 1 component must be PLANE_INT: got %d', [JP^.color_mode]);
-      Result := 10;
-      Exit;
-    end;
-
-  if (JP^.comp > 1) and (JP^.color_mode = 0) then
-    begin
-      RaiseInfo('Interleave for multi-component scan must be nonzero: got %d', [JP^.color_mode]);
-      Result := 10;
-      Exit;
-    end;
-
-  marker_len := 6 + 2 * JP^.comp;
-
-  ct := ct + write_n_bytes(outstrm, marker_len, 2); { write marker length }
-  ct := ct + write_n_bytes(outstrm, JP^.comp, 1); { # of components for the scan }
-
-  { write 2 bytes per component }
-  for i := 0 to pred(JP^.comp) do
-    begin
-      ct := ct + write_n_bytes(outstrm, JP^.comp_ids[i], 1); { component identifier }
-      ct := ct + write_n_bytes(outstrm, 0, 1); { no tables in this implementation }
-    end;
-
-  check_range(JP^._near, '_near', 0, 255);
-  ct := ct + write_n_bytes(outstrm, JP^._near, 1);
-
-  check_range(JP^.color_mode, 'INTERLEAVE', 0, 2);
-  ct := ct + write_n_bytes(outstrm, JP^.color_mode, 1);
-
-  check_range(JP^.Shift, 'SHIFT', 0, 15);
-  ct := ct + write_n_bytes(outstrm, JP^.Shift, 1);
-
-  Result := ct;
+  WriteMarker(Stream, JPEGLS_MARKER_EOI);
 end;
 
-function TJLSJpegMark.write_jpegls_extmarker(outstrm: TCore_Stream; JP: pjpeg_ls_header; IDtype: Int): Int;
-var
-  marker_len, ct: Int;
-  TID, { Table ID }
-  WT, { Width of table entries }
-  MAXTAB, { Maximum index of table }
-  length: uint; { Marker length }
-  i: Int;
+{ TJlsMarkerReader }
+
+procedure TJlsMarkerReader.Attach(ABuffer: PByte; ALength: Integer);
 begin
-  ct := 0;
-
-  { For Type 1 - non default parameters }
-  if (IDtype = LSE_PARAMS) then
-    begin
-      ct := ct + write_marker(outstrm, LSE); { write JPEG-LS extended marker id }
-      ct := ct + write_n_bytes(outstrm, 13, 2); { marker length }
-      ct := ct + write_n_bytes(outstrm, LSE_PARAMS, 1); { ext marker id }
-      ct := ct + write_n_bytes(outstrm, JP^.alp - 1, 2); { MAXVAL }
-      ct := ct + write_n_bytes(outstrm, JP^.t1, 2);
-      ct := ct + write_n_bytes(outstrm, JP^.t2, 2);
-      ct := ct + write_n_bytes(outstrm, JP^.t3, 2);
-      ct := ct + write_n_bytes(outstrm, JP^.res, 2);
-    end;
-
-  Result := ct;
+  FBuffer := ABuffer;
+  FLength := ALength;
+  FPos := 0;
 end;
 
-{ Writes the DRI header to the JLS file }
-function TJLSJpegMark.write_jpegls_restartmarker(outstrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-var
-  ct: Int;
-  Ri: Int; { the restart interval (# of MCU's between markers) }
-  length: Int; { the length of the DRI header }
+function TJlsMarkerReader.GetPosition: Integer;
 begin
-  ct := 0;
-  Ri := JP^.restart_interval;
-
-  if (Ri <= 65535) then
-      length := 4
-  else
-      length := 6;
-
-  ct := ct + write_marker(outstrm, JPEGLS_MARKER_DRI);
-  ct := ct + write_n_bytes(outstrm, length, 2);
-  ct := ct + write_n_bytes(outstrm, Ri, 2);
-
-  Result := ct;
+  Result := FPos;
 end;
 
-{ *
-  *
-  *   Marker input functions
-  *
-  * }
-
-function TJLSJpegMark.seek_marker(instrm: TCore_Stream; mkp: pint): Int;
-{ Seeks a marker in the input stream. Returns the marker head, or EOF }
-var
-  c, c2, ct: Int;
+procedure TJlsMarkerReader.SetPosition(const Value: Integer);
 begin
-  ct := 0;
-  c := FBitIO.mygetc;
-  while (c <> BUF_EOF) do
+  FPos := Value;
+end;
+
+function TJlsMarkerReader.NextMarker(out AMarker: Word): Boolean;
+var
+  Code: Byte;
+begin
+  Result := False;
+  while FPos + 1 < FLength do
     begin
-      inc(ct);
-      if (c = $FF) then
+      if FBuffer[FPos] = $FF then
         begin
-          c2 := FBitIO.mygetc;
-          if (c2 = BUF_EOF) then
+          Code := FBuffer[FPos + 1];
+          { 0xFF00 is byte stuffing, 0xFFFF is a fill byte: neither is a marker. }
+          if (Code <> $00) and (Code <> $FF) then
             begin
-              Result := BUF_EOF;
-              Exit;
+              AMarker := Word($FF00) or Word(Code);
+              Inc(FPos, 2);
+              Exit(True);
             end;
-
-          inc(ct);
-
-          if IsTrue(c2 and $80) then
+          if Code = $FF then
             begin
-              mkp^ := (c shl 8) or c2;
-              Result := ct;
-              Exit;
+              Inc(FPos);
+              Continue;
             end;
         end;
-
-      c := FBitIO.mygetc;
+      Inc(FPos);
     end;
-  Result := BUF_EOF;
 end;
 
-function TJLSJpegMark.read_n_bytes(instrm: TCore_Stream; n: Int): uint;
-{ reads n bytes (0 <= n <= 4) from the input stream }
-var
-  M: uint;
-  i: Int;
+function TJlsMarkerReader.ReadUInt8: Integer;
 begin
-  M := 0;
-  for i := 0 to pred(n) do
-      M := (M shl 8) or FBitIO.mygetc;
-
-  Result := M;
+  if FPos >= FLength then
+      JlsError('Unexpected end of marker segment');
+  Result := FBuffer[FPos];
+  Inc(FPos);
 end;
 
-function TJLSJpegMark.read_marker(instrm: TCore_Stream; mkp: pint): Int;
-{ reads a marker from the next two bytes in the input stream }
-var
-  M, ct: uint;
+function TJlsMarkerReader.ReadUInt16: Integer;
 begin
-  ct := 0;
-
-  M := read_n_bytes(instrm, 2);
-  if ((M and $FF00) <> $FF00) then
-    begin
-      RaiseInfo('read_marker: Expected marker, got %04x\n', [M]);
-      Result := 10;
-      Exit;
-    end;
-  mkp^ := M;
-  Result := 2;
+  Result := ReadUInt8 shl 8;
+  Result := Result or ReadUInt8;
 end;
 
-function TJLSJpegMark.read_jpegls_frame(instrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-{ reads the JPEG-LS frame marker (not including marker head) }
-var
-  i, marker_len, bpp, tq, comp, ct: Int;
-  SX, SY, cid: Int;
+function TJlsMarkerReader.PeekUInt16: Integer;
 begin
-  ct := 0;
-
-  { Read Marker Length }
-  marker_len := read_n_bytes(instrm, 2);
-  inc(ct, 2);
-
-  { Read the bits per pixel }
-  bpp := read_n_bytes(instrm, 1);
-  inc(ct);
-
-  check_range(bpp, 'bpp', 2, 16);
-  JP^.alp := 1 shl bpp;
-
-  { Read the rows and columns }
-  JP^.Rows := read_n_bytes(instrm, 2);
-  inc(ct, 2);
-  JP^.columns := read_n_bytes(instrm, 2);
-  inc(ct, 2);
-
-  { Read component information }
-  comp := read_n_bytes(instrm, 1);
-  inc(ct);
-  check_range(comp, 'COMP', 1, 255);
-  JP^.comp := comp;
-
-  for i := 0 to pred(comp) do
-    begin
-
-      cid := read_n_bytes(instrm, 1);
-      inc(ct);
-      SX := read_n_bytes(instrm, 1);
-      inc(ct);
-      tq := read_n_bytes(instrm, 1);
-      inc(ct);
-      check_range(tq, 'Tq', 0, 0);
-      SY := SX and $0F;
-      SX := shr_c(SX, 4);
-      check_range(SX, 'sampling(x)', 1, 4);
-      check_range(SY, 'sampling(y)', 1, 4);
-      JP^.samplingx[i] := SX;
-      JP^.samplingy[i] := SY;
-      JP^.comp_ids[i] := cid;
-    end;
-
-  { Check for errors }
-  if (marker_len <> 8 + 3 * comp) then
-    begin
-      Result := 10;
-      RaiseInfo('read_jpegls_frame: inconsistent marker length: expected %d, got %d', [marker_len, 8 + 3 * comp]);
-      Exit;
-    end;
-
-  Result := ct;
+  if FPos + 1 >= FLength then
+      JlsError('Unexpected end of marker segment');
+  Result := (Integer(FBuffer[FPos]) shl 8) or Integer(FBuffer[FPos + 1]);
 end;
 
-{ reads the JPEG-LS scan marker (not including marker head) }
-function TJLSJpegMark.read_jpegls_scan(instrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-var
-  i, marker_len, comp, ct: Int;
-  cid, TM: Int;
+function TJlsMarkerReader.ReadUInt32: Cardinal;
 begin
-  ct := 0;
-
-  marker_len := read_n_bytes(instrm, 2);
-  inc(ct, 2);
-
-  comp := read_n_bytes(instrm, 1);
-  inc(ct, 1);
-  check_range(comp, 'scan components', 1, 4);
-
-  JP^.comp := comp;
-
-  { read 2 bytes per component }
-  for i := 0 to pred(comp) do
-    begin
-
-      cid := read_n_bytes(instrm, 1); { component identifier }
-      inc(ct);
-      TM := read_n_bytes(instrm, 1); { table identifier }
-      inc(ct);
-
-      if (IsTrue(TM)) then
-        begin
-          Result := 10;
-          RaiseInfo('read_jpegls_scan: found nonzero table identifier, not supported');
-          Exit;
-        end;
-
-      JP^.comp_ids[i] := cid;
-    end;
-
-  JP^._near := read_n_bytes(instrm, 1);
-  inc(ct);
-  check_range(JP^._near, '_near', 0, 255);
-
-  JP^.color_mode := read_n_bytes(instrm, 1);
-  inc(ct);
-  check_range(JP^.color_mode, 'INTERLEAVE', 0, 2);
-
-  if (JP^.comp = 1) and (JP^.color_mode <> 0) then
-    begin
-      {
-        fprintf(stderr,"Interleave for 1 component must be 0: got %d\n",
-        jp->color_mode);
-      }
-
-      { ignore interleave value, set to 0 }
-      JP^.color_mode := 0;
-    end;
-
-  if (JP^.comp > 1) and (JP^.color_mode = 0) then
-    begin
-      Result := 10;
-      RaiseInfo('Interleave for multi-component scan must be nonzero: got %d', [JP^.color_mode]);
-      Exit;
-    end;
-
-  JP^.Shift := read_n_bytes(instrm, 1);
-  inc(ct);
-  check_range(JP^.Shift, 'SHIFT', 0, 15);
-
-  if (marker_len <> 6 + 2 * comp) then
-    begin
-      Result := 10;
-      RaiseInfo('read_jpegls_scan: inconsistent marker length: expected %d, got %d', [marker_len, 6 + 2 * comp]);
-    end;
-  Result := ct;
+  Result := Cardinal(ReadUInt8) shl 24;
+  Result := Result or (Cardinal(ReadUInt8) shl 16);
+  Result := Result or (Cardinal(ReadUInt8) shl 8);
+  Result := Result or Cardinal(ReadUInt8);
 end;
 
-{ reads the JPEG-LS extension marker (not including marker head) }
-{ Supports non-default type (1) and mapping table type (2) }
-constructor TJLSJpegMark.Create(ABitIO: TJLSBitIO; AImageInfo: PImageInfo);
+procedure TJlsMarkerReader.Skip(ACount: Integer);
 begin
-  FBitIO := ABitIO;
-  FImageInfo := AImageInfo;
-end;
-
-function TJLSJpegMark.read_jpegls_extmarker(instrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-var
-  marker_len, { marker length }
-  MaxVal, { max value }
-  t1, t2, t3, { thresholds }
-  IDtype, { LSE type }
-  TID, { table ID }
-  WT, { width of each table entry }
-  MAXTAB, { maximum table index }
-  i, ct: Int;
-begin
-  ct := 0;
-
-  { Read marker length }
-  marker_len := read_n_bytes(instrm, 2); { marker length }
-  inc(ct, 2);
-
-  { Read id type }
-  IDtype := read_n_bytes(instrm, 1);
-  inc(ct, 1);
-
-  { For Type 1 - non default parameters }
-  if (IDtype = LSE_PARAMS) then
-    begin
-      if (marker_len <> 13) then
-        begin
-          RaiseInfo('read_jpegls_extmarker: bad marker length %d', [marker_len]);
-          Result := 10;
-          Exit;
-        end;
-
-      { read maxval }
-      MaxVal := read_n_bytes(instrm, 2);
-      inc(ct, 2);
-      JP^.alp := MaxVal + 1;
-
-      { read thresholds and reset }
-      JP^.t1 := read_n_bytes(instrm, 2);
-      inc(ct, 2);
-      JP^.t2 := read_n_bytes(instrm, 2);
-      JP^.t3 := read_n_bytes(instrm, 2);
-      JP^.res := read_n_bytes(instrm, 2);
-      inc(ct, 6);
-
-      Result := ct;
-      Exit;
-    end;
-
-  { For Type 2 - mapping table }
-  if (IDtype = LSE_MAPTABLE) then
-    begin
-
-      { Indicate table used }
-      JP^.need_table := 1;
-
-      { Read table ID }
-      TID := read_n_bytes(instrm, 1);
-      JP^.TID := TID;
-      inc(ct, 1);
-
-      { Read width of table entry }
-      WT := read_n_bytes(instrm, 1);
-      JP^.WT := WT;
-      if (WT <= 0) or (WT > 3) then
-        begin
-          RaiseInfo('Width of mapping table entries must be either 1,2 or 3 in this implementation. Sorry!');
-          Result := 0;
-          Exit;
-        end;
-      inc(ct, 1);
-
-      { Calculate value of MAXTAB }
-      MAXTAB := ((marker_len - 5) div WT) - 1;
-      JP^.MAXTAB := MAXTAB;
-
-      { Get table entries }
-      JP^.Table^[TID] := safecalloc((MAXTAB + 1) * SizeOf(Int), 1);
-      for i := 0 to MAXTAB do
-        begin
-          pwordarray(JP^.Table^[TID])^[i] := read_n_bytes(instrm, WT);
-        end;
-      inc(ct, (MAXTAB + 1) * WT);
-
-      Result := ct;
-      Exit;
-    end;
-
-  { Non supported types }
-  Result := 0;
-  RaiseInfo('LSE marker type %i not supported in this implementation', [IDtype]);
-end;
-
-{ Read DRI restart marker }
-function TJLSJpegMark.read_jpegls_restartmarker(instrm: TCore_Stream; JP: pjpeg_ls_header): Int;
-var
-  ct: Int;
-  marker_len: Int; { the marker length }
-  Ri: Int; { the restart interval }
-begin
-  ct := 0;
-
-  { Read marker length }
-  marker_len := read_n_bytes(instrm, 2);
-  inc(ct, 2);
-
-  { Read the restart interval }
-  Ri := read_n_bytes(instrm, marker_len - 2);
-  inc(ct, (marker_len - 2));
-
-  JP^.restart_interval := Ri;
-
-  Result := ct;
+  Inc(FPos, ACount);
+  if FPos > FLength then
+      FPos := FLength;
 end;
 
 end.

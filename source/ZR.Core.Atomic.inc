@@ -1,6 +1,7 @@
 type
   PCritical_Struct = ^TCritical_Struct;
-  TCritical_Struct_Pool_Decl__ = TZR_BL<PCritical_Struct>;
+  TCritical_Struct_Pool_Decl__ = class(TZR_BL<PCritical_Struct>)
+  end;
 
   TCritical_Struct_Pool__ = class(TCritical_Struct_Pool_Decl__)
   public
@@ -34,9 +35,9 @@ begin
   if IsConsole then
       Writeln('Init Critical');
 {$ENDIF DEBUG}
-  Lock_Pool_Cirtical__ := TCritical.Create;
-  Atom_Num_Critical__ := TCritical.Create;
-  TimeTick_Critical__ := TCritical.Create;
+  Lock_Pool_Cirtical__ := TCritical.Create('Lock_Pool_Cirtical__');
+  Atom_Num_Critical__ := TCritical.Create('Atom_Num_Critical__');
+  TimeTick_Critical__ := TCritical.Create('TimeTick_Critical__');
   Lock_Pool__ := TCritical_Struct_Pool__.Create;
 end;
 
@@ -84,7 +85,7 @@ begin
   new(Critical_Result);
   Critical_Result^.Obj := Obj;
   Critical_Result^.LEnter := 0;
-  Critical_Result^.Critical := TCritical.Create;
+  Critical_Result^.Critical := TCritical.Create('Get_Critical_Lock__');
   if Lock_Pool__.Num > 0 then
       Critical_Result^.Pool_Ptr := Lock_Pool__.Insert(Critical_Result, Lock_Pool__.First)
   else
@@ -167,6 +168,14 @@ begin
     end;
 end;
 
+function DeltaNum(const value_, Delta_: NativeInt): NativeInt;
+begin
+  if Delta_ > 0 then
+      Result := (value_ + (Delta_ - 1)) and (not(Delta_ - 1))
+  else
+      Result := value_;
+end;
+
 function DeltaStep(const value_, Delta_: NativeInt): NativeInt;
 begin
   if Delta_ > 0 then
@@ -181,10 +190,11 @@ var
   r: Boolean;
 begin
   repeat
-    TCompute.Sleep(1);
     r := True;
     for i in arry do
         r := r and (i = signal_);
+    if not r then
+        TCompute.Sleep(1);
   until r;
 end;
 
@@ -194,10 +204,11 @@ var
   r: Boolean;
 begin
   repeat
-    TCompute.Sleep(1);
     r := True;
     for p in arry do
         r := r and (p^ = signal_);
+    if not r then
+        TCompute.Sleep(1);
   until r;
 end;
 
@@ -207,10 +218,11 @@ var
   r: Boolean;
 begin
   repeat
-    TCompute.Sleep(1);
     r := True;
     for i in arry do
         r := r and (i = signal_);
+    if not r then
+        TCompute.Sleep(1);
   until r;
 end;
 
@@ -220,185 +232,277 @@ var
   r: Boolean;
 begin
   repeat
-    TCompute.Sleep(1);
     r := True;
     for p in arry do
         r := r and (p^ = signal_);
+    if not r then
+        TCompute.Sleep(1);
   until r;
 end;
 
-procedure AtomInc(var x: Int64);
+function AtomInc(var x: Int64): Int64;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Inc(x);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    // Atomically increment by 1, return the new value
+    Result := InterlockedExchangeAdd64(x, 1) + 1;
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Inc(x);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicIncrement(x);
+  Result := System.AtomicIncrement(x);
 {$ENDIF FPC}
 end;
 
-procedure AtomInc(var x: Int64; const v: Int64);
+function AtomInc(var x: Int64; const v: Int64): Int64;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Inc(x, v);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    // Atomically add v, return the new value
+    Result := InterlockedExchangeAdd64(x, v) + v;
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Inc(x, v);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicIncrement(x, v);
+  Result := System.AtomicIncrement(x, v);
 {$ENDIF FPC}
 end;
 
-procedure AtomDec(var x: Int64);
+function AtomDec(var x: Int64): Int64;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Dec(x);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    // Atomically decrement by 1, return the new value
+    Result := InterlockedExchangeAdd64(x, -1) - 1;
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Dec(x);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicDecrement(x);
+  Result := System.AtomicDecrement(x);
 {$ENDIF FPC}
 end;
 
-procedure AtomDec(var x: Int64; const v: Int64);
+function AtomDec(var x: Int64; const v: Int64): Int64;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Dec(x, v);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    // Atomically subtract v, return the new value
+    Result := InterlockedExchangeAdd64(x, -v) - v;
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Dec(x, v);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicDecrement(x, v);
+  Result := System.AtomicDecrement(x, v);
 {$ENDIF FPC}
 end;
 
-procedure AtomInc(var x: UInt64);
+// ---------- UInt64 versions ----------
+function AtomInc(var x: UInt64): UInt64;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Inc(x);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    // Treat UInt64 as Int64 for atomic operation, convert back to UInt64
+    Result := UInt64(InterlockedExchangeAdd64(PInt64(@x)^, 1) + 1);
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Inc(x);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicIncrement(x);
+  Result := System.AtomicIncrement(x);
 {$ENDIF FPC}
 end;
 
-procedure AtomInc(var x: UInt64; const v: UInt64);
+function AtomInc(var x: UInt64; const v: UInt64): UInt64;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Inc(x, v);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    Result := UInt64(InterlockedExchangeAdd64(PInt64(@x)^, Int64(v)) + Int64(v));
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Inc(x, v);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicIncrement(x, v);
+  Result := System.AtomicIncrement(x, v);
 {$ENDIF FPC}
 end;
 
-procedure AtomDec(var x: UInt64);
+function AtomDec(var x: UInt64): UInt64;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Dec(x);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    Result := UInt64(InterlockedExchangeAdd64(PInt64(@x)^, -1) - 1);
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Dec(x);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicDecrement(x);
+  Result := System.AtomicDecrement(x);
 {$ENDIF FPC}
 end;
 
-procedure AtomDec(var x: UInt64; const v: UInt64);
+function AtomDec(var x: UInt64; const v: UInt64): UInt64;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Dec(x, v);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    Result := UInt64(InterlockedExchangeAdd64(PInt64(@x)^, -Int64(v)) - Int64(v));
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Dec(x, v);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicDecrement(x, v);
+  Result := System.AtomicDecrement(x, v);
 {$ENDIF FPC}
 end;
 
-procedure AtomInc(var x: Integer);
+// ---------- Integer versions ----------
+function AtomInc(var x: Integer): Integer;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Inc(x);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    Result := InterlockedExchangeAdd(x, 1) + 1;
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Inc(x);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicIncrement(x);
+  Result := System.AtomicIncrement(x);
 {$ENDIF FPC}
 end;
 
-procedure AtomInc(var x: Integer; const v: Integer);
+function AtomInc(var x: Integer; const v: Integer): Integer;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Inc(x, v);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    Result := InterlockedExchangeAdd(x, v) + v;
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Inc(x, v);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicIncrement(x, v);
+  Result := System.AtomicIncrement(x, v);
 {$ENDIF FPC}
 end;
 
-procedure AtomDec(var x: Integer);
+function AtomDec(var x: Integer): Integer;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Dec(x);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    Result := InterlockedExchangeAdd(x, -1) - 1;
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Dec(x);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicDecrement(x);
+  Result := System.AtomicDecrement(x);
 {$ENDIF FPC}
 end;
 
-procedure AtomDec(var x: Integer; const v: Integer);
+function AtomDec(var x: Integer; const v: Integer): Integer;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Dec(x, v);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    Result := InterlockedExchangeAdd(x, -v) - v;
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Dec(x, v);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicDecrement(x, v);
+  Result := System.AtomicDecrement(x, v);
 {$ENDIF FPC}
 end;
 
-procedure AtomInc(var x: Cardinal);
+// ---------- Cardinal versions ----------
+function AtomInc(var x: Cardinal): Cardinal;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Inc(x);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    // FPC provides an overload for Cardinal
+    Result := InterlockedExchangeAdd(x, 1) + 1;
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Inc(x);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicIncrement(x);
+  Result := System.AtomicIncrement(x);
 {$ENDIF FPC}
 end;
 
-procedure AtomInc(var x: Cardinal; const v: Cardinal);
+function AtomInc(var x: Cardinal; const v: Cardinal): Cardinal;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Inc(x, v);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    Result := InterlockedExchangeAdd(x, v) + v;
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Inc(x, v);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicIncrement(x, v);
+  Result := System.AtomicIncrement(x, v);
 {$ENDIF FPC}
 end;
 
-procedure AtomDec(var x: Cardinal);
+function AtomDec(var x: Cardinal): Cardinal;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Dec(x);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    // Decrement by 1 is equivalent to adding Cardinal(-1)
+    Result := InterlockedExchangeAdd(x, Cardinal(-1)) + Cardinal(-1);
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Dec(x);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicDecrement(x);
+  Result := System.AtomicDecrement(x);
 {$ENDIF FPC}
 end;
 
-procedure AtomDec(var x: Cardinal; const v: Cardinal);
+function AtomDec(var x: Cardinal; const v: Cardinal): Cardinal;
 begin
 {$IFDEF FPC}
-  Atom_Num_Critical__.Acquire;
-  Dec(x, v);
-  Atom_Num_Critical__.Release;
+  {$IFDEF USED_INTERLOCK}
+    // Subtract v is equivalent to adding Cardinal(-v)
+    Result := InterlockedExchangeAdd(x, Cardinal(-v)) + Cardinal(-v);
+  {$ELSE}
+    Atom_Num_Critical__.Acquire;
+    Dec(x, v);
+    Result := x;
+    Atom_Num_Critical__.Release;
+  {$ENDIF}
 {$ELSE FPC}
-  System.AtomicDecrement(x, v);
+  Result := System.AtomicDecrement(x, v);
 {$ENDIF FPC}
 end;

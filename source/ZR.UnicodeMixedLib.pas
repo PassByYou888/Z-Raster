@@ -1,6 +1,53 @@
-{ ****************************************************************************** }
-{ * MixedLibrary                                                               * }
-{ ****************************************************************************** }
+﻿(*
+  *******************************************************************************
+  * Z.UnicodeMixedLib - Multi-purpose Utility Library (Unicode Mixed Library)   *
+  *                                                                             *
+  * This unit is a core collection of general-purpose utilities for the         *
+  * Z-framework. It provides cross-platform, cross-compiler (Delphi/FPC)        *
+  * functions covering the following major areas:                               *
+  *                                                                             *
+  *   - File system operations: existence checks, creation, deletion, copying,  *
+  *     renaming, directory traversal, path normalisation, combination,         *
+  *     splitting, and retrieval of file times and sizes.                       *
+  *   - Advanced file I/O: stream-based reading/writing via TIOHnd with         *
+  *     read/write caching, prefetch, bulk writes, fixed-length string fields,  *
+  *     and reliable file streams (with backup/restore).                        *
+  *   - String handling: case conversion, splitting (continuous or              *
+  *     discontinuity), replacement, deletion, trimming, substring extraction,  *
+  *     word extraction, wildcard matching * and ?, multi-pattern matching,     *
+  *     and batch substitution.                                                 *
+  *   - Type conversion and formatting: numbers ↔ strings (integer, float,      *
+  *     hex), booleans, date/time, variants, pointers, and smart formatting     *
+  *     of sizes (bytes/KB/MB/GB).                                              *
+  *   - Encoding and hashing: Base64 encoding/decoding, URL encoding/decoding,  *
+  *     HTML entity encoding, MD5 (incremental, file/stream/string),            *
+  *     and CRC16/CRC32 checksums.                                              *
+  *   - Random number generation: thread-safe MT19937-based random integers,    *
+  *     floats, and ranges.                                                     *
+  *   - File MD5 caching: asynchronous precomputation of file MD5 hashes,       *
+  *     with support for batch directory caching to avoid redundant             *
+  *     recomputation.                                                          *
+  *   - Network URL parsing: RTSP/RTMP URL decomposition and composition,       *
+  *     including user/password separation.                                     *
+  *   - Component persistence: reading/writing Delphi/FPC components            *
+  *     (TComponent) to/from streams, and copying component data.               *
+  *   - CSV parsing: callback-based CSV import with flexible header and         *
+  *     data row handling.                                                      *
+  *   - Dynamic library loading: cross-platform loading of shared libraries     *
+  *     (.dll/.so/.dylib) with caching of loaded handles.                       *
+  *   - Miscellaneous utilities: percentage calculation, timestamp formatting,  *
+  *     binary-string ↔ integer conversion, memory ASCII detection,             *
+  *     and memory buffer saving to file.                                       *
+  *                                                                             *
+  * Design goals:                                                               *
+  *   - Provide a unified, highly portable set of low-level tools to reduce     *
+  *     code duplication.                                                       *
+  *   - Performance-oriented, with optimisations for I/O and string             *
+  *     operations (caching, block processing).                                 *
+  *   - Seamless integration with Z.Core and other foundational libraries,      *
+  *     forming a complete Z-framework ecosystem.                               *
+  *******************************************************************************
+*)
 unit ZR.UnicodeMixedLib;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -15,66 +62,88 @@ uses
   ZR.FPC.GenericList,
 {$IFDEF MSWINDOWS} Windows, {$ENDIF MSWINDOWS}
 {$ELSE FPC}
-{$IFDEF MSWINDOWS} Windows, {$ENDIF MSWINDOWS}
+  {$IFDEF MSWINDOWS} Winapi.Windows, {$ENDIF MSWINDOWS}
   System.IOUtils,
 {$ENDIF FPC}
   SysUtils, Types, Math, Variants,
-  ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.ListEngine;
+  ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.Int128, ZR.ListEngine, ZR.MemoryStream;
 
+{
+  Constant definitions for common data type sizes and error codes.
+  These constants provide portable size information and standardised
+  error codes for file I/O operations.
+}
 const
-  C_Max_UInt32 = $FFFFFFFF;
-  C_Address_Size = SizeOf(Pointer);
-  C_Pointer_Size = C_Address_Size;
-  C_Integer_Size = 4;
-  C_Int64_Size = 8;
-  C_UInt64_Size = 8;
-  C_Single_Size = 4;
-  C_Double_Size = 8;
-  C_Small_Int_Size = 2;
-  C_Byte_Size = 1;
-  C_Short_Int_Size = 1;
-  C_Word_Size = 2;
-  C_DWord_Size = 4;
-  C_Cardinal_Size = 4;
-  C_Boolean_Size = 1;
-  C_Bool_Size = 1;
-  C_MD5_Size = 16;
+  C_Max_UInt32 = $FFFFFFFF; // Maximum 32-bit unsigned integer.
+  C_Address_Size = SizeOf(Pointer); // Size of a pointer (4 or 8 bytes).
+  C_Pointer_Size = C_Address_Size; // Alias for pointer size.
+  C_Integer_Size = 4; // Size of Integer type.
+  C_Int64_Size = 8; // Size of Int64.
+  C_UInt64_Size = 8; // Size of UInt64.
+  C_Int128_Size = 16; // Size of Int128.
+  C_UInt128_Size = 16; // Size of UInt128.
+  C_Single_Size = 4; // Size of Single.
+  C_Double_Size = 8; // Size of Double.
+  C_Small_Int_Size = 2; // Size of SmallInt.
+  C_Byte_Size = 1; // Size of Byte.
+  C_Short_Int_Size = 1; // Size of ShortInt.
+  C_Word_Size = 2; // Size of Word.
+  C_DWord_Size = 4; // Size of DWord.
+  C_Cardinal_Size = 4; // Size of Cardinal.
+  C_Boolean_Size = 1; // Size of Boolean.
+  C_Bool_Size = 1; // Size of Bool.
+  C_MD5_Size = 16; // Size of MD5 digest (16 bytes).
 
-  C_PrepareReadCacheSize = 512;
-  C_Buffer_Chunk_Size = $F000;
+  C_PrepareReadCacheSize = 512; // Size of read-ahead cache for file I/O.
+  C_Buffer_Chunk_Size = $F000; // Chunk size for buffered I/O operations (61440 bytes).
 
-  C_Flush_And_Seek_Error = -912;
-  C_StringError = -911;
-  C_SeekError = -910;
-  C_FileWriteError = -909;
-  C_FileReadError = -908;
-  C_FileHandleError = -907;
-  C_OpenFileError = -905;
-  C_NotOpenFile = -904;
-  C_CreateFileError = -903;
-  C_FileIsActive = -902;
-  C_NotFindFile = -901;
-  C_NotError = -900;
+  { Error codes for TIOHnd operations. All negative to distinguish from success. }
+  C_Flush_And_Seek_Error = -912; // Error during flush and seek.
+  C_StringError = -911; // String conversion error.
+  C_SeekError = -910; // Seek operation failed.
+  C_FileWriteError = -909; // Write operation failed.
+  C_FileReadError = -908; // Read operation failed.
+  C_FileHandleError = -907; // Invalid file handle.
+  C_OpenFileError = -905; // File open failed.
+  C_NotOpenFile = -904; // File not open.
+  C_CreateFileError = -903; // File creation failed.
+  C_FileIsActive = -902; // File is already open.
+  C_NotFindFile = -901; // File not found.
+  C_NotError = -900; // No error.
 
 type
+  { Alias for SystemString to avoid naming conflicts. }
   U_SystemString = SystemString;
+  { Alias for TPascalString as a unified string type. }
   U_String = TPascalString;
+  { Alias for SystemChar as a unified character type. }
   U_Char = SystemChar;
+  { Dynamic array of system strings. }
   U_StringArray = array of U_SystemString;
+  { Alias for U_StringArray. }
   U_ArrayString = U_StringArray;
+  { Alias for TBytes. }
   U_Bytes = TBytes;
 
+  { Alias for TSearchRec used in file search operations. }
   TSR = TSearchRec;
+  { Alias for TCore_Stream as a unified stream type. }
   U_Stream = TCore_Stream;
 
+  {
+    TReliableFileStream – a file stream that creates a backup copy on write
+    operations to prevent data loss. When the stream is closed, the original
+    file is replaced by the backup (if write operations occurred). This
+    provides atomic file updates.
+  }
   TReliableFileStream = class(TCore_Stream)
   protected
-    FSource_IO, FBackup_IO: TCore_FileStream;
-    FActivted: Boolean;
-    FFileName, Backup_FileName: SystemString;
+    FSource_IO, FBackup_IO: TCore_FileStream; // Original and backup file streams.
+    FActivted: Boolean; // True if backup is active (write mode).
+    FFileName, Backup_FileName: SystemString; // Original and backup filenames.
 
-    procedure InitIO;
-    procedure FreeIO;
+    procedure InitIO; // Initialise backup stream and copy original data.
+    procedure FreeIO; // Finalise backup and replace original file.
 
     procedure SetSize(const NewSize: Int64); overload; override;
     procedure SetSize(NewSize: longint); overload; override;
@@ -91,43 +160,58 @@ type
     function Seek(const Offset: Int64; origin: TSeekOrigin): Int64; override;
   end;
 
+  { Pointer to a TIOHnd record. }
   PIOHnd = ^TIOHnd;
 
+  {
+    TIOHnd_Cache – internal cache management for I/O handles.
+    Supports both read and write caching to reduce system calls.
+  }
   TIOHnd_Cache = record
   private
-    PrepareWriteBuff: U_Stream;
-    PrepareReadPosition: Int64;
-    PrepareReadBuff: U_Stream;
+    PrepareWriteBuff: U_Stream; // Buffer for buffered writes.
+    PrepareReadPosition: Int64; // Current position in the read cache.
+    PrepareReadBuff: U_Stream; // Buffer for buffered reads.
   public
-    UsedWriteCache: Boolean;
-    UsedReadCache: Boolean;
+    UsedWriteCache: Boolean; // True if write caching is enabled.
+    UsedReadCache: Boolean; // True if read caching is enabled.
   end;
 
+  {
+    TIOHnd – a record representing an open file or stream handle with
+    associated metadata and caching support. This is the core of the
+    portable I/O subsystem.
+  }
   TIOHnd = record
   public
-    IsOnlyRead: Boolean;
-    IsOpen: Boolean;
-    AutoFree: Boolean;
-    Handle: U_Stream;
-    Time: TDateTime;
-    Size: Int64;
-    Position: Int64;
-    FileName: U_String;
-    Cache: TIOHnd_Cache;
-    IORead, IOWrite: Int64;
-    ChangeFromWrite: Boolean;
-    FixedStringL: Byte;
-    Data: Pointer;
-    Return: Integer;
+    IsOnlyRead: Boolean; // True if the handle is read-only.
+    IsOpen: Boolean; // True if the handle is open.
+    AutoFree: Boolean; // True if the underlying stream should be freed on close.
+    Handle: U_Stream; // Underlying stream object.
+    Time: TDateTime; // Last modification time.
+    Size: Int64; // Total size of the file/stream.
+    Position: Int64; // Current position.
+    FileName: U_String; // File name (if any).
+    Cache: TIOHnd_Cache; // Caching information.
+    IORead, IOWrite: Int64; // Total bytes read/written.
+    ChangeFromWrite: Boolean; // True if the file has been written to.
+    FixedStringL: Byte; // Fixed length for fixed-length string fields.
+    Data: Pointer; // User-defined data pointer.
+    Return: Integer; // Last error code (negative value).
 
+    { Convert a fixed-length byte array (with length prefix) to a Pascal string. }
     function FixedString2Pascal(S: TBytes): TPascalString;
+    { Convert a Pascal string to a fixed-length byte array (with length prefix). }
     procedure Pascal2FixedString(var n: TPascalString; var out_: TBytes);
+    { Check if a Pascal string would overflow the fixed-length buffer. }
     function CheckFixedStringLoss(S: TPascalString): Boolean;
   end;
 
+  { Type for a byte array that can be indexed beyond the declared size. }
   U_ByteArray = array [0 .. MaxInt div SizeOf(Byte) - 1] of Byte;
   P_ByteArray = ^U_ByteArray;
 
+  { Helper class for TListPascalString to fill arrays and import from arrays. }
   TListPascalString_Helper_ = class helper for TListPascalString
   public
     procedure FillToArry(var Output_: U_StringArray);
@@ -135,6 +219,7 @@ type
     procedure Add_Arry(arry: U_StringArray);
   end;
 
+  { Helper class for TStringBigList to fill arrays and import from arrays. }
   TStringBigList_Helper_ = class helper for TStringBigList
   public
     procedure FillToArry(var Output_: U_StringArray);
@@ -142,30 +227,31 @@ type
     procedure Add_Arry(arry: U_StringArray);
   end;
 
-function umlBytesOf(const S: TPascalString): TBytes;
-function umlStringOf(const S: TBytes): TPascalString; overload;
+function umlBytesOf(const S: TPascalString): TBytes; { Convert a TPascalString to a TBytes (UTF-8 encoded). }
+function umlStringOf(const S: TBytes): TPascalString; overload; { Convert a TBytes (UTF-8) to a TPascalString. }
+function umlNewString(const S: TPascalString): PPascalString; { Allocate a new TPascalString on the heap and initialise it. }
+procedure umlFreeString(const p: PPascalString); { Free a PPascalString allocated with umlNewString. }
+function umlComparePosStr(const S: TPascalString; Offset: Integer; const t: TPascalString): Boolean; { Compare a substring of S (starting at Offset) with t, case-sensitive. }
+function umlPos(const SubStr, S: TPascalString; const Offset: Integer = 1): Integer; { Find the position of SubStr in S, starting from Offset (1-based). Returns 0 if not found. }
 
-function umlNewString(const S: TPascalString): PPascalString;
-procedure umlFreeString(const p: PPascalString);
+function umlVarToStr(const v: Variant; const Base64Conver: Boolean): TPascalString; overload; { Convert a Variant to a TPascalString, optionally encoding non-printable characters in Base64. }
+function umlVarToStr(const v: Variant): TPascalString; overload; { Convert a Variant to a TPascalString with Base64 conversion enabled by default. }
+function umlStrToVar(const S: TPascalString): Variant; { Convert a TPascalString back to a Variant, decoding Base64 if present. }
 
-function umlComparePosStr(const S: TPascalString; Offset: Integer; const t: TPascalString): Boolean;
-function umlPos(const SubStr, S: TPascalString; const Offset: Integer = 1): Integer;
+function umlMax(const v1, v2: UInt64): UInt64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two unsigned 64-bit values. }
+function umlMax(const v1, v2: Cardinal): Cardinal; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two 32-bit Cardinals. }
+function umlMax(const v1, v2: Word): Word; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two Words. }
+function umlMax(const v1, v2: Byte): Byte; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two Bytes. }
+function umlMax(const v1, v2: Int64): Int64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two 64-bit signed integers. }
+function umlMax(const v1, v2: Integer): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two Integers. }
+function umlMax(const v1, v2: SmallInt): SmallInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two SmallInts. }
+function umlMax(const v1, v2: ShortInt): ShortInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two ShortInts. }
+function umlMax(const v1, v2: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two Double values. }
+function umlMax(const v1, v2: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two Single values. }
+function umlMax(const v1, v2: UInt128): UInt128; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two UInt128 values. }
+function umlMax(const v1, v2: Int128): Int128; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Return the maximum of two Int128 values. }
 
-function umlVarToStr(const v: Variant; const Base64Conver: Boolean): TPascalString; overload;
-function umlVarToStr(const v: Variant): TPascalString; overload;
-function umlStrToVar(const S: TPascalString): Variant;
-
-function umlMax(const v1, v2: UInt64): UInt64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlMax(const v1, v2: Cardinal): Cardinal; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlMax(const v1, v2: Word): Word; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlMax(const v1, v2: Byte): Byte; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlMax(const v1, v2: Int64): Int64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlMax(const v1, v2: Integer): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlMax(const v1, v2: SmallInt): SmallInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlMax(const v1, v2: ShortInt): ShortInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlMax(const v1, v2: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlMax(const v1, v2: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-
+{ Return the minimum of two values (overloaded for all numeric types). }
 function umlMin(const v1, v2: UInt64): UInt64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlMin(const v1, v2: Cardinal): Cardinal; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlMin(const v1, v2: Word): Word; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
@@ -176,7 +262,10 @@ function umlMin(const v1, v2: SmallInt): SmallInt; {$IFDEF INLINE_ASM} inline; {
 function umlMin(const v1, v2: ShortInt): ShortInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlMin(const v1, v2: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlMin(const v1, v2: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function umlMin(const v1, v2: UInt128): UInt128; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function umlMin(const v1, v2: Int128): Int128; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 
+{ Clamp a value between min and max (overloaded for numeric types). }
 function umlClamp(const v, min_, max_: Integer): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlClamp(const v, min_, max_: UInt64): UInt64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlClamp(const v, min_, max_: Cardinal): Cardinal; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
@@ -187,8 +276,11 @@ function umlClamp(const v, min_, max_: SmallInt): SmallInt; {$IFDEF INLINE_ASM} 
 function umlClamp(const v, min_, max_: ShortInt): ShortInt; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlClamp(const v, min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlClamp(const v, min_, max_: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function umlClamp(const v, min_, max_: UInt128): UInt128; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function umlClamp(const v, min_, max_: Int128): Int128; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 
-function umlInRange(const v, min_, max_: Integer): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+{ Check if v is within [min, max] (inclusive) for various types. }
+function umlInRange(const v, min_, max_: Integer): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Check if v is within [min, max] (inclusive) for various types. }
 function umlInRange(const v, min_, max_: UInt64): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlInRange(const v, min_, max_: Cardinal): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlInRange(const v, min_, max_: Word): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
@@ -198,317 +290,312 @@ function umlInRange(const v, min_, max_: SmallInt): Boolean; {$IFDEF INLINE_ASM}
 function umlInRange(const v, min_, max_: ShortInt): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlInRange(const v, min_, max_: Double): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 function umlInRange(const v, min_, max_: Single): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function umlInRange(const v, min_, max_: UInt128): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function umlInRange(const v, min_, max_: Int128): Boolean; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
 
-function umlCompareText(s1, s2: TPascalString): Integer;
+function umlCompareText(s1, s2: TPascalString): Integer; { Perform a case-insensitive comparison of two TPascalStrings, returning -1, 0, or 1. }
+function umlGetResourceStream(const FileName: TPascalString): TCore_Stream; { Obtain a resource stream from the executable's resources by name. }
 
-function umlGetResourceStream(const FileName: TPascalString): TCore_Stream;
+function umlSameVarValue(const v1, v2: Variant): Boolean; { Compare two Variants for equality (using VarSameValue). }
+function umlSameVariant(const v1, v2: Variant): Boolean; { Alias for umlSameVarValue. }
 
-function umlSameVarValue(const v1, v2: Variant): Boolean;
-function umlSameVariant(const v1, v2: Variant): Boolean;
+function umlRandom(const rnd: TMT19937Random): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Generate a random integer using a given TRandom instance (range 0..MaxInt). }
+function umlRandom: Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Generate a random integer using the global MT19937 generator (range 0..MaxInt). }
+function umlRandomRange(const rnd: TMT19937Random; const min_, max_: Integer): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Generate a random integer in [min_, max_] using a given TRandom instance. }
+function umlRandomRange64(const rnd: TMT19937Random; const min_, max_: Int64): Int64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Generate a random Int64 in [min_, max_] using a given TRandom. }
+function umlRandomRangeS(const rnd: TMT19937Random; const min_, max_: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Generate a random Single in [min_, max_] using a given TRandom. }
+function umlRandomRangeD(const rnd: TMT19937Random; const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Generate a random Double in [min_, max_] using a given TRandom. }
+function umlRandomRangeF(const rnd: TMT19937Random; const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Generate a random Double in [min_, max_] using a given TRandom (alias). }
+function umlRandomRange(const min_, max_: Integer): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Generate a random integer in [min_, max_] using the global MT19937 generator. }
+function umlRandomRange64(const min_, max_: Int64): Int64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Generate a random Int64 in [min_, max_] using the global generator. }
+function umlRandomRangeS(const min_, max_: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Generate a random Single in [min_, max_] using the global generator. }
+function umlRandomRangeD(const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Generate a random Double in [min_, max_] using the global generator. }
+function umlRandomRangeF(const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Alias for umlRandomRangeD. }
+function umlRR(const rnd: TMT19937Random; const min_, max_: Integer): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Shorter alias for umlRandomRange (with TRandom). }
+function umlRR64(const rnd: TMT19937Random; const min_, max_: Int64): Int64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Shorter alias for umlRandomRange64 (with TRandom). }
+function umlRRS(const rnd: TMT19937Random; const min_, max_: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Shorter alias for umlRandomRangeS (with TRandom). }
+function umlRRD(const rnd: TMT19937Random; const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Shorter alias for umlRandomRangeD (with TRandom). }
+function umlRRF(const rnd: TMT19937Random; const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Shorter alias for umlRandomRangeF (with TRandom). }
+function umlRR(const min_, max_: Integer): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Shorter alias for umlRandomRange (global generator). }
+function umlRR64(const min_, max_: Int64): Int64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Shorter alias for umlRandomRange64 (global). }
+function umlRRS(const min_, max_: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Shorter alias for umlRandomRangeS (global). }
+function umlRRD(const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Shorter alias for umlRandomRangeD (global). }
+function umlRRF(const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload; { Shorter alias for umlRandomRangeF (global). }
 
-function umlRandom(const rnd: TMT19937Random): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRandom: Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function umlDefaultTime: Double; { Return the current date/time as a TDateTime (alias for Now). }
+function umlNow: Double; { Return the current date/time. }
+function umlTime: Double; { Return the current time portion (alias for Time). }
+function umlDate: Double; { Return the current date portion (alias for Date). }
 
-function umlRandomRange(const rnd: TMT19937Random; const min_, max_: Integer): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRandomRange64(const rnd: TMT19937Random; const min_, max_: Int64): Int64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRandomRangeS(const rnd: TMT19937Random; const min_, max_: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRandomRangeD(const rnd: TMT19937Random; const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRandomRangeF(const rnd: TMT19937Random; const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRandomRange(const min_, max_: Integer): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRandomRange64(const min_, max_: Int64): Int64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRandomRangeS(const min_, max_: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRandomRangeD(const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRandomRangeF(const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function umlDefaultAttrib: Integer; { Return a default file attribute (0). }
 
-function umlRR(const rnd: TMT19937Random; const min_, max_: Integer): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRR64(const rnd: TMT19937Random; const min_, max_: Int64): Int64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRRS(const rnd: TMT19937Random; const min_, max_: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRRD(const rnd: TMT19937Random; const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRRF(const rnd: TMT19937Random; const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRR(const min_, max_: Integer): Integer; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRR64(const min_, max_: Int64): Int64; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRRS(const min_, max_: Single): Single; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRRD(const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
-function umlRRF(const min_, max_: Double): Double; {$IFDEF INLINE_ASM} inline; {$ENDIF INLINE_ASM} overload;
+function umlBoolToStr(const Value: Boolean): TPascalString; { Convert a Boolean to a TPascalString ('True' or 'False'). }
+function umlStrToBool(const Value: TPascalString; Default_: Boolean): Boolean; overload; { Convert a TPascalString to Boolean, using a default if conversion fails. }
+function umlStrToBool(const Value: TPascalString): Boolean; overload; { Convert a TPascalString to Boolean, defaulting to False. }
 
-function umlDefaultTime: Double;
-function umlNow: Double;
-function umlTime: Double;
-function umlDate: Double;
-function umlDefaultAttrib: Integer;
-function umlBoolToStr(const Value: Boolean): TPascalString;
-function umlStrToBool(const Value: TPascalString; Default_: Boolean): Boolean; overload;
-function umlStrToBool(const Value: TPascalString): Boolean; overload;
+function umlFileExists(const FileName: TPascalString): Boolean; { Check if a file exists. }
+function umlDirectoryExists(const DirectoryName: TPascalString): Boolean; { Check if a directory exists. }
+function umlCreateDirectory(const DirectoryName: TPascalString): Boolean; { Create a directory (including intermediate directories if needed). Returns True if successful or already exists. }
+function umlCurrentDirectory: TPascalString; { Return the current working directory as a TPascalString. }
+function umlCurrentPath: TPascalString; { Return the current working directory with a trailing path separator. }
+function umlGetCurrentPath: TPascalString; { Alias for umlCurrentPath. }
+procedure umlSetCurrentPath(ph: TPascalString); { Set the current working directory. }
 
-function umlFileExists(const FileName: TPascalString): Boolean;
-function umlDirectoryExists(const DirectoryName: TPascalString): Boolean;
-function umlCreateDirectory(const DirectoryName: TPascalString): Boolean;
-function umlCurrentDirectory: TPascalString;
-function umlCurrentPath: TPascalString;
-function umlGetCurrentPath: TPascalString;
-procedure umlSetCurrentPath(ph: TPascalString);
+function umlFindFirstFile(const FileName: TPascalString; var SR: TSR): Boolean; { Find the first file matching a pattern (SR is a TSearchRec). Returns True if found. }
+function umlFindNextFile(var SR: TSR): Boolean; { Find the next file in a search initiated by umlFindFirstFile. }
+function umlFindFirstDir(const DirName: TPascalString; var SR: TSR): Boolean; { Find the first directory matching a pattern. }
+function umlFindNextDir(var SR: TSR): Boolean; { Find the next directory in a search. }
+procedure umlFindClose(var SR: TSR); { Close a search handle (SR). }
 
-function umlFindFirstFile(const FileName: TPascalString; var SR: TSR): Boolean;
-function umlFindNextFile(var SR: TSR): Boolean;
-function umlFindFirstDir(const DirName: TPascalString; var SR: TSR): Boolean;
-function umlFindNextDir(var SR: TSR): Boolean;
-procedure umlFindClose(var SR: TSR);
+function uml_Get_File_To_List(const FullPath: TPascalString; AsLst: TCore_Strings): Integer; overload; { Add all files in a directory to a TCore_Strings list. Returns count. }
+function uml_Get_Dir_To_List(const FullPath: TPascalString; AsLst: TCore_Strings): Integer; overload; { Add all subdirectories to a TCore_Strings list. Returns count. }
+function uml_Get_File_To_List(const FullPath: TPascalString; AsLst: TPascalStringList): Integer; overload; { Add all files in a directory to a TPascalStringList. Returns count. }
+function uml_Get_Dir_To_List(const FullPath: TPascalString; AsLst: TPascalStringList): Integer; overload; { Add all subdirectories to a TPascalStringList. Returns count. }
+function umlGet_File_Full_Array(const FullPath: TPascalString): U_StringArray; { Return an array of full paths of all files in a directory (excluding subdirectories). }
+function umlGet_Path_Full_Array(const FullPath: TPascalString): U_StringArray; { Return an array of full paths of all subdirectories. }
+function umlGet_File_Array(const FullPath: TPascalString): U_StringArray; { Return an array of file names (without path) in a directory. }
+function umlGet_Path_Array(const FullPath: TPascalString): U_StringArray; { Return an array of directory names (without path) in a directory. }
 
-function uml_Get_File_To_List(const FullPath: TPascalString; AsLst: TCore_Strings): Integer; overload;
-function uml_Get_Dir_To_List(const FullPath: TPascalString; AsLst: TCore_Strings): Integer; overload;
-function uml_Get_File_To_List(const FullPath: TPascalString; AsLst: TPascalStringList): Integer; overload;
-function uml_Get_Dir_To_List(const FullPath: TPascalString; AsLst: TPascalStringList): Integer; overload;
-
-function umlGet_File_Full_Array(const FullPath: TPascalString): U_StringArray;
-function umlGet_Path_Full_Array(const FullPath: TPascalString): U_StringArray;
-function umlGet_File_Array(const FullPath: TPascalString): U_StringArray;
-function umlGet_Path_Array(const FullPath: TPascalString): U_StringArray;
-
-function umlFixedPath(S: TPascalString): TPascalString;
-function umlCombinePath(const s1, s2: TPascalString): TPascalString;
-function umlCombineFileName(const pathName, FileName: TPascalString): TPascalString;
-function umlCombineUnixPath(const s1, s2: TPascalString): TPascalString;
-function umlCombineUnixFileName(const pathName, FileName: TPascalString): TPascalString;
-function umlCombineWinPath(const s1, s2: TPascalString): TPascalString;
-function umlCombineWinFileName(const pathName, FileName: TPascalString): TPascalString;
-function umlGetFileName(platform_: TExecutePlatform; const S: TPascalString): TPascalString; overload;
-function umlGetFileName(const S: TPascalString): TPascalString; overload;
-function umlGetWindowsFileName(const S: TPascalString): TPascalString;
-function umlGetUnixFileName(const S: TPascalString): TPascalString;
-function umlGetFilePath(platform_: TExecutePlatform; const S: TPascalString): TPascalString; overload;
-function umlGetFilePath(const S: TPascalString): TPascalString; overload;
-function umlGetWindowsFilePath(const S: TPascalString): TPascalString;
-function umlGetUnixFilePath(const S: TPascalString): TPascalString;
-function umlChangeFileExt(const S, ext: TPascalString): TPascalString;
-function umlGetFileExt(const S: TPascalString): TPascalString;
+function umlFixedPath(S: TPascalString): TPascalString; { Normalise a path to the current platform's preferred separator and ensure trailing separator. }
+function umlCombinePath(const s1, s2: TPascalString): TPascalString; { Combine two path components using the platform's path separator. }
+function umlCombineFileName(const pathName, FileName: TPascalString): TPascalString; { Combine a path and a file name using the platform's separator. }
+function umlCombineUnixPath(const s1, s2: TPascalString): TPascalString; { Combine two path components using Unix '/' separator. }
+function umlCombineUnixFileName(const pathName, FileName: TPascalString): TPascalString; { Combine a Unix path and file name. }
+function umlCombineWinPath(const s1, s2: TPascalString): TPascalString; { Combine two path components using Windows '\' separator. }
+function umlCombineWinFileName(const pathName, FileName: TPascalString): TPascalString; { Combine a Windows path and file name. }
+function umlGetFileName(platform_: TExecutePlatform; const S: TPascalString): TPascalString; overload; { Extract the file name from a path, given a specific platform. }
+function umlGetFileName(const S: TPascalString): TPascalString; overload; { Extract the file name from a path using the current platform. }
+function umlGetWindowsFileName(const S: TPascalString): TPascalString; { Extract the file name from a Windows path. }
+function umlGetUnixFileName(const S: TPascalString): TPascalString; { Extract the file name from a Unix path. }
+function umlGetFilePath(platform_: TExecutePlatform; const S: TPascalString): TPascalString; overload; { Extract the directory path from a path, given a platform. }
+function umlGetFilePath(const S: TPascalString): TPascalString; overload; { Extract the directory path from a path using the current platform. }
+function umlGetWindowsFilePath(const S: TPascalString): TPascalString; { Extract the directory path from a Windows path. }
+function umlGetUnixFilePath(const S: TPascalString): TPascalString; { Extract the directory path from a Unix path. }
+function umlChangeFileExt(const S, ext: TPascalString): TPascalString; { Change the file extension of a path. If ext does not start with '.', it is added. }
+function umlGetFileExt(const S: TPascalString): TPascalString; { Return the file extension (including the dot) of a path. }
 
 { FileIO }
-procedure InitIOHnd(var IOHnd: TIOHnd);
-function umlFileCreateAsStream(const FileName: TPascalString; stream: U_Stream; var IOHnd: TIOHnd; OnlyRead_: Boolean): Boolean; overload;
-function umlFileCreateAsStream(const FileName: TPascalString; stream: U_Stream; var IOHnd: TIOHnd): Boolean; overload;
-function umlFileCreateAsStream(stream: U_Stream; var IOHnd: TIOHnd): Boolean; overload;
-function umlFileCreateAsStream(stream: U_Stream; var IOHnd: TIOHnd; OnlyRead_: Boolean): Boolean; overload;
-function umlFileOpenAsStream(const FileName: TPascalString; stream: U_Stream; var IOHnd: TIOHnd; OnlyRead_: Boolean): Boolean;
-function umlFileCreateAsMemory(var IOHnd: TIOHnd): Boolean;
-function umlFileCreate(const FileName: TPascalString; var IOHnd: TIOHnd): Boolean;
-function umlFileOpen(const FileName: TPascalString; var IOHnd: TIOHnd; OnlyRead_: Boolean): Boolean;
-function umlFileClose(var IOHnd: TIOHnd): Boolean;
-function umlFileUpdate(var IOHnd: TIOHnd): Boolean;
-function umlFileTest(var IOHnd: TIOHnd): Boolean;
-procedure umlResetPrepareRead(var IOHnd: TIOHnd);
-function umlFilePrepareRead(var IOHnd: TIOHnd; Size: Int64; var buff): Boolean;
-function umlFileRead(var IOHnd: TIOHnd; const Size: Int64; var buff): Boolean;
-function umlBlockRead(var IOHnd: TIOHnd; var buff; const Size: Int64): Boolean;
-function umlFilePrepareWrite(var IOHnd: TIOHnd): Boolean;
-function umlFileFlushWriteCache(var IOHnd: TIOHnd): Boolean;
-function umlFileWrite(var IOHnd: TIOHnd; const Size: Int64; const buff): Boolean;
-function umlBlockWrite(var IOHnd: TIOHnd; const buff; const Size: Int64): Boolean;
-function umlFileWriteFixedString(var IOHnd: TIOHnd; var Value: TPascalString): Boolean;
-function umlFileReadFixedString(var IOHnd: TIOHnd; var Value: TPascalString): Boolean;
-function umlCheckSeedPos(var IOHnd: TIOHnd; Pos_: Int64): Boolean;
-function umlFileSeek(var IOHnd: TIOHnd; const Pos_: Int64): Boolean;
-function umlFileSetSize(var IOHnd: TIOHnd; siz_: Int64): Boolean;
-function umlFileGetPOS(var IOHnd: TIOHnd): Int64;
-function umlFilePOS(var IOHnd: TIOHnd): Int64;
-function umlFileGetSize(var IOHnd: TIOHnd): Int64;
-function umlFileSize(var IOHnd: TIOHnd): Int64;
-function umlGetFileTime(const FileName: TPascalString): TDateTime;
-procedure umlSetFileTime(const FileName: TPascalString; newTime: TDateTime);
-function umlGetFileSize(const FileName: TPascalString): Int64;
-function umlGetFileCount(const FileName: TPascalString): Integer;
-function umlGetFileDateTime(const FileName: TPascalString): TDateTime;
-function umlDeleteFile(const FileName: TPascalString; const _VerifyCheck: Boolean): Boolean; overload;
-function umlDeleteFile(const FileName: TPascalString): Boolean; overload;
-function umlCopyFile(const SourFile, DestFile: TPascalString): Boolean;
-function umlRenameFile(const OldName, NewName: TPascalString): Boolean;
+procedure InitIOHnd(var IOHnd: TIOHnd); { Initialise a TIOHnd record to a safe default state. }
+function umlFileCreateAsStream(const FileName: TPascalString; stream: U_Stream; var IOHnd: TIOHnd; OnlyRead_: Boolean): Boolean; overload; { Create an I/O handle from an existing stream, associating it with a file name. Optionally read-only. }
+function umlFileCreateAsStream(const FileName: TPascalString; stream: U_Stream; var IOHnd: TIOHnd): Boolean; overload; { Create an I/O handle from an existing stream with read/write access. }
+function umlFileCreateAsStream(stream: U_Stream; var IOHnd: TIOHnd): Boolean; overload; { Create an I/O handle from an existing stream with read/write access (no file name). }
+function umlFileCreateAsStream(stream: U_Stream; var IOHnd: TIOHnd; OnlyRead_: Boolean): Boolean; overload; { Create an I/O handle from an existing stream, optionally read-only. }
+function umlFileOpenAsStream(const FileName: TPascalString; stream: U_Stream; var IOHnd: TIOHnd; OnlyRead_: Boolean): Boolean; { Open an existing stream and associate with a file name, optionally read-only. }
+function umlFileCreateAsMemory(var IOHnd: TIOHnd): Boolean; { Create an in-memory I/O handle (using a TMS64 stream). }
+function umlFileCreate(const FileName: TPascalString; var IOHnd: TIOHnd): Boolean; { Create a new file on disk and open it for writing. }
+function umlFileOpen(const FileName: TPascalString; var IOHnd: TIOHnd; OnlyRead_: Boolean): Boolean; { Open an existing file on disk, optionally read-only. }
+function umlFileClose(var IOHnd: TIOHnd): Boolean; { Close the I/O handle and free the underlying stream if AutoFree is True. }
+function umlFileUpdate(var IOHnd: TIOHnd): Boolean; { Flush any pending writes and update the handle's Size and Position. }
+function umlStreamSyncHardware(stream: TCore_Stream): Boolean; { Push written data to the physical device (fpfsync / FlushFileBuffers). }
+function umlFileSyncHardware(const FileName_: SystemString): Boolean; { Same, for a file that is already closed. }
+var umlSyncHardware_Calls: Int64; { diagnostic: how many hardware syncs this process issued }
+function umlFileTest(var IOHnd: TIOHnd): Boolean; { Test if the handle is open and valid. }
+procedure umlResetPrepareRead(var IOHnd: TIOHnd); { Reset the read cache for the handle. }
+function umlFilePrepareRead(var IOHnd: TIOHnd; Size: Int64; var buff): Boolean; { Prepare to read Size bytes into buff, using read-ahead cache if possible. Returns True on success. }
+function umlFileRead(var IOHnd: TIOHnd; const Size: Int64; var buff): Boolean; { Read Size bytes from the handle into buff. Returns True on success. }
+function umlBlockRead(var IOHnd: TIOHnd; var buff; const Size: Int64): Boolean; { Alias for umlFileRead. }
+function umlFilePrepareWrite(var IOHnd: TIOHnd): Boolean; { Prepare the write cache for the handle (if enabled). }
+function umlFileFlushWriteCache(var IOHnd: TIOHnd): Boolean; { Flush the write cache to the underlying stream. }
+function umlFileWrite(var IOHnd: TIOHnd; const Size: Int64; const buff): Boolean; { Write Size bytes from buff to the handle. Returns True on success. }
+function umlBlockWrite(var IOHnd: TIOHnd; const buff; const Size: Int64): Boolean; { Alias for umlFileWrite. }
+function umlFileWriteFixedString(var IOHnd: TIOHnd; var Value: TPascalString): Boolean; { Write a Pascal string as a fixed-length field (length prefix + data). }
+function umlFileReadFixedString(var IOHnd: TIOHnd; var Value: TPascalString): Boolean; { Read a fixed-length Pascal string field. }
+function umlCheckSeedPos(var IOHnd: TIOHnd; Pos_: Int64): Boolean; { Check if a given position is valid within the file (0 <= Pos_ <= Size). }
+function umlFileSeek(var IOHnd: TIOHnd; const Pos_: Int64): Boolean; { Seek to an absolute position in the file. Returns True on success. }
+function umlFileSetSize(var IOHnd: TIOHnd; siz_: Int64): Boolean; { Set the file size (truncate or extend). }
+function umlFileGetPOS(var IOHnd: TIOHnd): Int64; { Return the current position in the file. }
+function umlFilePOS(var IOHnd: TIOHnd): Int64; { Alias for umlFileGetPOS. }
+function umlFileGetSize(var IOHnd: TIOHnd): Int64; { Return the file size. }
+function umlFileSize(var IOHnd: TIOHnd): Int64; { Alias for umlFileGetSize. }
+function umlGetFileTime(const FileName: TPascalString): TDateTime; { Return the modification time of a file as TDateTime. }
+procedure umlSetFileTime(const FileName: TPascalString; newTime: TDateTime); { Set the modification time of a file. }
+function umlGetFileSize(const FileName: TPascalString): Int64; { Return the size of a file (or total size of multiple files if wildcard). }
+function umlGetFileCount(const FileName: TPascalString): Integer; { Count the number of files matching a pattern. }
+function umlGetFileDateTime(const FileName: TPascalString): TDateTime; { Return the last modification time of a file (using FileAge). }
+function umlDeleteFile(const FileName: TPascalString; const _VerifyCheck: Boolean): Boolean; overload; { Delete a file or files (wildcards). Optionally verify deletion. }
+function umlDeleteFile(const FileName: TPascalString): Boolean; overload; { Delete a file without verification. }
+function umlCopyFile(const SourFile, DestFile: TPascalString): Boolean; { Copy a file, preserving timestamps. }
+function umlRenameFile(const OldName, NewName: TPascalString): Boolean; { Rename a file. }
 
-procedure umlSetLength(var sVal: TPascalString; L: Integer); overload;
-procedure umlSetLength(var sVal: U_Bytes; L: Integer); overload;
-procedure umlSetLength(var sVal: TArrayPascalString; L: Integer); overload;
-function umlGetLength(const sVal: TPascalString): Integer; overload;
-function umlGetLength(const sVal: U_Bytes): Integer; overload;
-function umlGetLength(const sVal: TArrayPascalString): Integer; overload;
+procedure umlSetLength(var sVal: TPascalString; L: Integer); overload; { Set the length of a TPascalString (number of characters). }
+procedure umlSetLength(var sVal: U_Bytes; L: Integer); overload; { Set the length of a TBytes array. }
+procedure umlSetLength(var sVal: TArrayPascalString; L: Integer); overload; { Set the length of a TArrayPascalString array. }
+function umlGetLength(const sVal: TPascalString): Integer; overload; { Return the length of a TPascalString. }
+function umlGetLength(const sVal: U_Bytes): Integer; overload; { Return the length of a TBytes array. }
+function umlGetLength(const sVal: TArrayPascalString): Integer; overload; { Return the length of a TArrayPascalString array. }
+function umlUpperCase(const S: TPascalString): TPascalString; overload; { Convert a string to uppercase. }
+function umlUpperCase(const S: PPascalString): TPascalString; overload; { Convert a pointer to string to uppercase. }
+function umlLowerCase(const S: TPascalString): TPascalString; overload; { Convert a string to lowercase. }
+function umlLowerCase(const S: PPascalString): TPascalString; overload; { Convert a pointer to string to lowercase. }
+function umlCopyStr(const sVal: TPascalString; MainPosition, LastPosition: Integer): TPascalString; { Extract a substring from MainPosition to LastPosition (1-based). }
+function umlSameText(const s1, s2: TPascalString): Boolean; overload; { Case-insensitive comparison of two strings. }
+function umlSameText(const s1, s2: PPascalString): Boolean; overload; { Case-insensitive comparison of two string pointers. }
+function umlDeleteChar(const SText, Ch: TPascalString): TPascalString; overload; { Delete all occurrences of characters in Ch from SText. }
+function umlDeleteChar(const SText: TPascalString; const SomeChars: TArrayChar): TPascalString; overload; { Delete characters from a set of characters. }
+function umlDeleteChar(const SText: TPascalString; const SomeCharsets: TOrdChars): TPascalString; overload; { Delete characters matching a character set. }
 
-function umlUpperCase(const S: TPascalString): TPascalString; overload;
-function umlUpperCase(const S: PPascalString): TPascalString; overload;
-function umlLowerCase(const S: TPascalString): TPascalString; overload;
-function umlLowerCase(const S: PPascalString): TPascalString; overload;
-function umlCopyStr(const sVal: TPascalString; MainPosition, LastPosition: Integer): TPascalString;
-function umlSameText(const s1, s2: TPascalString): Boolean; overload;
-function umlSameText(const s1, s2: PPascalString): Boolean; overload;
+function umlGetNumberCharInText(const n: TPascalString): TPascalString; { Extract the first numeric sequence found in n (digits only). }
+function umlMatchChar(CharValue: U_Char; cVal: PPascalString): Boolean; overload; { Check if CharValue is in a string (via pointer). }
+function umlMatchChar(CharValue: U_Char; cVal: TPascalString): Boolean; overload; { Check if CharValue is in a string. }
+function umlExistsChar(StrValue: TPascalString; cVal: TPascalString): Boolean; overload; { Check if any character of cVal appears in StrValue. }
+function umlExistsChar(StrValue, cVal: PPascalString): Boolean; overload; { Check if any character of cVal appears in StrValue (pointer variant). }
+function umlTrimChar(const S, trim_s: TPascalString): TPascalString; { Trim characters in trim_s from both ends of S. }
 
-function umlDeleteChar(const SText, Ch: TPascalString): TPascalString; overload;
-function umlDeleteChar(const SText: TPascalString; const SomeChars: TArrayChar): TPascalString; overload;
-function umlDeleteChar(const SText: TPascalString; const SomeCharsets: TOrdChars): TPascalString; overload;
-function umlGetNumberCharInText(const n: TPascalString): TPascalString;
-
-function umlMatchChar(CharValue: U_Char; cVal: PPascalString): Boolean; overload;
-function umlMatchChar(CharValue: U_Char; cVal: TPascalString): Boolean; overload;
-function umlExistsChar(StrValue: TPascalString; cVal: TPascalString): Boolean; overload;
-function umlExistsChar(StrValue, cVal: PPascalString): Boolean; overload;
-
-function umlTrimChar(const S, trim_s: TPascalString): TPascalString;
-
-function umlGetFirstStr(const sVal, trim_s: TPascalString): TPascalString;
-function umlGetLastStr(const sVal, trim_s: TPascalString): TPascalString;
-function umlDeleteFirstStr(const sVal, trim_s: TPascalString): TPascalString;
-function umlDeleteLastStr(const sVal, trim_s: TPascalString): TPascalString;
-function umlGetIndexStrCount(const sVal, trim_s: TPascalString): Integer;
-function umlGetIndexStr(const sVal: TPascalString; trim_s: TPascalString; index: Integer): TPascalString;
-
-procedure umlGetSplitArray(const sour: TPascalString; var dest: TArrayPascalString; const splitC: TPascalString); overload;
-procedure umlGetSplitArray(const sour: TPascalString; var dest: U_StringArray; const splitC: TPascalString); overload;
-function ArrayStringToText(var ary: TArrayPascalString; const splitC: TPascalString): TPascalString;
-function umlStringsToSplitText(lst: TCore_Strings; const splitC: TPascalString): TPascalString; overload;
-function umlStringsToSplitText(lst: TListPascalString; const splitC: TPascalString): TPascalString; overload;
-
-function umlGetFirstStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
-function umlDeleteFirstStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
-function umlGetLastStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
-function umlDeleteLastStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
-function umlGetIndexStrCount_Discontinuity(const sVal, trim_s: TPascalString): Integer;
-function umlGetIndexStr_Discontinuity(const sVal: TPascalString; trim_s: TPascalString; index: Integer): TPascalString;
-
-function umlGetFirstTextPos(const S: TPascalString; const TextArry: TArrayPascalString; var OutText: TPascalString): Integer;
-function umlDeleteText(const sour: TPascalString; const bToken, eToken: TArrayPascalString; ANeedBegin, ANeedEnd: Boolean): TPascalString;
-function umlGetTextContent(const sour: TPascalString; const bToken, eToken: TArrayPascalString): TPascalString;
+function umlGetFirstStr(const sVal, trim_s: TPascalString): TPascalString; { Get the first token delimited by trim_s. }
+function umlGetLastStr(const sVal, trim_s: TPascalString): TPascalString; { Get the last token delimited by trim_s. }
+function umlDeleteFirstStr(const sVal, trim_s: TPascalString): TPascalString; { Remove the first token and return the remainder. }
+function umlDeleteLastStr(const sVal, trim_s: TPascalString): TPascalString; { Remove the last token and return the remainder. }
+function umlGetIndexStrCount(const sVal, trim_s: TPascalString): Integer; { Count the number of tokens delimited by trim_s. }
+function umlGetIndexStr(const sVal: TPascalString; trim_s: TPascalString; index: Integer): TPascalString; { Get the index-th token (1-based) from sVal delimited by trim_s. }
+procedure umlGetSplitArray(const sour: TPascalString; var dest: TArrayPascalString; const splitC: TPascalString); overload; { Split sour into an array of TPascalString using splitC as delimiter (treat consecutive delimiters as one). }
+procedure umlGetSplitArray(const sour: TPascalString; var dest: U_StringArray; const splitC: TPascalString); overload; { Split sour into an array of system strings using splitC. }
+function ArrayStringToText(var ary: TArrayPascalString; const splitC: TPascalString): TPascalString; { Convert an array of TPascalString to a single string with splitC as separator. }
+function umlStringsToSplitText(lst: TCore_Strings; const splitC: TPascalString): TPascalString; overload; { Convert a TCore_Strings list to a delimited string. }
+function umlStringsToSplitText(lst: TListPascalString; const splitC: TPascalString): TPascalString; overload; { Convert a TListPascalString list to a delimited string. }
+function umlGetFirstStr___(const sVal, trim_s: TPascalString): TPascalString; { Get the first token, skipping leading delimiters (discontinuity version). }
+function umlDeleteFirstStr___(const sVal, trim_s: TPascalString): TPascalString; { Delete the first token (discontinuity version). }
+function umlGetLastStr___(const sVal, trim_s: TPascalString): TPascalString; { Get the last token (discontinuity version). }
+function umlDeleteLastStr___(const sVal, trim_s: TPascalString): TPascalString; { Delete the last token (discontinuity version). }
+function umlGetIndexStrCount___(const sVal, trim_s: TPascalString): Integer; { Count tokens (discontinuity version). }
+function umlGetIndexStr___(const sVal: TPascalString; trim_s: TPascalString; index: Integer): TPascalString; { Get index-th token (discontinuity version). }
+function umlGetFirstTextPos(const S: TPascalString; const TextArry: TArrayPascalString; var OutText: TPascalString): Integer; { Find the first occurrence of any text in TextArry within S, and output the matched text. Returns position (1-based). }
+function umlDeleteText(const sour: TPascalString; const bToken, eToken: TArrayPascalString; ANeedBegin, ANeedEnd: Boolean): TPascalString; { Delete text between matching begin/end tokens (bToken/eToken). }
+function umlGetTextContent(const sour: TPascalString; const bToken, eToken: TArrayPascalString): TPascalString; { Extract text between begin/end tokens. }
 
 type
-  TTextType = (ntBool, ntInt, ntInt64, ntUInt64, ntWord, ntByte, ntSmallInt, ntShortInt, ntUInt, ntSingle, ntDouble, ntCurrency, ntUnknow);
+  TTextType = (ntBool, ntInt, ntInt64, ntUInt64, ntWord, ntByte, ntSmallInt, ntShortInt, ntUInt, ntSingle, ntDouble, ntCurrency, ntUnknow); { TTextType – enumeration of possible numeric text types for type detection. }
+function umlGetNumTextType(const S: TPascalString): TTextType; { Determine the numeric type of a string (e.g., integer, float, hex, etc.). }
 
-function umlGetNumTextType(const S: TPascalString): TTextType;
+function umlIsHex(const sVal: TPascalString): Boolean; { Check if a string is a hexadecimal number (with $ prefix). }
+function umlIsNumber(const sVal: TPascalString): Boolean; { Check if a string is a valid number (integer or float). }
+function umlIsIntNumber(const sVal: TPascalString): Boolean; { Check if a string is an integer (not floating point). }
+function umlIsFloatNumber(const sVal: TPascalString): Boolean; { Check if a string is a floating-point number. }
+function umlIsBool(const sVal: TPascalString): Boolean; { Check if a string is a boolean ('true'/'false' etc.). }
+function umlNumberCount(const sVal: TPascalString): Integer; { Count the number of digit characters in a string. }
 
-function umlIsHex(const sVal: TPascalString): Boolean;
-function umlIsNumber(const sVal: TPascalString): Boolean;
-function umlIsIntNumber(const sVal: TPascalString): Boolean;
-function umlIsFloatNumber(const sVal: TPascalString): Boolean;
-function umlIsBool(const sVal: TPascalString): Boolean;
-function umlNumberCount(const sVal: TPascalString): Integer;
+function umlPercentageToFloat(OriginMax, OriginMin, ProcressParameter: Double): Double; { Compute percentage of ProcressParameter relative to range [OriginMin, OriginMax]. }
+function umlPercentageToInt64(OriginParameter, ProcressParameter: Int64): Integer; { Compute percentage (0-100) of ProcressParameter relative to OriginParameter. }
+function umlPercentageToInt(OriginParameter, ProcressParameter: Integer): Integer; { Compute percentage as integer. }
+function umlPercentageToStr(OriginParameter, ProcressParameter: Integer): TPascalString; { Return a string representation of the percentage. }
+function umlSmartSizeToStr(Size: Int64): TPascalString; { Convert a size (in bytes) to a human-readable string (e.g., '1.5Kb'). }
 
-function umlPercentageToFloat(OriginMax, OriginMin, ProcressParameter: Double): Double;
-function umlPercentageToInt64(OriginParameter, ProcressParameter: Int64): Integer;
-function umlPercentageToInt(OriginParameter, ProcressParameter: Integer): Integer;
-function umlPercentageToStr(OriginParameter, ProcressParameter: Integer): TPascalString;
-function umlSmartSizeToStr(Size: Int64): TPascalString;
+function umlIntToStr(Parameter: Single): TPascalString; overload; { Convert various numeric types to a TPascalString (integer part only). }
+function umlIntToStr(Parameter: Double): TPascalString; overload; { Convert various numeric types to a TPascalString (integer part only). }
+function umlIntToStr(Parameter: Int64): TPascalString; overload; { Convert various numeric types to a TPascalString (integer part only). }
+function umlIntToStr(Parameter: UInt64): TPascalString; overload; { Convert various numeric types to a TPascalString (integer part only). }
+function umlIntToStr(Parameter: Int128): TPascalString; overload; { Convert various numeric types to a TPascalString (integer part only). }
+function umlIntToStr(Parameter: UInt128): TPascalString; overload; { Convert various numeric types to a TPascalString (integer part only). }
+function umlIntToStr(Parameter: Integer): TPascalString; overload; { Convert various numeric types to a TPascalString (integer part only). }
+function umlIntToStr(Parameter: Cardinal): TPascalString; overload; { Convert various numeric types to a TPascalString (integer part only). }
+function umlPointerToStr(param: Pointer): TPascalString; { Convert a pointer to a hex string. }
+function umlMBPSToStr(Size: Int64): TPascalString; { Convert a data rate (bytes per second) to a human-readable string (Kbps/Mbps). }
+function umlSizeToStr(Parameter: Int64): TPascalString; { Alias for umlSmartSizeToStr. }
+function umlGSizeToStr(Parameter: Int64): TPascalString; { Convert a size to a string with bigger units (GB, etc.). }
 
-function umlIntToStr(Parameter: Single): TPascalString; overload;
-function umlIntToStr(Parameter: Double): TPascalString; overload;
-function umlIntToStr(Parameter: Int64): TPascalString; overload;
-function umlIntToStr(Parameter: UInt64): TPascalString; overload;
-function umlIntToStr(Parameter: Integer): TPascalString; overload;
-function umlIntToStr(Parameter: Cardinal): TPascalString; overload;
+function umlStrToTime(S: TPascalString): TDateTime; { Convert a string to TDateTime using the library's format settings. }
+function umlTimeToStr(t: TDateTime): TPascalString; { Convert a TDateTime to a time string. }
+function umlStrToDateTime(S: TPascalString): TDateTime; { Convert a string to TDateTime (date+time). }
+function umlDateTimeToStr(t: TDateTime): TPascalString; { Convert a TDateTime to a date+time string. }
+function umlDT(t: TDateTime): TPascalString; overload; { Shortcut for umlDateTimeToStr. }
+function umlDT(S: TPascalString): TDateTime; overload; { Convert a string to TDateTime (date+time). }
+function umlDT(S: TPascalString; Default_: TDateTime): TDateTime; overload; { Convert a string to TDateTime with a default value. }
+function umlT(t: TDateTime): TPascalString; overload; { Shortcut for umlTimeToStr. }
+function umlT(S: TPascalString): TDateTime; overload; { Convert a string to time. }
+function umlT(S: TPascalString; Default_: TDateTime): TDateTime; overload; { Convert a string to time with default. }
+function umlTimeTickToStr(const t: TTimeTick): TPascalString; { Convert a time tick (milliseconds) to a human-readable string (days:hours:minutes:seconds.ms). }
+function umlDateToStr(t: TDateTime): TPascalString; { Convert a TDateTime to a date string. }
 
-function umlPointerToStr(param: Pointer): TPascalString;
+function umlFloatToStr(const f: Double): TPascalString; { Convert a Double to a string. }
+function umlShortFloatToStr(const f: Double): TPascalString; { Convert a Double to a string with default formatting. }
 
-function umlMBPSToStr(Size: Int64): TPascalString;
-function umlSizeToStr(Parameter: Int64): TPascalString;
-function umlGSizeToStr(Parameter: Int64): TPascalString;
+function umlStrToInt(const V_: TPascalString): Integer; overload; { Convert a string to Integer (default 0). }
+function umlStrToInt(const V_: TPascalString; _Def: Integer): Integer; overload; { Convert a string to Integer with a default. }
+function umlStrToInt64(const V_: TPascalString; _Def: Int64): Int64; overload; { Convert a string to Int64 with a default. }
+function umlStrToInt64(const V_: TPascalString): Int64; overload; { Convert a string to Int64 (default 0). }
+function umlStrToInt128(const V_: TPascalString; _Def: Int128): Int128; overload; { Convert a string to Int128 with a default. }
+function umlStrToInt128(const V_: TPascalString): Int128; overload; { Convert a string to Int128 (default 0). }
+function umlStrToFloat(const V_: TPascalString; _Def: Double): Double; overload; { Convert a string to Double with a default. }
+function umlStrToFloat(const V_: TPascalString): Double; overload; { Convert a string to Double (default 0). }
 
-function umlStrToTime(S: TPascalString): TDateTime;
-function umlTimeToStr(t: TDateTime): TPascalString;
-function umlStrToDateTime(S: TPascalString): TDateTime;
-function umlDateTimeToStr(t: TDateTime): TPascalString;
-function umlDT(t: TDateTime): TPascalString; overload;
-function umlDT(S: TPascalString): TDateTime; overload;
-function umlDT(S: TPascalString; Default_: TDateTime): TDateTime; overload;
-function umlT(t: TDateTime): TPascalString; overload;
-function umlT(S: TPascalString): TDateTime; overload;
-function umlT(S: TPascalString; Default_: TDateTime): TDateTime; overload;
+function umlMultipleMatch(IgnoreCase: Boolean; const source, target, Multiple_, Character_: TPascalString): Boolean; overload; { Wildcard matching with custom wildcard and single-character placeholders. }
+function umlMultipleMatch(IgnoreCase: Boolean; const source, target: TPascalString): Boolean; overload; { Wildcard matching using '*' and '?' as default. }
+function umlMultipleMatch(const source, target: TPascalString): Boolean; overload; { Wildcard matching with case-insensitive default, and support for multiple patterns separated by ';'. }
+function umlMultipleMatch(const source: array of TPascalString; const target: TPascalString): Boolean; overload; { Match an array of source patterns against target. }
+function umlMultipleMatch(const source: TPascalStringList; const target: TPascalString): Boolean; overload; { Match a TPascalStringList of patterns against target. }
+function umlSearchMatch(const source, target: TPascalString): Boolean; overload; { Search for a substring (or pattern) in target, using ';' as separator for multiple patterns. }
+function umlSearchMatch(const source, exclude, target: TPascalString): Boolean; overload; { Search with an exclude list. }
+function umlSearchMatch(const source: TArrayPascalString; target: TPascalString): Boolean; overload; { Search using arrays of patterns. }
+function umlSearchMatch(const source, exclude: TArrayPascalString; target: TPascalString): Boolean; overload; { Search with exclude array. }
 
-function umlTimeTickToStr(const t: TTimeTick): TPascalString;
-function umlDateToStr(t: TDateTime): TPascalString;
-function umlFloatToStr(const f: Double): TPascalString;
-function umlShortFloatToStr(const f: Double): TPascalString;
+function umlMatchFileInfo(const exp_, sour_, dest_: TPascalString): Boolean; { Match a file name pattern using <prefix> and <postfix> placeholders. }
 
-function umlStrToInt(const V_: TPascalString): Integer; overload;
-function umlStrToInt(const V_: TPascalString; _Def: Integer): Integer; overload;
-function umlStrToInt64(const V_: TPascalString; _Def: Int64): Int64; overload;
-function umlStrToInt64(const V_: TPascalString): Int64; overload;
-function umlStrToFloat(const V_: TPascalString; _Def: Double): Double; overload;
-function umlStrToFloat(const V_: TPascalString): Double; overload;
+function umlGetDateTimeStr(NowDateTime: TDateTime): TPascalString; { Get a date/time string in a fixed format (YYYY-MM-DD HH-MM-SS-MS). }
+function umlDecodeTimeToStr(NowDateTime: TDateTime): TPascalString; { Get a date/time string in a hexadecimal-compact format. }
 
-function umlMultipleMatch(IgnoreCase: Boolean; const source, target, Multiple_, Character_: TPascalString): Boolean; overload;
-function umlMultipleMatch(IgnoreCase: Boolean; const source, target: TPascalString): Boolean; overload;
-function umlMultipleMatch(const source, target: TPascalString): Boolean; overload;
-function umlMultipleMatch(const source: array of TPascalString; const target: TPascalString): Boolean; overload;
-function umlMultipleMatch(const source: TPascalStringList; const target: TPascalString): Boolean; overload;
-function umlSearchMatch(const source, target: TPascalString): Boolean; overload;
-function umlSearchMatch(const source, exclude, target: TPascalString): Boolean; overload;
-function umlSearchMatch(const source: TArrayPascalString; target: TPascalString): Boolean; overload;
-function umlSearchMatch(const source, exclude: TArrayPascalString; target: TPascalString): Boolean; overload;
+function umlGenerate_Random_Name: TPascalString; overload; { Generate a random name (MD5 of current time + random values). }
+function umlGenerate_Random_Name(rand_data: Int64): TPascalString; overload; { Generate a random name with a user-supplied random seed. }
 
-// <prefix>.<postfix> formula, match sour -> dest
-// example: <prefix>.*
-// example: *.<postfix>
-function umlMatchFileInfo(const exp_, sour_, dest_: TPascalString): Boolean;
-
-function umlGetDateTimeStr(NowDateTime: TDateTime): TPascalString;
-function umlDecodeTimeToStr(NowDateTime: TDateTime): TPascalString;
-function umlGenerate_Random_Name: TPascalString;
-function umlDecodeDateTimeToInt64(NowDateTime: TDateTime): Int64;
+function umlDecodeDateTimeToInt64(NowDateTime: TDateTime): Int64; { Convert a TDateTime to Unix timestamp (Int64). }
 
 type
   TBatch = record
   private
     procedure Swap_(var inst: TBatch);
   public
-    sour, dest: TPascalString;
-    sum: Integer;
-  end;
+    sour, dest: TPascalString; // Source and destination strings.
+    sum: Integer; // Number of replacements.
+  end; { TBatch – a record representing a substitution pair (sour -> dest) with a count of occurrences. }
 
   PBatch = ^TBatch;
-
-  TArrayBatch = array of TBatch;
+  TArrayBatch = array of TBatch; { Dynamic array of TBatch. }
 
   TBatchInfo = record
-    Batch: Integer;
-    sour_bPos, sour_ePos: Integer;
-    dest_bPos, dest_ePos: Integer;
-  end;
+    Batch: Integer; // Index into the batch array.
+    sour_bPos, sour_ePos: Integer; // Start and end position in source.
+    dest_bPos, dest_ePos: Integer; // Start and end position in destination.
+  end; { TBatchInfo – stores position information for a single batch replacement. Used to report where replacements occurred. }
 
-  TBatchInfoList = TGenericsList<TBatchInfo>;
-
+  TBatchInfoList = TGenericsList<TBatchInfo>; { List of TBatchInfo items. }
 {$IFDEF FPC}
   TOnBatchProc = procedure(bPos, ePos: Integer; sour, dest: PPascalString; var Accept: Boolean) is nested;
 {$ELSE FPC}
   TOnBatchProc = reference to procedure(bPos, ePos: Integer; sour, dest: PPascalString; var Accept: Boolean);
 {$ENDIF FPC}
+  { TOnBatchProc – callback for batch replacement, invoked for each match. Parameters: bPos, ePos (source positions), sour, dest (pointers to the matched pattern and its replacement), and Accept (can be used to abort). }
+function umlBuildBatch(L: THashStringList): TArrayBatch; overload; { Build a batch array from a THashStringList (key->value). }
+function umlBuildBatch(L: THashVariantList): TArrayBatch; overload; { Build a batch array from a THashVariantList (key->value). }
+procedure umlClearBatch(var arry: TArrayBatch); { Clear a batch array (free memory). }
+procedure umlSortBatch(var arry: TArrayBatch); { Sort batch array by source string length (descending) to ensure longest match first. }
+function umlCharIsSymbol(C: SystemChar): Boolean; overload; { Check if a character is a symbol (punctuation, whitespace, etc.). }
+function umlCharIsSymbol(C: SystemChar; const CustomSymbol_: TArrayChar): Boolean; overload; { Check if a character is in a custom set of symbols. }
+function umlIsWord(p: PPascalString; bPos, ePos: Integer): Boolean; overload; { Check if the substring from bPos to ePos in p is a whole word (bounded by symbols or string ends). }
+function umlIsWord(S: TPascalString; bPos, ePos: Integer): Boolean; overload; { Overload for a string value. }
+function umlExtractWord(S: TPascalString): TArrayPascalString; overload; { Extract all words (tokens separated by symbols) from S. }
+function umlExtractWord(S: TPascalString; const CustomSymbol_: TArrayChar): TArrayPascalString; overload; { Extract words using a custom set of symbol characters. }
+function umlBatchSum(p: PPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): Integer; overload; { Count occurrences of each batch pattern in a string (p). }
+function umlBatchSum(S: TPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): Integer; overload; { Overload for a string value. }
+function umlBatchSum(S: TPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer): Integer; overload; { Count occurrences without Info. }
+function umlBatchReplace(p: PPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList; On_P: TOnBatchProc): TPascalString; overload; { Perform batch replacement on a string (p). Returns the new string. }
+function umlBatchReplace(S: TPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList; On_P: TOnBatchProc): TPascalString; overload; { Overload for a string value. }
+function umlBatchReplace(S: TPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): TPascalString; overload; { Batch replace without callback. }
+function umlBatchReplace(S: TPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer): TPascalString; overload; { Batch replace without Info or callback. }
+function umlReplaceSum(p: PPascalString; Pattern: TPascalString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): Integer; overload; { Count occurrences of a single pattern. }
+function umlReplaceSum(S, Pattern: TPascalString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): Integer; overload; { Overload for string value. }
+function umlReplace(p: PPascalString; OldPattern, NewPattern: TPascalString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList; On_P: TOnBatchProc): TPascalString; overload; { Replace a single pattern with another, with callback. }
+function umlReplace(S, OldPattern, NewPattern: TPascalString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList; On_P: TOnBatchProc): TPascalString; overload; { Overload for string value. }
+function umlReplace(S, OldPattern, NewPattern: TPascalString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): TPascalString; overload; { Replace without callback. }
+function umlReplace(p: PPascalString; OldPattern, NewPattern: TPascalString; OnlyWord, IgnoreCase: Boolean): TPascalString; overload; { Replace in the entire string (no bounds). }
+function umlReplace(S, OldPattern, NewPattern: TPascalString; OnlyWord, IgnoreCase: Boolean): TPascalString; overload; { Overload for string value. }
+function umlComputeTextPoint(p: PPascalString; Pos_: Integer): TPoint; { Compute the line and column position of a character index in a string. }
 
-function umlBuildBatch(L: THashStringList): TArrayBatch; overload;
-function umlBuildBatch(L: THashVariantList): TArrayBatch; overload;
-procedure umlClearBatch(var arry: TArrayBatch);
-procedure umlSortBatch(var arry: TArrayBatch);
-function umlCharIsSymbol(c: SystemChar): Boolean; overload;
-function umlCharIsSymbol(c: SystemChar; const CustomSymbol_: TArrayChar): Boolean; overload;
-function umlIsWord(p: PPascalString; bPos, ePos: Integer): Boolean; overload;
-function umlIsWord(S: TPascalString; bPos, ePos: Integer): Boolean; overload;
-function umlExtractWord(S: TPascalString): TArrayPascalString; overload;
-function umlExtractWord(S: TPascalString; const CustomSymbol_: TArrayChar): TArrayPascalString; overload;
-function umlBatchSum(p: PPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): Integer; overload;
-function umlBatchSum(S: TPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): Integer; overload;
-function umlBatchSum(S: TPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer): Integer; overload;
-function umlBatchReplace(p: PPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList; On_P: TOnBatchProc): TPascalString; overload;
-function umlBatchReplace(S: TPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList; On_P: TOnBatchProc): TPascalString; overload;
-function umlBatchReplace(S: TPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): TPascalString; overload;
-function umlBatchReplace(S: TPascalString; var arry: TArrayBatch; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer): TPascalString; overload;
-function umlReplaceSum(p: PPascalString; Pattern: TPascalString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): Integer; overload;
-function umlReplaceSum(S, Pattern: TPascalString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): Integer; overload;
-function umlReplace(p: PPascalString; OldPattern, NewPattern: TPascalString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList; On_P: TOnBatchProc): TPascalString; overload;
-function umlReplace(S, OldPattern, NewPattern: TPascalString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList; On_P: TOnBatchProc): TPascalString; overload;
-function umlReplace(S, OldPattern, NewPattern: TPascalString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer; Info: TBatchInfoList): TPascalString; overload;
-function umlReplace(p: PPascalString; OldPattern, NewPattern: TPascalString; OnlyWord, IgnoreCase: Boolean): TPascalString; overload;
-function umlReplace(S, OldPattern, NewPattern: TPascalString; OnlyWord, IgnoreCase: Boolean): TPascalString; overload;
-function umlComputeTextPoint(p: PPascalString; Pos_: Integer): TPoint;
+function umlStringReplace(const S, OldPattern, NewPattern: TPascalString; IgnoreCase: Boolean): TPascalString; { Replace all occurrences using RTL's StringReplace with IgnoreCase flag. }
+function umlReplaceString(const S, OldPattern, NewPattern: TPascalString; IgnoreCase: Boolean): TPascalString; { Alias for umlStringReplace. }
+function umlCharReplace(const S: TPascalString; OldPattern, NewPattern: U_Char): TPascalString; { Replace a character with another (character-level). }
+function umlReplaceChar(const S: TPascalString; OldPattern, NewPattern: U_Char): TPascalString; { Alias for umlCharReplace. }
 
-function umlStringReplace(const S, OldPattern, NewPattern: TPascalString; IgnoreCase: Boolean): TPascalString;
-function umlReplaceString(const S, OldPattern, NewPattern: TPascalString; IgnoreCase: Boolean): TPascalString;
-function umlCharReplace(const S: TPascalString; OldPattern, NewPattern: U_Char): TPascalString;
-function umlReplaceChar(const S: TPascalString; OldPattern, NewPattern: U_Char): TPascalString;
-
-function umlEncodeText2HTML(const psSrc: TPascalString): TPascalString;
-
-function umlURLEncode(const Data: TPascalString): TPascalString;
-function umlURLDecode(const Data: TPascalString; FormEncoded: Boolean): TPascalString;
+function umlEncodeText2HTML(const psSrc: TPascalString): TPascalString; { Encode a string to HTML entities (e.g., '<' becomes '&lt;'). }
+function umlURLEncode(const Data: TPascalString): TPascalString; { URL-encode a string (percent-encoding). }
+function umlURLDecode(const Data: TPascalString; FormEncoded: Boolean): TPascalString; { URL-decode a string, optionally handling form-encoded '+' as space. }
 
 type
   TRTSP_RTMP_URL = record
@@ -516,12 +603,12 @@ type
     procedure Init;
     function Encode: U_String;
     procedure Decode(Data_: U_String);
-  end;
+  end; { TRTSP_RTMP_URL – structure to hold parsed RTSP/RTMP URL components. }
 
-function umlExtract_RTSP_RTMP_URL(const URL: TPascalString; var prefix, user, passwd, host, port, path: TPascalString): Boolean; overload;
-function umlExtract_RTSP_RTMP_URL(const URL: TPascalString; var To_: TRTSP_RTMP_URL): Boolean; overload;
-function umlEncode_RTSP_RTMP_URL(prefix, user, passwd, host, port, path: TPascalString): TPascalString;
-function umlRemove_Passwd_RTSP_RTMP_URL(const URL: TPascalString): TPascalString;
+function umlExtract_RTSP_RTMP_URL(const URL: TPascalString; var prefix, user, passwd, host, port, path: TPascalString): Boolean; overload; { Extract RTSP/RTMP URL components into separate strings. }
+function umlExtract_RTSP_RTMP_URL(const URL: TPascalString; var To_: TRTSP_RTMP_URL): Boolean; overload; { Extract RTSP/RTMP URL into a TRTSP_RTMP_URL record. }
+function umlEncode_RTSP_RTMP_URL(prefix, user, passwd, host, port, path: TPascalString): TPascalString; { Encode RTSP/RTMP components back to a URL. }
+function umlRemove_Passwd_RTSP_RTMP_URL(const URL: TPascalString): TPascalString; { Remove password from an RTSP/RTMP URL. }
 
 type
   TBase64Context = record
@@ -537,7 +624,7 @@ type
     OutBuf: array [0 .. 3] of Byte;
     EQUCount: Integer;
     UseUrlAlphabet: Boolean;
-  end;
+  end; { TBase64Context – internal state for streaming Base64 encoding/decoding. }
 
   TBase64EOLMarker = (emCRLF, emCR, emLF, emNone);
   TBase64ByteArray = array [0 .. MaxInt div SizeOf(Byte) - 1] of Byte;
@@ -548,13 +635,11 @@ const
   BASE64_DECODE_INVALID_CHARACTER = 1;
   BASE64_DECODE_WRONG_DATA_SIZE = 2;
   BASE64_DECODE_NOT_ENOUGH_SPACE = 3;
-
   Base64Symbols: array [0 .. 63] of Byte = (
     $41, $42, $43, $44, $45, $46, $47, $48, $49, $4A, $4B, $4C, $4D, $4E, $4F, $50,
     $51, $52, $53, $54, $55, $56, $57, $58, $59, $5A, $61, $62, $63, $64, $65, $66,
     $67, $68, $69, $6A, $6B, $6C, $6D, $6E, $6F, $70, $71, $72, $73, $74, $75, $76,
     $77, $78, $79, $7A, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $2B, $2F);
-
   Base64Values: array [0 .. 255] of Byte = (
     $FE, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FE, $FE, $FF, $FF, $FE, $FF, $FF,
     $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF,
@@ -573,33 +658,48 @@ const
     $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF,
     $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF);
 
-function B64EstimateEncodedSize(cont: TBase64Context; InSize: Integer): Integer;
-function B64InitializeDecoding(var cont: TBase64Context; LiberalMode: Boolean): Boolean;
-function B64InitializeEncoding(var cont: TBase64Context; LineSize: Integer; fEOL: TBase64EOLMarker; TrailingEol: Boolean): Boolean;
-function B64Encode(var cont: TBase64Context; buffer: PByte; Size: Integer; OutBuffer: PByte; var OutSize: Integer): Boolean;
-function B64Decode(var cont: TBase64Context; buffer: PByte; Size: Integer; OutBuffer: PByte; var OutSize: Integer): Boolean;
-function B64FinalizeEncoding(var cont: TBase64Context; OutBuffer: PByte; var OutSize: Integer): Boolean;
-function B64FinalizeDecoding(var cont: TBase64Context; OutBuffer: PByte; var OutSize: Integer): Boolean;
-function umlBase64Encode(InBuffer: PByte; InSize: Integer; OutBuffer: PByte; var OutSize: Integer; WrapLines: Boolean): Boolean;
-function umlBase64Decode(InBuffer: PByte; InSize: Integer; OutBuffer: PByte; var OutSize: Integer; LiberalMode: Boolean): Integer;
-procedure umlBase64EncodeBytes(var sour, dest: TBytes); overload;
-procedure umlBase64DecodeBytes(var sour, dest: TBytes); overload;
-procedure umlBase64EncodeBytes(var sour: TBytes; var dest: TPascalString); overload;
-procedure umlBase64DecodeBytes(const sour: TPascalString; var dest: TBytes); overload;
-procedure umlDecodeLineBASE64(const buffer: TPascalString; var output: TPascalString); overload;
-procedure umlEncodeLineBASE64(const buffer: TPascalString; var output: TPascalString); overload;
-function umlDecodeLineBASE64(const buffer: TPascalString): TPascalString; overload;
-function umlEncodeLineBASE64(const buffer: TPascalString): TPascalString; overload;
-procedure umlDecodeStreamBASE64(const buffer: TPascalString; output: TCore_Stream);
-procedure umlEncodeStreamBASE64(buffer: TCore_Stream; var output: TPascalString);
-function umlDivisionBase64Text(const buffer: TPascalString; width: Integer; DivisionAsPascalString: Boolean): TPascalString;
-function umlTestBase64(const text: TPascalString): Boolean;
+function B64EstimateEncodedSize(cont: TBase64Context; InSize: Integer): Integer; { Estimate the encoded size for Base64 output given input size and context. }
+function B64InitializeDecoding(var cont: TBase64Context; LiberalMode: Boolean): Boolean; { Initialise a Base64 decoding context. }
+function B64InitializeEncoding(var cont: TBase64Context; LineSize: Integer; fEOL: TBase64EOLMarker; TrailingEol: Boolean): Boolean; { Initialise a Base64 encoding context with line wrapping settings. }
+function B64Encode(var cont: TBase64Context; buffer: PByte; Size: Integer; OutBuffer: PByte; var OutSize: Integer): Boolean; { Encode a chunk of data into Base64, updating context. }
+function B64Decode(var cont: TBase64Context; buffer: PByte; Size: Integer; OutBuffer: PByte; var OutSize: Integer): Boolean; { Decode a chunk of Base64 data, updating context. }
+function B64FinalizeEncoding(var cont: TBase64Context; OutBuffer: PByte; var OutSize: Integer): Boolean; { Finalise encoding (write padding and trailing EOL). }
+function B64FinalizeDecoding(var cont: TBase64Context; OutBuffer: PByte; var OutSize: Integer): Boolean; { Finalise decoding (process remaining data and padding). }
+function umlBase64Encode(InBuffer: PByte; InSize: Integer; OutBuffer: PByte; var OutSize: Integer; WrapLines: Boolean): Boolean; { High-level Base64 encode with optional line wrapping. }
+function umlBase64Decode(InBuffer: PByte; InSize: Integer; OutBuffer: PByte; var OutSize: Integer; LiberalMode: Boolean): Integer; { High-level Base64 decode with liberal mode (ignore invalid chars). }
+procedure umlBase64EncodeBytes(var sour, dest: TBytes); overload; { Base64 encode a TBytes array to another TBytes. }
+procedure umlBase64DecodeBytes(var sour, dest: TBytes); overload; { Base64 decode a TBytes array to another TBytes. }
+
+procedure umlBase64EncodeBytes(var sour: TBytes; var dest: TPascalString); overload; { Base64 encode a TBytes array to a TPascalString. }
+procedure umlBase64DecodeBytes(const sour: TPascalString; var dest: TBytes); overload; { Base64 decode a TPascalString to a TBytes. }
+procedure umlDecodeLineBASE64(const buffer: TPascalString; var output: TPascalString); overload; { Decode a Base64 string and store result in output TPascalString. }
+procedure umlEncodeLineBASE64(const buffer: TPascalString; var output: TPascalString); overload; { Encode a TPascalString to Base64. }
+function umlDecodeLineBASE64(const buffer: TPascalString): TPascalString; overload; { Return decoded Base64 string as TPascalString. }
+function umlEncodeLineBASE64(const buffer: TPascalString): TPascalString; overload; { Return encoded Base64 string. }
+procedure umlDecodeStreamBASE64(const buffer: TPascalString; output: TCore_Stream); overload; { Decode Base64 from a TPascalString and write decoded bytes to a stream. }
+procedure umlEncodeStreamBASE64(buffer: TCore_Stream; var output: TPascalString); overload; { Encode a stream's content to Base64 and return as a string. }
+function umlDivisionBase64Text(const buffer: TPascalString; width: Integer; DivisionAsPascalString: Boolean): TPascalString; overload; { Format a Base64 string with line breaks at specified width, optionally as Pascal string literal. }
+function umlTestBase64(const text: TPascalString): Boolean; overload; { Test if a string appears to be valid Base64 (can decode without error). }
+
 
 type
-  TMD5_Pool = TGenericsList<TMD5>;
+  TMD5_Pool = TGenericsList<TMD5>; { TMD5_Pool – generic list of MD5 digests. }
   TMD5_Big_Pool = TZR_BL<TMD5>;
   TArrayMD5 = array of TMD5;
   TMD5_Pair_Pool_Decl = TBig_Hash_Pair_Pool<TMD5, TMD5>;
+
+  TMD5_Tool = class(TCore_Object_Intermediate)
+  private
+    Mem: TMem64;
+    Digest: TMD5;
+    FCompleted_Size: Int64;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Update(buff: Pointer; Size__: Int64);
+    function FinalizeMD5: TMD5;
+    property Completed_Size: Int64 read FCompleted_Size;
+  end; { TMD5_Tool – incremental MD5 calculation using a memory buffer. }
 
   TMD5_Pair_Pool = class(TMD5_Pair_Pool_Decl)
   public
@@ -609,7 +709,7 @@ type
     procedure DoAdd(var Key: TMD5; var Value: TMD5); override;
     procedure LoadFromStream(stream: TCore_Stream);
     procedure SaveToStream(stream: TCore_Stream);
-  end;
+  end; { TMD5_Pair_Pool – a hash map with MD5 keys and MD5 values, with change tracking. }
 
 const
   NULL_MD5: TMD5 = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -620,40 +720,39 @@ const
   umlZeroMD5: TMD5 = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   NULL_Buff_MD5: TMD5 = (212, 29, 140, 217, 143, 0, 178, 4, 233, 128, 9, 152, 236, 248, 66, 126);
 
-function umlStrIsMD5(hex: TPascalString): Boolean;
-function umlStrToMD5(hex: TPascalString): TMD5;
-procedure umlTransformMD5(var Accu; const Buf);
-function umlMD5(const buffPtr: PByte; bufSiz: NativeUInt): TMD5;
-function umlMD5Char(const buffPtr: PByte; const BuffSize: NativeUInt): TPascalString;
-function umlMD5String(const buffPtr: PByte; const BuffSize: NativeUInt): TPascalString;
-function umlMD5Str(const buffPtr: PByte; const BuffSize: NativeUInt): TPascalString;
-function umlStreamMD5(stream: TCore_Stream; StartPos, EndPos: Int64): TMD5; overload;
-function umlStreamMD5(stream: TCore_Stream): TMD5; overload;
-function umlStreamMD5Char(stream: TCore_Stream): TPascalString; overload;
-function umlStreamMD5String(stream: TCore_Stream): TPascalString; overload;
-function umlStreamMD5Str(stream: TCore_Stream): TPascalString; overload;
-function umlStringMD5(const Value: TPascalString): TPascalString;
-function umlFileMD5___(FileName: TPascalString): TMD5; overload;
-function umlFileMD5(FileName: TPascalString; StartPos, EndPos: Int64): TMD5; overload;
-function umlCombineMD5(const m1: TMD5): TMD5; overload;
-function umlCombineMD5(const m1, m2: TMD5): TMD5; overload;
-function umlCombineMD5(const m1, m2, m3: TMD5): TMD5; overload;
-function umlCombineMD5(const m1, m2, m3, m4: TMD5): TMD5; overload;
-function umlCombineMD5(const buff: array of TMD5): TMD5; overload;
-function umlMD5ToStr(md5: TMD5): TPascalString; overload;
-function umlMD5ToStr(const buffPtr: PByte; bufSiz: NativeUInt): TPascalString; overload;
-function umlMD5ToString(md5: TMD5): TPascalString; overload;
-function umlMD5ToString(const buffPtr: PByte; bufSiz: NativeUInt): TPascalString; overload;
-function umlMD52String(md5: TMD5): TPascalString; overload;
-function umlMD5Compare(const m1, m2: TMD5): Boolean;
-function umlCompareMD5(const m1, m2: TMD5): Boolean;
-function umlIsNullMD5(m: TMD5): Boolean;
-function umlWasNullMD5(m: TMD5): Boolean;
-{ cache MD5 }
-function umlFileMD5(FileName: TPascalString): TMD5; overload;
-procedure Do_ThCacheFileMD5(ThSender: TCompute);
-procedure umlCacheFileMD5(FileName: U_String);
-procedure umlCacheFileMD5FromDirectory(Directory_, Filter_: U_String);
+function umlStrIsMD5(hex: TPascalString): Boolean; { Check if a hex string is a valid MD5 (32 hex characters). }
+function umlStrToMD5(hex: TPascalString): TMD5; { Convert a hex string to an MD5 digest. }
+procedure umlTransformMD5(var Accu; const Buf); { One MD5 transform block (used internally). }
+function umlMD5(const buffPtr: PByte; bufSiz: NativeUInt): TMD5; { Compute MD5 of a memory buffer. }
+function umlMD5Char(const buffPtr: PByte; const BuffSize: NativeUInt): TPascalString; { Compute MD5 and return as hex string. }
+function umlMD5String(const buffPtr: PByte; const BuffSize: NativeUInt): TPascalString; { Alias for umlMD5Char. }
+function umlMD5Str(const buffPtr: PByte; const BuffSize: NativeUInt): TPascalString; { Alias for umlMD5Char. }
+function umlStreamMD5(stream: TCore_Stream; StartPos, EndPos: Int64): TMD5; overload; { Compute MD5 of a stream range. }
+function umlStreamMD5(stream: TCore_Stream): TMD5; overload; { Compute MD5 of the entire stream. }
+function umlStreamMD5Char(stream: TCore_Stream): TPascalString; overload; { Stream MD5 as hex string. }
+function umlStreamMD5String(stream: TCore_Stream): TPascalString; overload; { Alias. }
+function umlStreamMD5Str(stream: TCore_Stream): TPascalString; overload; { Alias. }
+function umlStringMD5(const Value: TPascalString): TPascalString; { Compute MD5 of a Pascal string. }
+function umlFileMD5___(FileName: TPascalString): TMD5; overload; { Internal file MD5 (no caching). }
+function umlFileMD5(FileName: TPascalString; StartPos, EndPos: Int64): TMD5; overload; { Compute MD5 of a file range. }
+function umlCombineMD5(const m1: TMD5): TMD5; overload; { Combine MD5 digests: MD5(m1). }
+function umlCombineMD5(const m1, m2: TMD5): TMD5; overload; { Combine two MD5 digests: MD5(m1 + m2). }
+function umlCombineMD5(const m1, m2, m3: TMD5): TMD5; overload; { Combine three MD5 digests. }
+function umlCombineMD5(const m1, m2, m3, m4: TMD5): TMD5; overload; { Combine four MD5 digests. }
+function umlCombineMD5(const buff: array of TMD5): TMD5; overload; { Combine an array of MD5 digests. }
+function umlMD5ToStr(md5: TMD5): TPascalString; overload; { Convert MD5 to hex string. }
+function umlMD5ToStr(const buffPtr: PByte; bufSiz: NativeUInt): TPascalString; overload; { Compute MD5 of a buffer and return hex. }
+function umlMD5ToString(md5: TMD5): TPascalString; overload; { Alias for umlMD5ToStr. }
+function umlMD5ToString(const buffPtr: PByte; bufSiz: NativeUInt): TPascalString; overload; { Alias. }
+function umlMD52String(md5: TMD5): TPascalString; overload; { Alias. }
+function umlMD5Compare(const m1, m2: TMD5): Boolean; { Compare two MD5 digests for equality. }
+function umlCompareMD5(const m1, m2: TMD5): Boolean; { Alias. }
+function umlIsNullMD5(M: TMD5): Boolean; { Check if an MD5 is all zeros. }
+function umlWasNullMD5(M: TMD5): Boolean; { Alias. }
+function umlFileMD5(FileName: TPascalString): TMD5; overload; { Cached MD5 computation for files (caches results based on timestamp and size). }
+procedure Do_ThCacheFileMD5(ThSender: TCompute); { Background thread procedure to cache file MD5. }
+procedure umlCacheFileMD5(FileName: U_String); { Asynchronously cache MD5 of a file. }
+procedure umlCacheFileMD5FromDirectory(Directory_, Filter_: U_String); { Asynchronously cache MD5 of all files in a directory matching a filter. }
 
 {$REGION 'crc16define'}
 
@@ -687,64 +786,57 @@ const
     );
 {$ENDREGION 'crc16define'}
 
-function umlCRC16(const Value: PByte; const Count: NativeUInt): Word;
-function umlStringCRC16(const Value: TPascalString): Word;
-function umlStreamCRC16(stream: U_Stream; StartPos, EndPos: Int64): Word; overload;
-function umlStreamCRC16(stream: U_Stream): Word; overload;
+function umlCRC16(const Value: PByte; const Count: NativeUInt): Word; { Compute CRC16 of a memory buffer. }
+function umlStringCRC16(const Value: TPascalString): Word; { Compute CRC16 of a Pascal string. }
+function umlStreamCRC16(stream: U_Stream; StartPos, EndPos: Int64): Word; overload; { Compute CRC16 of a stream range. }
+function umlStreamCRC16(stream: U_Stream): Word; overload; { Compute CRC16 of entire stream. }
 
-// crc32
-function umlCRC32(const Value: PByte; const Count: NativeUInt): Cardinal;
-function umlString2CRC32(const Value: TPascalString): Cardinal;
-function umlStreamCRC32(stream: U_Stream; StartPos, EndPos: Int64): Cardinal; overload;
-function umlStreamCRC32(stream: U_Stream): Cardinal; overload;
+function umlCRC32(const Value: PByte; const Count: NativeUInt): Cardinal; { Compute CRC32 of a memory buffer. }
+function umlString2CRC32(const Value: TPascalString): Cardinal; { Compute CRC32 of a Pascal string. }
+function umlStreamCRC32(stream: U_Stream; StartPos, EndPos: Int64): Cardinal; overload; { Compute CRC32 of a stream range. }
+function umlStreamCRC32(stream: U_Stream): Cardinal; overload; { Compute CRC32 of entire stream. }
 
-function umlTrimSpace(const S: TPascalString): TPascalString;
+function umlTrimSpace(const S: TPascalString): TPascalString; { Trim leading/trailing spaces (and #0) from a string. }
 
-function umlSeparatorText(Text_: TPascalString; dest: TCore_Strings; SeparatorChar: TPascalString): Integer; overload;
-function umlSeparatorText(Text_: TPascalString; dest: THashVariantList; SeparatorChar: TPascalString): Integer; overload;
-function umlSeparatorText(Text_: TPascalString; dest: TListPascalString; SeparatorChar: TPascalString): Integer; overload;
-function umlSeparatorText(Text_: TPascalString; var dest: U_StringArray; SeparatorChar: TPascalString): Integer; overload;
+function umlSeparatorText(Text_: TPascalString; dest: TCore_Strings; SeparatorChar: TPascalString): Integer; overload; { Split Text_ by SeparatorChar and add to a TCore_Strings list. Returns count. }
+function umlSeparatorText(Text_: TPascalString; dest: THashVariantList; SeparatorChar: TPascalString): Integer; overload; { Split and add to a THashVariantList (increment value for each occurrence). }
+function umlSeparatorText(Text_: TPascalString; dest: TListPascalString; SeparatorChar: TPascalString): Integer; overload; { Split and add to a TListPascalString. }
+function umlSeparatorText(Text_: TPascalString; var dest: U_StringArray; SeparatorChar: TPascalString): Integer; overload; { Split and return as a U_StringArray. }
+function umlStringsMatchText(OriginValue: TCore_Strings; DestValue: TPascalString; IgnoreCase: Boolean): Boolean; { Check if any string in OriginValue matches DestValue using wildcard matching. }
+function umlStringsInExists(dest: TListPascalString; SText: TPascalString; IgnoreCase: Boolean): Boolean; overload; { Check if SText exists in a TListPascalString (case-sensitive/insensitive). }
+function umlStringsInExists(dest: TCore_Strings; SText: TPascalString; IgnoreCase: Boolean): Boolean; overload; { Check if SText exists in a TCore_Strings. }
+function umlStringsInExists(dest: TCore_Strings; SText: TPascalString): Boolean; overload; { Check with case-insensitive default. }
+function umlTextInStrings(const SText: TPascalString; dest: TListPascalString; IgnoreCase: Boolean): Boolean; overload; { Alias for umlStringsInExists. }
+function umlTextInStrings(const SText: TPascalString; dest: TCore_Strings; IgnoreCase: Boolean): Boolean; overload; { Alias for umlStringsInExists. }
+function umlTextInStrings(const SText: TPascalString; dest: TCore_Strings): Boolean; overload; { Alias for umlStringsInExists. }
+function umlAddNewStrTo(source: TPascalString; dest: TListPascalString; IgnoreCase: Boolean): Boolean; overload; { Add source to dest if not already present. Returns True if added. }
+function umlAddNewStrTo(source: TPascalString; dest: TCore_Strings; IgnoreCase: Boolean): Boolean; overload; { Add source to dest if not already present. Returns True if added. }
+function umlAddNewStrTo(source: TPascalString; dest: TCore_Strings): Boolean; overload; { Add source to dest if not already present. Returns True if added. }
+function umlAddNewStrTo(source, dest: TCore_Strings): Integer; overload; { Add all unique strings from source to dest. Returns number added. }
+function umlDeleteStrings(const SText: TPascalString; dest: TCore_Strings; IgnoreCase: Boolean): Integer; { Delete all strings from dest that match SText (wildcard). Returns count. }
+function umlDeleteStringsNot(const SText: TPascalString; dest: TCore_Strings; IgnoreCase: Boolean): Integer; { Delete all strings that do NOT match SText. }
+function umlMergeStrings(source, dest: TCore_Strings; IgnoreCase: Boolean): Integer; overload; { Merge unique strings from source into dest. Returns number added. }
+function umlMergeStrings(source, dest: TListPascalString; IgnoreCase: Boolean): Integer; overload; { Merge unique strings from source into dest. Returns number added. }
+function umlMergeStrings(source: TListPascalString; dest: TCore_Strings; IgnoreCase: Boolean): Integer; overload; { Merge unique strings from source into dest. Returns number added. }
+function umlConverStrToFileName(const Value: TPascalString): TPascalString; { Convert a string to a safe file name (replace illegal characters with spaces). }
+function umlSplitTextMatch(const SText, Limit, MatchText: TPascalString; IgnoreCase: Boolean): Boolean; { Check if any token in SText (split by Limit) matches MatchText (wildcard). }
+function umlSplitTextTrimSpaceMatch(const SText, Limit, MatchText: TPascalString; IgnoreCase: Boolean): Boolean; { Same as above but trims spaces from tokens. }
+function umlSplitDeleteText(const SText, Limit, MatchText: TPascalString; IgnoreCase: Boolean): TPascalString; { Remove tokens that match MatchText and return the remaining string. }
+function umlSplitTextAsList(const SText, Limit: TPascalString; AsLst: TCore_Strings): Boolean; { Split SText by Limit and populate AsLst. Returns True if any tokens. }
+function umlSplitTextAsListAndTrimSpace(const SText, Limit: TPascalString; AsLst: TCore_Strings): Boolean; { Split and trim each token. }
+function umlListAsSplitText(const List: TCore_Strings; Limit: TPascalString): TPascalString; overload; { Join a TCore_Strings list with Limit as separator. }
+function umlListAsSplitText(const List: TListPascalString; Limit: TPascalString): TPascalString; overload; { Join a TListPascalString. }
+function umlDivisionText(const buffer: TPascalString; width: Integer; DivisionAsPascalString: Boolean): TPascalString; { Format text with line breaks at width, optionally as Pascal string literal. }
 
-function umlStringsMatchText(OriginValue: TCore_Strings; DestValue: TPascalString; IgnoreCase: Boolean): Boolean;
+function umlUpdateComponentName(const Name: TPascalString): TPascalString; { Sanitise a component name (keep only alphanumeric and hyphen). }
+function umlMakeComponentName(Owner: TCore_Component; RefrenceName: TPascalString): TPascalString; { Generate a unique component name based on Owner and a reference name. }
+procedure umlReadComponent(stream: TCore_Stream; comp: TCore_Component); { Read a component from a stream. }
+procedure umlWriteComponent(stream: TCore_Stream; comp: TCore_Component); { Write a component to a stream. }
+procedure umlCopyComponentDataTo(comp, copyto: TCore_Component); { Copy data from one component to another of the same class. }
 
-function umlStringsInExists(dest: TListPascalString; SText: TPascalString; IgnoreCase: Boolean): Boolean; overload;
-function umlStringsInExists(dest: TCore_Strings; SText: TPascalString; IgnoreCase: Boolean): Boolean; overload;
-function umlStringsInExists(dest: TCore_Strings; SText: TPascalString): Boolean; overload;
+function umlProcessCycleValue(CurrentVal, DeltaVal, StartVal, OverVal: Single; var EndFlag: Boolean): Single; { Compute a cyclic value that oscillates between StartVal and OverVal. }
 
-function umlTextInStrings(const SText: TPascalString; dest: TListPascalString; IgnoreCase: Boolean): Boolean; overload;
-function umlTextInStrings(const SText: TPascalString; dest: TCore_Strings; IgnoreCase: Boolean): Boolean; overload;
-function umlTextInStrings(const SText: TPascalString; dest: TCore_Strings): Boolean; overload;
-
-function umlAddNewStrTo(source: TPascalString; dest: TListPascalString; IgnoreCase: Boolean): Boolean; overload;
-function umlAddNewStrTo(source: TPascalString; dest: TCore_Strings; IgnoreCase: Boolean): Boolean; overload;
-function umlAddNewStrTo(source: TPascalString; dest: TCore_Strings): Boolean; overload;
-function umlAddNewStrTo(source, dest: TCore_Strings): Integer; overload;
-function umlDeleteStrings(const SText: TPascalString; dest: TCore_Strings; IgnoreCase: Boolean): Integer;
-function umlDeleteStringsNot(const SText: TPascalString; dest: TCore_Strings; IgnoreCase: Boolean): Integer;
-function umlMergeStrings(source, dest: TCore_Strings; IgnoreCase: Boolean): Integer; overload;
-function umlMergeStrings(source, dest: TListPascalString; IgnoreCase: Boolean): Integer; overload;
-function umlMergeStrings(source: TListPascalString; dest: TCore_Strings; IgnoreCase: Boolean): Integer; overload;
-
-function umlConverStrToFileName(const Value: TPascalString): TPascalString;
-
-function umlSplitTextMatch(const SText, Limit, MatchText: TPascalString; IgnoreCase: Boolean): Boolean;
-function umlSplitTextTrimSpaceMatch(const SText, Limit, MatchText: TPascalString; IgnoreCase: Boolean): Boolean;
-function umlSplitDeleteText(const SText, Limit, MatchText: TPascalString; IgnoreCase: Boolean): TPascalString;
-function umlSplitTextAsList(const SText, Limit: TPascalString; AsLst: TCore_Strings): Boolean;
-function umlSplitTextAsListAndTrimSpace(const SText, Limit: TPascalString; AsLst: TCore_Strings): Boolean;
-function umlListAsSplitText(const List: TCore_Strings; Limit: TPascalString): TPascalString; overload;
-function umlListAsSplitText(const List: TListPascalString; Limit: TPascalString): TPascalString; overload;
-function umlDivisionText(const buffer: TPascalString; width: Integer; DivisionAsPascalString: Boolean): TPascalString;
-
-function umlUpdateComponentName(const Name: TPascalString): TPascalString;
-function umlMakeComponentName(Owner: TCore_Component; RefrenceName: TPascalString): TPascalString;
-procedure umlReadComponent(stream: TCore_Stream; comp: TCore_Component);
-procedure umlWriteComponent(stream: TCore_Stream; comp: TCore_Component);
-procedure umlCopyComponentDataTo(comp, copyto: TCore_Component);
-
-function umlProcessCycleValue(CurrentVal, DeltaVal, StartVal, OverVal: Single; var EndFlag: Boolean): Single;
-
-{ csv }
+{ CSV utilities }
 type
   TCSVGetLine_C = procedure(var L: TPascalString; var IsEnd: Boolean);
   TCSVSave_C = procedure(const sour: TPascalString; const king, Data: TArrayPascalString);
@@ -757,48 +849,46 @@ type
   TCSVGetLine_P = reference to procedure(var L: TPascalString; var IsEnd: Boolean);
   TCSVSave_P = reference to procedure(const sour: TPascalString; const king, Data: TArrayPascalString);
 {$ENDIF FPC}
+procedure ImportCSV_C(const sour: TArrayPascalString; OnNotify: TCSVSave_C); { Import CSV from an array of strings, using a C-style callback. }
+procedure CustomImportCSV_C(const OnGetLine: TCSVGetLine_C; OnNotify: TCSVSave_C); { Custom CSV import with a line-reading callback (C). }
+procedure ImportCSV_M(const sour: TArrayPascalString; OnNotify: TCSVSave_M); { Import CSV with a method callback. }
+procedure CustomImportCSV_M(const OnGetLine: TCSVGetLine_M; OnNotify: TCSVSave_M); { Custom CSV import with method line reader. }
+procedure ImportCSV_P(const sour: TArrayPascalString; OnNotify: TCSVSave_P); { Import CSV with a nested/reference callback. }
+procedure CustomImportCSV_P(const OnGetLine: TCSVGetLine_P; OnNotify: TCSVSave_P); { Custom CSV import with nested/reference line reader. }
 
-procedure ImportCSV_C(const sour: TArrayPascalString; OnNotify: TCSVSave_C);
-procedure CustomImportCSV_C(const OnGetLine: TCSVGetLine_C; OnNotify: TCSVSave_C);
-procedure ImportCSV_M(const sour: TArrayPascalString; OnNotify: TCSVSave_M);
-procedure CustomImportCSV_M(const OnGetLine: TCSVGetLine_M; OnNotify: TCSVSave_M);
-procedure ImportCSV_P(const sour: TArrayPascalString; OnNotify: TCSVSave_P);
-procedure CustomImportCSV_P(const OnGetLine: TCSVGetLine_P; OnNotify: TCSVSave_P);
+{ Dynamic library loading }
+function GetExtLib(LibName: SystemString): HMODULE; { Load a dynamic library by name (cached). }
+function FreeExtLib(LibName: SystemString): Boolean; { Unload a dynamic library (removes from cache). }
+function GetExtProc(const LibName, ProcName: SystemString): Pointer; { Get a procedure address from a library (cached). }
 
-{ dynamic library }
-function GetExtLib(LibName: SystemString): HMODULE;
-function FreeExtLib(LibName: SystemString): Boolean;
-function GetExtProc(const LibName, ProcName: SystemString): Pointer;
-
-{ rawbyte }
+{ Raw byte array utilities }
 type
   TArrayRawByte = array [0 .. MaxInt - 1] of Byte;
   PArrayRawByte = ^TArrayRawByte;
+function umlCompareByteString(const s1: TPascalString; const s2: PArrayRawByte): Boolean; overload; { Compare a Pascal string with a raw byte array. }
+function umlCompareByteString(const s2: PArrayRawByte; const s1: TPascalString): Boolean; overload; { Compare raw byte array with Pascal string. }
+procedure umlSetByteString(const sour: TPascalString; const dest: PArrayRawByte); overload; { Copy a Pascal string to a raw byte array. }
+procedure umlSetByteString(const dest: PArrayRawByte; const sour: TPascalString); overload; { Copy raw byte array to Pascal string. }
+function umlGetByteString(const sour: PArrayRawByte; const L: Integer): TPascalString; { Read a Pascal string from a raw byte array of given length. }
 
-function umlCompareByteString(const s1: TPascalString; const s2: PArrayRawByte): Boolean; overload;
-function umlCompareByteString(const s2: PArrayRawByte; const s1: TPascalString): Boolean; overload;
-procedure umlSetByteString(const sour: TPascalString; const dest: PArrayRawByte); overload;
-procedure umlSetByteString(const dest: PArrayRawByte; const sour: TPascalString); overload;
-function umlGetByteString(const sour: PArrayRawByte; const L: Integer): TPascalString;
+{ Save memory to file }
+procedure SaveMemory(p: Pointer; siz: NativeInt; DestFile: TPascalString); { Save a memory buffer to a file. }
 
-{ savememory }
-procedure SaveMemory(p: Pointer; siz: NativeInt; DestFile: TPascalString);
+{ Binary string conversions }
+function umlBinToUInt8(Value: U_String): Byte; { Convert a binary string (e.g., '1010') to a Byte. }
+function umlBinToUInt16(Value: U_String): Word; { Convert binary string to Word. }
+function umlBinToUInt32(Value: U_String): Cardinal; { Convert binary string to Cardinal. }
+function umlBinToUInt64(Value: U_String): UInt64; { Convert binary string to UInt64. }
+function umlUInt8ToBin(v: Byte): U_String; { Convert a Byte to its binary string representation. }
+function umlUInt16ToBin(v: Word): U_String; { Convert Word to binary string. }
+function umlUInt32ToBin(v: Cardinal): U_String; { Convert Cardinal to binary string. }
+function umlUInt64ToBin(v: UInt64): U_String; { Convert UInt64 to binary string. }
 
-{ binary }
-function umlBinToUInt8(Value: U_String): Byte;
-function umlBinToUInt16(Value: U_String): Word;
-function umlBinToUInt32(Value: U_String): Cardinal;
-function umlBinToUInt64(Value: U_String): UInt64;
-function umlUInt8ToBin(v: Byte): U_String;
-function umlUInt16ToBin(v: Word): U_String;
-function umlUInt32ToBin(v: Cardinal): U_String;
-function umlUInt64ToBin(v: UInt64): U_String;
-
-{ ascii detect }
-function umlBufferIsASCII(buffer: Pointer; siz: NativeUInt): Boolean;
+{ ASCII detection }
+function umlBufferIsASCII(buffer: Pointer; siz: NativeUInt): Boolean; { Check if a memory buffer contains only ASCII characters (0..127). }
 
 var
-  Lib_DateTimeFormatSettings: TFormatSettings;
+  Lib_DateTimeFormatSettings: TFormatSettings; { Global format settings used for date/time conversions (ISO-like). }
 
 implementation
 
@@ -806,7 +896,7 @@ uses
 {$IF Defined(WIN32) or Defined(WIN64)}
   ZR.MD5,
 {$ENDIF}
-  ZR.Cipher, ZR.Status, ZR.MemoryStream, ZR.FragmentBuffer, ZR.Json;
+  ZR.Cipher, ZR.Status, ZR.FragmentBuffer, ZR.Json, ZR.HashList.Templet;
 
 procedure TReliableFileStream.InitIO;
 begin
@@ -853,21 +943,21 @@ end;
 
 constructor TReliableFileStream.Create(const FileName_: SystemString; IsNew_, IsWrite_: Boolean);
 var
-  m: Word;
+  M: Word;
 begin
   inherited Create;
   if IsNew_ then
-      m := fmCreate
+      M := fmCreate
   else if IsWrite_ then
-      m := fmOpenReadWrite
+      M := fmOpenReadWrite
   else
-      m := fmOpenRead or fmShareDenyNone;
+      M := fmOpenRead or fmShareDenyNone;
 {$IFDEF ZDB_BACKUP}
   FActivted := IsNew_ or IsWrite_;
 {$ELSE ZDB_BACKUP}
   FActivted := False;
 {$ENDIF ZDB_BACKUP}
-  FSource_IO := TCore_FileStream.Create(FileName_, m);
+  FSource_IO := TCore_FileStream.Create(FileName_, M);
 
   FBackup_IO := nil;
   FFileName := FileName_;
@@ -1076,7 +1166,7 @@ begin
         end;
       varBoolean: Result := umlBoolToStr(v);
       else
-        Result := VarToStr(v);
+          Result := VarToStr(v);
     end;
   except
     try
@@ -1185,6 +1275,22 @@ begin
       Result := v2;
 end;
 
+function umlMax(const v1, v2: UInt128): UInt128;
+begin
+  if v1 > v2 then
+      Result := v1
+  else
+      Result := v2;
+end;
+
+function umlMax(const v1, v2: Int128): Int128;
+begin
+  if v1 > v2 then
+      Result := v1
+  else
+      Result := v2;
+end;
+
 function umlMin(const v1, v2: UInt64): UInt64;
 begin
   if v1 < v2 then
@@ -1258,6 +1364,22 @@ begin
 end;
 
 function umlMin(const v1, v2: Single): Single;
+begin
+  if v1 < v2 then
+      Result := v1
+  else
+      Result := v2;
+end;
+
+function umlMin(const v1, v2: UInt128): UInt128;
+begin
+  if v1 < v2 then
+      Result := v1
+  else
+      Result := v2;
+end;
+
+function umlMin(const v1, v2: Int128): Int128;
 begin
   if v1 < v2 then
       Result := v1
@@ -1385,6 +1507,30 @@ begin
       Result := v;
 end;
 
+function umlClamp(const v, min_, max_: UInt128): UInt128;
+begin
+  if min_ > max_ then
+      Result := umlClamp(v, max_, min_)
+  else if v > max_ then
+      Result := max_
+  else if v < min_ then
+      Result := min_
+  else
+      Result := v;
+end;
+
+function umlClamp(const v, min_, max_: Int128): Int128;
+begin
+  if min_ > max_ then
+      Result := umlClamp(v, max_, min_)
+  else if v > max_ then
+      Result := max_
+  else if v < min_ then
+      Result := min_
+  else
+      Result := v;
+end;
+
 function umlInRange(const v, min_, max_: Integer): Boolean;
 begin
   Result := (v >= umlMin(min_, max_)) and (v <= umlMax(min_, max_));
@@ -1435,6 +1581,16 @@ begin
   Result := (v >= umlMin(min_, max_)) and (v <= umlMax(min_, max_));
 end;
 
+function umlInRange(const v, min_, max_: UInt128): Boolean;
+begin
+  Result := (v >= umlMin(min_, max_)) and (v <= umlMax(min_, max_));
+end;
+
+function umlInRange(const v, min_, max_: Int128): Boolean;
+begin
+  Result := (v >= umlMin(min_, max_)) and (v <= umlMax(min_, max_));
+end;
+
 function umlCompareText(s1, s2: TPascalString): Integer;
   function comp_size(const A, B: Integer): Integer;
   begin
@@ -1448,10 +1604,10 @@ function umlCompareText(s1, s2: TPascalString): Integer;
 
   function IsWide_(p: PPascalString): Byte;
   var
-    c: SystemChar;
+    C: SystemChar;
   begin
-    for c in p^.buff do
-      if Ord(c) > 127 then
+    for C in p^.buff do
+      if Ord(C) > 127 then
           exit(1);
     Result := 0;
   end;
@@ -1507,251 +1663,103 @@ begin
 end;
 
 function umlRandomRange(const rnd: TMT19937Random; const min_, max_: Integer): Integer;
-var
-  mn, mx: Integer;
 begin
-  if min_ = max_ then
-    begin
-      Result := min_;
-      exit;
-    end;
-
-  mn := min_;
-  mx := max_;
-
-  if mn > mx then
-      inc(mn)
-  else
-      inc(mx);
-
-  if mn > mx then
-      Result := rnd.Rand32(mn - mx) + mx
-  else
-      Result := rnd.Rand32(mx - mn) + mn;
+  Result := TMT19937.RandomRange(rnd, min_, max_);
 end;
 
 function umlRandomRange64(const rnd: TMT19937Random; const min_, max_: Int64): Int64;
-var
-  mn, mx: Int64;
 begin
-  if min_ = max_ then
-    begin
-      Result := min_;
-      exit;
-    end;
-
-  mn := min_;
-  mx := max_;
-
-  if mn > mx then
-      inc(mn)
-  else
-      inc(mx);
-
-  if mn > mx then
-      Result := rnd.Rand64(mn - mx) + mx
-  else
-      Result := rnd.Rand64(mx - mn) + mn;
+  Result := TMT19937.RandomRange64(rnd, min_, max_);
 end;
 
 function umlRandomRangeS(const rnd: TMT19937Random; const min_, max_: Single): Single;
 begin
-  Result := (umlRandomRange64(rnd, Trunc(min_ * 1000), Trunc(max_ * 1000))) * 0.001;
+  Result := TMT19937.RandomRangeS(rnd, min_, max_);
 end;
 
 function umlRandomRangeD(const rnd: TMT19937Random; const min_, max_: Double): Double;
 begin
-  Result := (umlRandomRange64(rnd, Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+  Result := TMT19937.RandomRangeD(rnd, min_, max_);
 end;
 
 function umlRandomRangeF(const rnd: TMT19937Random; const min_, max_: Double): Double;
 begin
-  Result := (umlRandomRange64(rnd, Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+  Result := TMT19937.RandomRangeF(rnd, min_, max_);
 end;
 
 function umlRandomRange(const min_, max_: Integer): Integer;
-var
-  mn, mx: Integer;
 begin
-  if min_ = max_ then
-    begin
-      Result := min_;
-      exit;
-    end;
-  mn := min_;
-  mx := max_;
-
-  if mn > mx then
-      inc(mn)
-  else
-      inc(mx);
-
-  if mn > mx then
-      Result := MT19937Rand32(mn - mx) + mx
-  else
-      Result := MT19937Rand32(mx - mn) + mn;
+  Result := TMT19937.RandomRange(min_, max_);
 end;
 
 function umlRandomRange64(const min_, max_: Int64): Int64;
-var
-  mn, mx: Int64;
 begin
-  if min_ = max_ then
-    begin
-      Result := min_;
-      exit;
-    end;
-  mn := min_;
-  mx := max_;
-
-  if mn > mx then
-      inc(mn)
-  else
-      inc(mx);
-
-  if mn > mx then
-      Result := MT19937Rand64(mn - mx) + mx
-  else
-      Result := MT19937Rand64(mx - mn) + mn;
+  Result := TMT19937.RandomRange64(min_, max_);
 end;
 
 function umlRandomRangeS(const min_, max_: Single): Single;
 begin
-  Result := (umlRandomRange64(Trunc(min_ * 1000), Trunc(max_ * 1000))) * 0.001;
+  Result := TMT19937.RandomRangeS(min_, max_);
 end;
 
 function umlRandomRangeD(const min_, max_: Double): Double;
 begin
-  Result := (umlRandomRange64(Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+  Result := TMT19937.RandomRangeD(min_, max_);
 end;
 
 function umlRandomRangeF(const min_, max_: Double): Double;
 begin
-  Result := (umlRandomRange64(Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+  Result := TMT19937.RandomRangeF(min_, max_);
 end;
 
 function umlRR(const rnd: TMT19937Random; const min_, max_: Integer): Integer;
-var
-  mn, mx: Integer;
 begin
-  if min_ = max_ then
-    begin
-      Result := min_;
-      exit;
-    end;
-
-  mn := min_;
-  mx := max_;
-
-  if mn > mx then
-      inc(mn)
-  else
-      inc(mx);
-
-  if mn > mx then
-      Result := rnd.Rand32(mn - mx) + mx
-  else
-      Result := rnd.Rand32(mx - mn) + mn;
+  Result := TMT19937.RR(rnd, min_, max_);
 end;
 
 function umlRR64(const rnd: TMT19937Random; const min_, max_: Int64): Int64;
-var
-  mn, mx: Int64;
 begin
-  if min_ = max_ then
-    begin
-      Result := min_;
-      exit;
-    end;
-
-  mn := min_;
-  mx := max_;
-
-  if mn > mx then
-      inc(mn)
-  else
-      inc(mx);
-
-  if mn > mx then
-      Result := rnd.Rand64(mn - mx) + mx
-  else
-      Result := rnd.Rand64(mx - mn) + mn;
+  Result := TMT19937.RR64(rnd, min_, max_);
 end;
 
 function umlRRS(const rnd: TMT19937Random; const min_, max_: Single): Single;
 begin
-  Result := (umlRR64(rnd, Trunc(min_ * 1000), Trunc(max_ * 1000))) * 0.001;
+  Result := TMT19937.RRS(rnd, min_, max_);
 end;
 
 function umlRRD(const rnd: TMT19937Random; const min_, max_: Double): Double;
 begin
-  Result := (umlRR64(rnd, Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+  Result := TMT19937.RRD(rnd, min_, max_);
 end;
 
 function umlRRF(const rnd: TMT19937Random; const min_, max_: Double): Double;
 begin
-  Result := (umlRR64(rnd, Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+  Result := TMT19937.RRF(rnd, min_, max_);
 end;
 
 function umlRR(const min_, max_: Integer): Integer;
-var
-  mn, mx: Integer;
 begin
-  if min_ = max_ then
-    begin
-      Result := min_;
-      exit;
-    end;
-  mn := min_;
-  mx := max_;
-
-  if mn > mx then
-      inc(mn)
-  else
-      inc(mx);
-
-  if mn > mx then
-      Result := MT19937Rand32(mn - mx) + mx
-  else
-      Result := MT19937Rand32(mx - mn) + mn;
+  Result := TMT19937.RR(min_, max_);
 end;
 
 function umlRR64(const min_, max_: Int64): Int64;
-var
-  mn, mx: Int64;
 begin
-  if min_ = max_ then
-    begin
-      Result := min_;
-      exit;
-    end;
-  mn := min_;
-  mx := max_;
-
-  if mn > mx then
-      inc(mn)
-  else
-      inc(mx);
-
-  if mn > mx then
-      Result := MT19937Rand64(mn - mx) + mx
-  else
-      Result := MT19937Rand64(mx - mn) + mn;
+  Result := TMT19937.RR64(min_, max_);
 end;
 
 function umlRRS(const min_, max_: Single): Single;
 begin
-  Result := (umlRR64(Trunc(min_ * 1000), Trunc(max_ * 1000))) * 0.001;
+  Result := TMT19937.RRS(min_, max_);
 end;
 
 function umlRRD(const min_, max_: Double): Double;
 begin
-  Result := (umlRR64(Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+  Result := TMT19937.RRD(min_, max_);
 end;
 
 function umlRRF(const min_, max_: Double): Double;
 begin
-  Result := (umlRR64(Trunc(min_ * 10000), Trunc(max_ * 10000))) * 0.0001;
+  Result := TMT19937.RRF(min_, max_);
 end;
 
 function umlDefaultTime: Double;
@@ -2643,6 +2651,48 @@ begin
   Result := True;
 end;
 
+{$IFDEF FPC}{$IFDEF UNIX}
+function zdb_libc_fsync(fd: Integer): Integer; cdecl; external 'c' name 'fsync';
+{$ENDIF}{$ENDIF}
+
+function umlStreamSyncHardware(stream: TCore_Stream): Boolean;
+begin
+  inc(umlSyncHardware_Calls);
+  Result := False;
+  if stream = nil then
+      exit;
+  if not (stream is TCore_FileStream) then
+      exit;
+{$IFDEF MSWINDOWS}
+  Result := FlushFileBuffers(TCore_FileStream(stream).Handle);
+{$ELSE}
+  {$IFDEF FPC}
+  if TCore_FileStream(stream).Handle >= 0 then
+      Result := zdb_libc_fsync(Integer(TCore_FileStream(stream).Handle)) = 0;
+  {$ENDIF FPC}
+{$ENDIF MSWINDOWS}
+end;
+
+function umlFileSyncHardware(const FileName_: SystemString): Boolean;
+var
+  fs: TCore_FileStream;
+begin
+  Result := False;
+  if not umlFileExists(FileName_) then
+      exit;
+  fs := nil;
+  try
+      try
+          fs := TCore_FileStream.Create(FileName_, fmOpenReadWrite);
+      except
+          fs := TCore_FileStream.Create(FileName_, fmOpenRead);
+      end;
+      Result := umlStreamSyncHardware(fs);
+  finally
+      DisposeObject(fs);
+  end;
+end;
+
 function umlFileUpdate(var IOHnd: TIOHnd): Boolean;
 begin
   if (IOHnd.IsOpen = False) or (IOHnd.Handle = nil) then
@@ -2658,11 +2708,7 @@ begin
   if IOHnd.Handle is TSafe_Flush_Stream then
       TSafe_Flush_Stream(IOHnd.Handle).Flush
   else if IOHnd.Handle is TCore_FileStream then
-    begin
-{$IFDEF MSWINDOWS}
-      FlushFileBuffers(TCore_FileStream(IOHnd.Handle).Handle);
-{$ENDIF MSWINDOWS}
-    end;
+    umlStreamSyncHardware(IOHnd.Handle);
 
   IOHnd.ChangeFromWrite := False;
   Result := True;
@@ -2823,6 +2869,43 @@ begin
   Result := umlFileRead(IOHnd, Size, buff);
 end;
 
+var
+  umlIO_Trace_File: Text;
+  umlIO_Trace_State: Integer = 0;
+
+procedure umlIOTrace(const S: SystemString);
+var
+  fn: SystemString;
+begin
+  if umlIO_Trace_State = 0 then
+    begin
+      fn := GetEnvironmentVariable('ZDB2_IO_TRACE');
+      if fn = '' then
+          umlIO_Trace_State := 2
+      else
+        begin
+          AssignFile(umlIO_Trace_File, fn);
+          try
+            if FileExists(fn) then
+                Append(umlIO_Trace_File)
+            else
+                Rewrite(umlIO_Trace_File);
+            umlIO_Trace_State := 1;
+          except
+            umlIO_Trace_State := 2;
+          end;
+        end;
+    end;
+  if umlIO_Trace_State <> 1 then
+      exit;
+  try
+    WriteLn(umlIO_Trace_File, S);
+    Flush(umlIO_Trace_File);
+  except
+    umlIO_Trace_State := 2;
+  end;
+end;
+
 function umlFilePrepareWrite(var IOHnd: TIOHnd): Boolean;
 begin
   Result := True;
@@ -2838,6 +2921,8 @@ begin
     begin
       m64 := TMS64(IOHnd.Cache.PrepareWriteBuff);
       IOHnd.Cache.PrepareWriteBuff := nil;
+      if umlIO_Trace_State = 1 then
+          umlIOTrace(Format('flush ioh=%p at=%d size=%d', [@IOHnd, IOHnd.Handle.Position, m64.Size]));
       if IOHnd.Handle.Write(m64.Memory^, m64.Size) <> m64.Size then
         begin
           IOHnd.Return := C_FileWriteError;
@@ -2884,6 +2969,8 @@ begin
           Result := False;
           exit;
         end;
+      if umlIO_Trace_State = 1 then
+          umlIOTrace(Format('buffer ioh=%p pos=%d size=%d at=%d total=%d', [@IOHnd, IOHnd.Position, Size, IOHnd.Handle.Position, TMS64(IOHnd.Cache.PrepareWriteBuff).Size]));
 
       inc(IOHnd.Position, Size);
       if IOHnd.Position > IOHnd.Size then
@@ -3370,22 +3457,22 @@ end;
 
 function umlExistsChar(StrValue: TPascalString; cVal: TPascalString): Boolean;
 var
-  c: SystemChar;
+  C: SystemChar;
 begin
   Result := True;
-  for c in StrValue.buff do
-    if CharIn(c, @cVal) then
+  for C in StrValue.buff do
+    if CharIn(C, @cVal) then
         exit;
   Result := False;
 end;
 
 function umlExistsChar(StrValue, cVal: PPascalString): Boolean;
 var
-  c: SystemChar;
+  C: SystemChar;
 begin
   Result := True;
-  for c in StrValue^.buff do
-    if CharIn(c, cVal) then
+  for C in StrValue^.buff do
+    if CharIn(C, cVal) then
         exit;
   Result := False;
 end;
@@ -3717,7 +3804,7 @@ begin
         Result := lst[i];
 end;
 
-function umlGetFirstStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
+function umlGetFirstStr___(const sVal, trim_s: TPascalString): TPascalString;
 var
   Next_Pos_, First_Pos_: Integer;
 begin
@@ -3746,7 +3833,7 @@ begin
   Result := umlCopyStr(Result, Next_Pos_, First_Pos_);
 end;
 
-function umlDeleteFirstStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
+function umlDeleteFirstStr___(const sVal, trim_s: TPascalString): TPascalString;
 var
   First_Pos_: Integer;
 begin
@@ -3771,7 +3858,7 @@ begin
   Result := umlCopyStr(Result, First_Pos_, Result.L + 1);
 end;
 
-function umlGetLastStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
+function umlGetLastStr___(const sVal, trim_s: TPascalString): TPascalString;
 var
   Prev_Pos_, Last_Pos_: Integer;
 begin
@@ -3794,7 +3881,7 @@ begin
   Result := umlCopyStr(Result, Last_Pos_ + 1, Prev_Pos_ + 1);
 end;
 
-function umlDeleteLastStr_Discontinuity(const sVal, trim_s: TPascalString): TPascalString;
+function umlDeleteLastStr___(const sVal, trim_s: TPascalString): TPascalString;
 var
   Last_Pos_: Integer;
 begin
@@ -3819,7 +3906,7 @@ begin
   umlSetLength(Result, Last_Pos_);
 end;
 
-function umlGetIndexStrCount_Discontinuity(const sVal, trim_s: TPascalString): Integer;
+function umlGetIndexStrCount___(const sVal, trim_s: TPascalString): Integer;
 var
   S: TPascalString;
   Pos_: Integer;
@@ -3845,7 +3932,7 @@ begin
     end;
 end;
 
-function umlGetIndexStr_Discontinuity(const sVal: TPascalString; trim_s: TPascalString; index: Integer): TPascalString;
+function umlGetIndexStr___(const sVal: TPascalString; trim_s: TPascalString; index: Integer): TPascalString;
 var
   umlGetIndexName_Repeat: Integer;
 begin
@@ -3857,19 +3944,19 @@ begin
       end;
     0, 1:
       begin
-        Result := umlGetFirstStr_Discontinuity(sVal, trim_s);
+        Result := umlGetFirstStr___(sVal, trim_s);
         exit;
       end;
   end;
-  if index >= umlGetIndexStrCount_Discontinuity(sVal, trim_s) then
+  if index >= umlGetIndexStrCount___(sVal, trim_s) then
     begin
-      Result := umlGetLastStr_Discontinuity(sVal, trim_s);
+      Result := umlGetLastStr___(sVal, trim_s);
       exit;
     end;
   Result := sVal;
   for umlGetIndexName_Repeat := 2 to index do
-      Result := umlDeleteFirstStr_Discontinuity(Result, trim_s);
-  Result := umlGetFirstStr_Discontinuity(Result, trim_s);
+      Result := umlDeleteFirstStr___(Result, trim_s);
+  Result := umlGetFirstStr___(Result, trim_s);
 end;
 
 function umlGetFirstTextPos(const S: TPascalString; const TextArry: TArrayPascalString; var OutText: TPascalString): Integer;
@@ -3956,7 +4043,7 @@ var
   cnt: array [TValSym] of Integer;
   n: TPascalString;
   v: TValSym;
-  c: SystemChar;
+  C: SystemChar;
   i: Integer;
 begin
   n := umlTrimSpace(S);
@@ -3968,35 +4055,35 @@ begin
 
   for i := 1 to n.L do
     begin
-      c := n[i];
-      if CharIn(c, [c0to9]) then
+      C := n[i];
+      if CharIn(C, [c0to9]) then
         begin
           inc(cnt[vsNum]);
           if cnt[vsDot] > 0 then
               inc(cnt[vsDotAfterNum]);
         end
-      else if CharIn(c, [cLoAtoF, cHiAtoF]) then
+      else if CharIn(C, [cLoAtoF, cHiAtoF]) then
         begin
           inc(cnt[vsAtoF]);
-          if CharIn(c, 'eE') then
+          if CharIn(C, 'eE') then
               inc(cnt[vsE]);
         end
-      else if c = '.' then
+      else if C = '.' then
         begin
           inc(cnt[vsDot]);
           cnt[vsDotBeforNum] := cnt[vsNum];
         end
-      else if CharIn(c, '-') then
+      else if CharIn(C, '-') then
         begin
           inc(cnt[vsSymSub]);
           inc(cnt[vsSymAddSub]);
         end
-      else if CharIn(c, '+') then
+      else if CharIn(C, '+') then
         begin
           inc(cnt[vsSymAdd]);
           inc(cnt[vsSymAddSub]);
         end
-      else if CharIn(c, '$') and (i = 1) then
+      else if CharIn(C, '$') and (i = 1) then
         begin
           inc(cnt[vsSymDollar]);
           if i <> 1 then
@@ -4202,6 +4289,16 @@ begin
   Result := UIntToStr(Parameter);
 end;
 
+function umlIntToStr(Parameter: Int128): TPascalString;
+begin
+  Result := Parameter.ToString.Text;
+end;
+
+function umlIntToStr(Parameter: UInt128): TPascalString;
+begin
+  Result := Parameter.ToString.Text;
+end;
+
 function umlIntToStr(Parameter: Integer): TPascalString;
 begin
   Result := IntToStr(Parameter);
@@ -4312,36 +4409,36 @@ end;
 
 function umlTimeTickToStr(const t: TTimeTick): TPascalString;
 var
-  tmp, d, h, m, S: TTimeTick;
+  Tmp, D, H, M, S: TTimeTick;
 begin
 {$IFDEF FPC}
-  d := t div C_Tick_Day;
-  tmp := t mod C_Tick_Day;
+  D := t div C_Tick_Day;
+  Tmp := t mod C_Tick_Day;
 
-  h := tmp div C_Tick_Hour;
-  tmp := t mod C_Tick_Hour;
+  H := Tmp div C_Tick_Hour;
+  Tmp := t mod C_Tick_Hour;
 
-  m := tmp div C_Tick_Minute;
-  tmp := t mod C_Tick_Minute;
+  M := Tmp div C_Tick_Minute;
+  Tmp := t mod C_Tick_Minute;
 
-  S := tmp div C_Tick_Second;
-  tmp := t mod C_Tick_Second;
+  S := Tmp div C_Tick_Second;
+  Tmp := t mod C_Tick_Second;
 {$ELSE FPC}
-  DivMod(t, C_Tick_Day, d, tmp);
-  DivMod(tmp, C_Tick_Hour, h, tmp);
-  DivMod(tmp, C_Tick_Minute, m, tmp);
-  DivMod(tmp, C_Tick_Second, S, tmp);
+  DivMod(t, C_Tick_Day, D, Tmp);
+  DivMod(Tmp, C_Tick_Hour, H, Tmp);
+  DivMod(Tmp, C_Tick_Minute, M, Tmp);
+  DivMod(Tmp, C_Tick_Second, S, Tmp);
 {$ENDIF FPC}
   Result := '';
-  if (d > 0) then
-      Result.Append(IntToStr(d) + ' Day ');
-  if (Result.L > 0) or (h > 0) then
-      Result.Append(IntToStr(h) + ':');
-  if (Result.L > 0) or (m > 0) then
-      Result.Append(IntToStr(m) + ':');
+  if (D > 0) then
+      Result.Append(IntToStr(D) + ' Day ');
+  if (Result.L > 0) or (H > 0) then
+      Result.Append(IntToStr(H) + ':');
+  if (Result.L > 0) or (M > 0) then
+      Result.Append(IntToStr(M) + ':');
 
   if (Result.L > 0) or (S > 0) then
-      Result.Append(PFormat('%2.2f', [S + tmp / 1000]))
+      Result.Append(PFormat('%2.2f', [S + Tmp / 1000]))
   else
       Result.Append('0');
 end;
@@ -4397,6 +4494,20 @@ end;
 function umlStrToInt64(const V_: TPascalString): Int64;
 begin
   Result := umlStrToInt64(V_, 0);
+end;
+
+function umlStrToInt128(const V_: TPascalString; _Def: Int128): Int128;
+begin
+  try
+      Result := Int128(V_.text);
+  except
+      Result := _Def;
+  end;
+end;
+
+function umlStrToInt128(const V_: TPascalString): Int128;
+begin
+  Result := umlStrToInt128(V_, 0);
 end;
 
 function umlStrToFloat(const V_: TPascalString; _Def: Double): Double;
@@ -4841,20 +4952,43 @@ type
     Hour, min_, Sec, MSec: Word;
     i64: Int64;
     i32: Integer;
-    MT_ID: Cardinal;
   end;
 var
-  d: TDateTime;
+  D: TDateTime;
   R: TDecode_Data_;
 begin
-  d := umlNow();
+  D := umlNow();
   with R do
     begin
-      DecodeDate(d, Year, Month, Day);
-      DecodeTime(d, Hour, min_, Sec, MSec);
+      DecodeDate(D, Year, Month, Day);
+      DecodeTime(D, Hour, min_, Sec, MSec);
       i64 := TMT19937.Rand64;
       i32 := TMT19937.Rand32;
-      MT_ID := MainInstance;
+    end;
+  Result := umlMD5String(@R, SizeOf(TDecode_Data_));
+end;
+
+function umlGenerate_Random_Name(rand_data: Int64): TPascalString;
+type
+  TDecode_Data_ = packed record
+    Year, Month, Day: Word;
+    Hour, min_, Sec, MSec: Word;
+    i64: Int64;
+    i32: Integer;
+    user: Int64;
+  end;
+var
+  D: TDateTime;
+  R: TDecode_Data_;
+begin
+  D := umlNow();
+  with R do
+    begin
+      DecodeDate(D, Year, Month, Day);
+      DecodeTime(D, Hour, min_, Sec, MSec);
+      i64 := TMT19937.Rand64;
+      i32 := TMT19937.Rand32;
+      user := rand_data;
     end;
   Result := umlMD5String(@R, SizeOf(TDecode_Data_));
 end;
@@ -4995,16 +5129,16 @@ begin
       fastSort_(0, length(arry) - 1);
 end;
 
-function umlCharIsSymbol(c: SystemChar): Boolean;
+function umlCharIsSymbol(C: SystemChar): Boolean;
 begin
-  Result := CharIn(c,
+  Result := CharIn(C,
     [#13, #10, #9, #32, #46, #44, #43, #45, #42, #47, #40, #41, #59, #58, #61, #35, #64, #94,
       #38, #37, #33, #34, #91, #93, #60, #62, #63, #123, #125, #39, #36, #124]);
 end;
 
-function umlCharIsSymbol(c: SystemChar; const CustomSymbol_: TArrayChar): Boolean;
+function umlCharIsSymbol(C: SystemChar; const CustomSymbol_: TArrayChar): Boolean;
 begin
-  Result := CharIn(c, CustomSymbol_);
+  Result := CharIn(C, CustomSymbol_);
 end;
 
 function umlIsWord(p: PPascalString; bPos, ePos: Integer): Boolean;
@@ -5587,7 +5721,7 @@ begin
                   end;
               end;
             else
-              Result.Append(psSrc[i]);
+                Result.Append(psSrc[i]);
           end;
           inc(i);
         end;
@@ -5598,11 +5732,11 @@ function umlURLEncode(const Data: TPascalString): TPascalString;
 var
   UTF8Src: TBytes;
   B: Byte;
-  tmp: TMem64;
+  Tmp: TMem64;
   S: TPascalString;
-  c: SystemChar;
+  C: SystemChar;
 begin
-  tmp := TMem64.CustomCreate(Data.L);
+  Tmp := TMem64.CustomCreate(Data.L);
   UTF8Src := Data.Bytes;
   for B in UTF8Src do
     if ((B >= $41) and (B <= $5A))
@@ -5614,17 +5748,17 @@ begin
       or (B = $7E)
       or (B = $2F)
       or (B = $3A) then
-        tmp.WriteUInt8(B)
+        Tmp.WriteUInt8(B)
     else
       begin
         S := '%' + IntToHex(B, 2);
-        for c in S.buff do
-            tmp.WriteUInt8(Byte(c));
+        for C in S.buff do
+            Tmp.WriteUInt8(Byte(C));
       end;
-  UTF8Src := tmp.ToBytes;
+  UTF8Src := Tmp.ToBytes;
   Result.Bytes := UTF8Src;
   SetLength(UTF8Src, 0);
-  DisposeObject(tmp);
+  DisposeObject(Tmp);
 end;
 
 function umlURLDecode(const Data: TPascalString; FormEncoded: Boolean): TPascalString;
@@ -5633,7 +5767,7 @@ var
   State: Byte;
   B, BV, B1: Byte;
   arry: TBytes;
-  tmp: TMem64;
+  Tmp: TMem64;
 const
   STATE_READ_DATA = 0;
   STATE_READ_PERCENT_ENCODED_BYTE_1 = 1;
@@ -5642,7 +5776,7 @@ begin
   B1 := 0;
   State := STATE_READ_DATA;
   arry := Data.Bytes;
-  tmp := TMem64.CustomCreate(length(arry));
+  Tmp := TMem64.CustomCreate(length(arry));
   for i := 0 to length(arry) - 1 do
     begin
       B := arry[i];
@@ -5651,9 +5785,9 @@ begin
           if B = $25 then
               State := STATE_READ_PERCENT_ENCODED_BYTE_1
           else if FormEncoded and (B = $2B) then // + sign
-              tmp.WriteUInt8($20)
+              Tmp.WriteUInt8($20)
           else
-              tmp.WriteUInt8(Byte(Data[FirstCharPos + i]));
+              Tmp.WriteUInt8(Byte(Data[FirstCharPos + i]));
         end
       else if (State = STATE_READ_PERCENT_ENCODED_BYTE_1) or (State = STATE_READ_PERCENT_ENCODED_BYTE_2) then
         begin
@@ -5674,15 +5808,15 @@ begin
           else
             begin
               B := (B1 shl 4) or BV;
-              tmp.WriteUInt8(B);
+              Tmp.WriteUInt8(B);
               State := STATE_READ_DATA;
             end;
         end;
     end;
-  arry := tmp.ToBytes;
+  arry := Tmp.ToBytes;
   Result.Bytes := arry;
   SetLength(arry, 0);
-  DisposeObject(tmp);
+  DisposeObject(Tmp);
 end;
 
 function TRTSP_RTMP_URL.Encode: U_String;
@@ -5696,7 +5830,7 @@ begin
   zj.S['host'] := host;
   zj.S['port'] := port;
   zj.S['path'] := path;
-  Result := zj.ToJSONString(True);
+  Result := zj.ToJSONString(True).Text;
   DisposeObject(zj);
 end;
 
@@ -5717,7 +5851,7 @@ begin
   Init();
   try
     zj := TZJ.Create;
-    zj.LoadFromText(Data_);
+    zj.ParseText(Data_);
     prefix := zj.S['prefix'];
     user := zj.S['user'];
     passwd := zj.S['passwd'];
@@ -5904,7 +6038,7 @@ begin
         cont.EOLSize := 1;
       end;
     else
-      cont.EOLSize := 0;
+        cont.EOLSize := 0;
   end;
 
   Result := True;
@@ -6076,7 +6210,7 @@ function B64Decode(var cont: TBase64Context; buffer: PByte; Size: Integer; OutBu
 var
   i, EstSize, EQUCount: Integer;
   BufPtr: PByte;
-  c: Byte;
+  C: Byte;
 begin
   if Size = 0 then
     begin
@@ -6091,11 +6225,11 @@ begin
 
   for i := 0 to Size - 1 do
     begin
-      c := Base64Values[PByte(BufPtr)^];
-      if c < 64 then
+      C := Base64Values[PByte(BufPtr)^];
+      if C < 64 then
           inc(EstSize)
       else
-        if c = $FF then
+        if C = $FF then
         begin
           if not cont.LiberalMode then
             begin
@@ -6105,7 +6239,7 @@ begin
             end;
         end
       else
-        if c = $FD then
+        if C = $FD then
         begin
           if EQUCount > 1 then
             begin
@@ -6131,10 +6265,10 @@ begin
 
   while Size > 0 do
     begin
-      c := Base64Values[PByte(buffer)^];
-      if c < 64 then
+      C := Base64Values[PByte(buffer)^];
+      if C < 64 then
         begin
-          cont.Tail[cont.TailBytes] := c;
+          cont.Tail[cont.TailBytes] := C;
           inc(cont.TailBytes);
 
           if cont.TailBytes = 4 then
@@ -6494,6 +6628,84 @@ begin
       SetLength(dest, 0);
 end;
 
+constructor TMD5_Tool.Create;
+begin
+  inherited Create;
+  Mem := TMem64.Create;
+  PCardinal(@Digest[0])^ := $67452301;
+  PCardinal(@Digest[4])^ := $EFCDAB89;
+  PCardinal(@Digest[8])^ := $98BADCFE;
+  PCardinal(@Digest[12])^ := $10325476;
+  FCompleted_Size := 0;
+end;
+
+destructor TMD5_Tool.Destroy;
+begin
+  DisposeObject(Mem);
+  inherited Destroy;
+end;
+
+procedure TMD5_Tool.Update(buff: Pointer; Size__: Int64);
+var
+  p, sI: Int64;
+  Tmp: TMem64;
+begin
+  if Size__ <= 0 then
+      exit;
+
+  Mem.Position := Mem.Size;
+  Mem.WritePtr(buff, Size__);
+
+  sI := Mem.Size;
+
+  if sI < $40 then
+      exit;
+
+  // chunk
+  p := 0;
+  while p + $40 <= sI do
+    begin
+      umlTransformMD5(Digest, Mem.PosAsPtr(p)^);
+      inc(p, $40);
+      inc(FCompleted_Size, $40);
+    end;
+
+  // remaining
+  Tmp := TMem64.Create;
+  if sI - p > 0 then
+      Tmp.WritePtr(Mem.PosAsPtr(p), sI - p);
+  DisposeObject(Mem);
+  Mem := Tmp;
+end;
+
+function TMD5_Tool.FinalizeMD5: TMD5;
+var
+  sI: Int64;
+  ChunkIndex: Byte;
+  ChunkBuff: array [0 .. 63] of Byte;
+begin
+  sI := Mem.Size;
+  inc(FCompleted_Size, sI);
+  if sI > 0 then
+      CopyPtr(Mem.Memory, @ChunkBuff[0], sI);
+
+  Result := PMD5(@Digest[0])^;
+  ChunkBuff[sI] := $80;
+  ChunkIndex := sI + 1;
+  if ChunkIndex > $38 then
+    begin
+      if ChunkIndex < $40 then
+          FillPtr(@ChunkBuff[ChunkIndex], $40 - ChunkIndex, 0);
+      umlTransformMD5(Result, ChunkBuff);
+      ChunkIndex := 0
+    end;
+  FillPtr(@ChunkBuff[ChunkIndex], $38 - ChunkIndex, 0);
+  PCardinal(@ChunkBuff[$38])^ := FCompleted_Size shl 3;
+  PCardinal(@ChunkBuff[$3C])^ := FCompleted_Size shr 29;
+  umlTransformMD5(Result, ChunkBuff);
+  Mem.Clear;
+end;
+
 constructor TMD5_Pair_Pool.Create(HashSize_: Integer);
 begin
   inherited Create(HashSize_, NULLMD5);
@@ -6530,13 +6742,13 @@ end;
 
 function umlStrIsMD5(hex: TPascalString): Boolean;
 var
-  c: SystemChar;
+  C: SystemChar;
 begin
   Result := False;
   if hex.L <> 32 then
       exit;
-  for c in hex.buff do
-    if not CharIn(c, cHex) then
+  for C in hex.buff do
+    if not CharIn(C, cHex) then
         exit;
   Result := True;
 end;
@@ -6557,106 +6769,106 @@ end;
     Result := (X shl n) or (X shr (32 - n))
   end;
 
-  function FF(const A, B, c, d, X: Cardinal; const S: Byte; const AC: Cardinal): Cardinal;
+  function FF(const A, B, C, D, X: Cardinal; const S: Byte; const AC: Cardinal): Cardinal;
   begin
-    Result := ROL(A + X + AC + (B and c or not B and d), S) + B
+    Result := ROL(A + X + AC + (B and C or not B and D), S) + B
   end;
 
-  function GG(const A, B, c, d, X: Cardinal; const S: Byte; const AC: Cardinal): Cardinal;
+  function GG(const A, B, C, D, X: Cardinal; const S: Byte; const AC: Cardinal): Cardinal;
   begin
-    Result := ROL(A + X + AC + (B and d or c and not d), S) + B
+    Result := ROL(A + X + AC + (B and D or C and not D), S) + B
   end;
 
-  function HH(const A, B, c, d, X: Cardinal; const S: Byte; const AC: Cardinal): Cardinal;
+  function HH(const A, B, C, D, X: Cardinal; const S: Byte; const AC: Cardinal): Cardinal;
   begin
-    Result := ROL(A + X + AC + (B xor c xor d), S) + B
+    Result := ROL(A + X + AC + (B xor C xor D), S) + B
   end;
 
-  function II(const A, B, c, d, X: Cardinal; const S: Byte; const AC: Cardinal): Cardinal;
+  function II(const A, B, C, D, X: Cardinal; const S: Byte; const AC: Cardinal): Cardinal;
   begin
-    Result := ROL(A + X + AC + (c xor (B or not d)), S) + B
+    Result := ROL(A + X + AC + (C xor (B or not D)), S) + B
   end;
 
 type
   TDigestCardinal = array [0 .. 3] of Cardinal;
   TCardinalBuf = array [0 .. 15] of Cardinal;
 var
-  A, B, c, d: Cardinal;
+  A, B, C, D: Cardinal;
 begin
   A := TDigestCardinal(Accu)[0];
   B := TDigestCardinal(Accu)[1];
-  c := TDigestCardinal(Accu)[2];
-  d := TDigestCardinal(Accu)[3];
+  C := TDigestCardinal(Accu)[2];
+  D := TDigestCardinal(Accu)[3];
 
-  A := FF(A, B, c, d, TCardinalBuf(Buf)[0], 7, $D76AA478); { 1 }
-  d := FF(d, A, B, c, TCardinalBuf(Buf)[1], 12, $E8C7B756); { 2 }
-  c := FF(c, d, A, B, TCardinalBuf(Buf)[2], 17, $242070DB); { 3 }
-  B := FF(B, c, d, A, TCardinalBuf(Buf)[3], 22, $C1BDCEEE); { 4 }
-  A := FF(A, B, c, d, TCardinalBuf(Buf)[4], 7, $F57C0FAF); { 5 }
-  d := FF(d, A, B, c, TCardinalBuf(Buf)[5], 12, $4787C62A); { 6 }
-  c := FF(c, d, A, B, TCardinalBuf(Buf)[6], 17, $A8304613); { 7 }
-  B := FF(B, c, d, A, TCardinalBuf(Buf)[7], 22, $FD469501); { 8 }
-  A := FF(A, B, c, d, TCardinalBuf(Buf)[8], 7, $698098D8); { 9 }
-  d := FF(d, A, B, c, TCardinalBuf(Buf)[9], 12, $8B44F7AF); { 10 }
-  c := FF(c, d, A, B, TCardinalBuf(Buf)[10], 17, $FFFF5BB1); { 11 }
-  B := FF(B, c, d, A, TCardinalBuf(Buf)[11], 22, $895CD7BE); { 12 }
-  A := FF(A, B, c, d, TCardinalBuf(Buf)[12], 7, $6B901122); { 13 }
-  d := FF(d, A, B, c, TCardinalBuf(Buf)[13], 12, $FD987193); { 14 }
-  c := FF(c, d, A, B, TCardinalBuf(Buf)[14], 17, $A679438E); { 15 }
-  B := FF(B, c, d, A, TCardinalBuf(Buf)[15], 22, $49B40821); { 16 }
-  A := GG(A, B, c, d, TCardinalBuf(Buf)[1], 5, $F61E2562); { 17 }
-  d := GG(d, A, B, c, TCardinalBuf(Buf)[6], 9, $C040B340); { 18 }
-  c := GG(c, d, A, B, TCardinalBuf(Buf)[11], 14, $265E5A51); { 19 }
-  B := GG(B, c, d, A, TCardinalBuf(Buf)[0], 20, $E9B6C7AA); { 20 }
-  A := GG(A, B, c, d, TCardinalBuf(Buf)[5], 5, $D62F105D); { 21 }
-  d := GG(d, A, B, c, TCardinalBuf(Buf)[10], 9, $02441453); { 22 }
-  c := GG(c, d, A, B, TCardinalBuf(Buf)[15], 14, $D8A1E681); { 23 }
-  B := GG(B, c, d, A, TCardinalBuf(Buf)[4], 20, $E7D3FBC8); { 24 }
-  A := GG(A, B, c, d, TCardinalBuf(Buf)[9], 5, $21E1CDE6); { 25 }
-  d := GG(d, A, B, c, TCardinalBuf(Buf)[14], 9, $C33707D6); { 26 }
-  c := GG(c, d, A, B, TCardinalBuf(Buf)[3], 14, $F4D50D87); { 27 }
-  B := GG(B, c, d, A, TCardinalBuf(Buf)[8], 20, $455A14ED); { 28 }
-  A := GG(A, B, c, d, TCardinalBuf(Buf)[13], 5, $A9E3E905); { 29 }
-  d := GG(d, A, B, c, TCardinalBuf(Buf)[2], 9, $FCEFA3F8); { 30 }
-  c := GG(c, d, A, B, TCardinalBuf(Buf)[7], 14, $676F02D9); { 31 }
-  B := GG(B, c, d, A, TCardinalBuf(Buf)[12], 20, $8D2A4C8A); { 32 }
-  A := HH(A, B, c, d, TCardinalBuf(Buf)[5], 4, $FFFA3942); { 33 }
-  d := HH(d, A, B, c, TCardinalBuf(Buf)[8], 11, $8771F681); { 34 }
-  c := HH(c, d, A, B, TCardinalBuf(Buf)[11], 16, $6D9D6122); { 35 }
-  B := HH(B, c, d, A, TCardinalBuf(Buf)[14], 23, $FDE5380C); { 36 }
-  A := HH(A, B, c, d, TCardinalBuf(Buf)[1], 4, $A4BEEA44); { 37 }
-  d := HH(d, A, B, c, TCardinalBuf(Buf)[4], 11, $4BDECFA9); { 38 }
-  c := HH(c, d, A, B, TCardinalBuf(Buf)[7], 16, $F6BB4B60); { 39 }
-  B := HH(B, c, d, A, TCardinalBuf(Buf)[10], 23, $BEBFBC70); { 40 }
-  A := HH(A, B, c, d, TCardinalBuf(Buf)[13], 4, $289B7EC6); { 41 }
-  d := HH(d, A, B, c, TCardinalBuf(Buf)[0], 11, $EAA127FA); { 42 }
-  c := HH(c, d, A, B, TCardinalBuf(Buf)[3], 16, $D4EF3085); { 43 }
-  B := HH(B, c, d, A, TCardinalBuf(Buf)[6], 23, $04881D05); { 44 }
-  A := HH(A, B, c, d, TCardinalBuf(Buf)[9], 4, $D9D4D039); { 45 }
-  d := HH(d, A, B, c, TCardinalBuf(Buf)[12], 11, $E6DB99E5); { 46 }
-  c := HH(c, d, A, B, TCardinalBuf(Buf)[15], 16, $1FA27CF8); { 47 }
-  B := HH(B, c, d, A, TCardinalBuf(Buf)[2], 23, $C4AC5665); { 48 }
-  A := II(A, B, c, d, TCardinalBuf(Buf)[0], 6, $F4292244); { 49 }
-  d := II(d, A, B, c, TCardinalBuf(Buf)[7], 10, $432AFF97); { 50 }
-  c := II(c, d, A, B, TCardinalBuf(Buf)[14], 15, $AB9423A7); { 51 }
-  B := II(B, c, d, A, TCardinalBuf(Buf)[5], 21, $FC93A039); { 52 }
-  A := II(A, B, c, d, TCardinalBuf(Buf)[12], 6, $655B59C3); { 53 }
-  d := II(d, A, B, c, TCardinalBuf(Buf)[3], 10, $8F0CCC92); { 54 }
-  c := II(c, d, A, B, TCardinalBuf(Buf)[10], 15, $FFEFF47D); { 55 }
-  B := II(B, c, d, A, TCardinalBuf(Buf)[1], 21, $85845DD1); { 56 }
-  A := II(A, B, c, d, TCardinalBuf(Buf)[8], 6, $6FA87E4F); { 57 }
-  d := II(d, A, B, c, TCardinalBuf(Buf)[15], 10, $FE2CE6E0); { 58 }
-  c := II(c, d, A, B, TCardinalBuf(Buf)[6], 15, $A3014314); { 59 }
-  B := II(B, c, d, A, TCardinalBuf(Buf)[13], 21, $4E0811A1); { 60 }
-  A := II(A, B, c, d, TCardinalBuf(Buf)[4], 6, $F7537E82); { 61 }
-  d := II(d, A, B, c, TCardinalBuf(Buf)[11], 10, $BD3AF235); { 62 }
-  c := II(c, d, A, B, TCardinalBuf(Buf)[2], 15, $2AD7D2BB); { 63 }
-  B := II(B, c, d, A, TCardinalBuf(Buf)[9], 21, $EB86D391); { 64 }
+  A := FF(A, B, C, D, TCardinalBuf(Buf)[0], 7, $D76AA478); { 1 }
+  D := FF(D, A, B, C, TCardinalBuf(Buf)[1], 12, $E8C7B756); { 2 }
+  C := FF(C, D, A, B, TCardinalBuf(Buf)[2], 17, $242070DB); { 3 }
+  B := FF(B, C, D, A, TCardinalBuf(Buf)[3], 22, $C1BDCEEE); { 4 }
+  A := FF(A, B, C, D, TCardinalBuf(Buf)[4], 7, $F57C0FAF); { 5 }
+  D := FF(D, A, B, C, TCardinalBuf(Buf)[5], 12, $4787C62A); { 6 }
+  C := FF(C, D, A, B, TCardinalBuf(Buf)[6], 17, $A8304613); { 7 }
+  B := FF(B, C, D, A, TCardinalBuf(Buf)[7], 22, $FD469501); { 8 }
+  A := FF(A, B, C, D, TCardinalBuf(Buf)[8], 7, $698098D8); { 9 }
+  D := FF(D, A, B, C, TCardinalBuf(Buf)[9], 12, $8B44F7AF); { 10 }
+  C := FF(C, D, A, B, TCardinalBuf(Buf)[10], 17, $FFFF5BB1); { 11 }
+  B := FF(B, C, D, A, TCardinalBuf(Buf)[11], 22, $895CD7BE); { 12 }
+  A := FF(A, B, C, D, TCardinalBuf(Buf)[12], 7, $6B901122); { 13 }
+  D := FF(D, A, B, C, TCardinalBuf(Buf)[13], 12, $FD987193); { 14 }
+  C := FF(C, D, A, B, TCardinalBuf(Buf)[14], 17, $A679438E); { 15 }
+  B := FF(B, C, D, A, TCardinalBuf(Buf)[15], 22, $49B40821); { 16 }
+  A := GG(A, B, C, D, TCardinalBuf(Buf)[1], 5, $F61E2562); { 17 }
+  D := GG(D, A, B, C, TCardinalBuf(Buf)[6], 9, $C040B340); { 18 }
+  C := GG(C, D, A, B, TCardinalBuf(Buf)[11], 14, $265E5A51); { 19 }
+  B := GG(B, C, D, A, TCardinalBuf(Buf)[0], 20, $E9B6C7AA); { 20 }
+  A := GG(A, B, C, D, TCardinalBuf(Buf)[5], 5, $D62F105D); { 21 }
+  D := GG(D, A, B, C, TCardinalBuf(Buf)[10], 9, $02441453); { 22 }
+  C := GG(C, D, A, B, TCardinalBuf(Buf)[15], 14, $D8A1E681); { 23 }
+  B := GG(B, C, D, A, TCardinalBuf(Buf)[4], 20, $E7D3FBC8); { 24 }
+  A := GG(A, B, C, D, TCardinalBuf(Buf)[9], 5, $21E1CDE6); { 25 }
+  D := GG(D, A, B, C, TCardinalBuf(Buf)[14], 9, $C33707D6); { 26 }
+  C := GG(C, D, A, B, TCardinalBuf(Buf)[3], 14, $F4D50D87); { 27 }
+  B := GG(B, C, D, A, TCardinalBuf(Buf)[8], 20, $455A14ED); { 28 }
+  A := GG(A, B, C, D, TCardinalBuf(Buf)[13], 5, $A9E3E905); { 29 }
+  D := GG(D, A, B, C, TCardinalBuf(Buf)[2], 9, $FCEFA3F8); { 30 }
+  C := GG(C, D, A, B, TCardinalBuf(Buf)[7], 14, $676F02D9); { 31 }
+  B := GG(B, C, D, A, TCardinalBuf(Buf)[12], 20, $8D2A4C8A); { 32 }
+  A := HH(A, B, C, D, TCardinalBuf(Buf)[5], 4, $FFFA3942); { 33 }
+  D := HH(D, A, B, C, TCardinalBuf(Buf)[8], 11, $8771F681); { 34 }
+  C := HH(C, D, A, B, TCardinalBuf(Buf)[11], 16, $6D9D6122); { 35 }
+  B := HH(B, C, D, A, TCardinalBuf(Buf)[14], 23, $FDE5380C); { 36 }
+  A := HH(A, B, C, D, TCardinalBuf(Buf)[1], 4, $A4BEEA44); { 37 }
+  D := HH(D, A, B, C, TCardinalBuf(Buf)[4], 11, $4BDECFA9); { 38 }
+  C := HH(C, D, A, B, TCardinalBuf(Buf)[7], 16, $F6BB4B60); { 39 }
+  B := HH(B, C, D, A, TCardinalBuf(Buf)[10], 23, $BEBFBC70); { 40 }
+  A := HH(A, B, C, D, TCardinalBuf(Buf)[13], 4, $289B7EC6); { 41 }
+  D := HH(D, A, B, C, TCardinalBuf(Buf)[0], 11, $EAA127FA); { 42 }
+  C := HH(C, D, A, B, TCardinalBuf(Buf)[3], 16, $D4EF3085); { 43 }
+  B := HH(B, C, D, A, TCardinalBuf(Buf)[6], 23, $04881D05); { 44 }
+  A := HH(A, B, C, D, TCardinalBuf(Buf)[9], 4, $D9D4D039); { 45 }
+  D := HH(D, A, B, C, TCardinalBuf(Buf)[12], 11, $E6DB99E5); { 46 }
+  C := HH(C, D, A, B, TCardinalBuf(Buf)[15], 16, $1FA27CF8); { 47 }
+  B := HH(B, C, D, A, TCardinalBuf(Buf)[2], 23, $C4AC5665); { 48 }
+  A := II(A, B, C, D, TCardinalBuf(Buf)[0], 6, $F4292244); { 49 }
+  D := II(D, A, B, C, TCardinalBuf(Buf)[7], 10, $432AFF97); { 50 }
+  C := II(C, D, A, B, TCardinalBuf(Buf)[14], 15, $AB9423A7); { 51 }
+  B := II(B, C, D, A, TCardinalBuf(Buf)[5], 21, $FC93A039); { 52 }
+  A := II(A, B, C, D, TCardinalBuf(Buf)[12], 6, $655B59C3); { 53 }
+  D := II(D, A, B, C, TCardinalBuf(Buf)[3], 10, $8F0CCC92); { 54 }
+  C := II(C, D, A, B, TCardinalBuf(Buf)[10], 15, $FFEFF47D); { 55 }
+  B := II(B, C, D, A, TCardinalBuf(Buf)[1], 21, $85845DD1); { 56 }
+  A := II(A, B, C, D, TCardinalBuf(Buf)[8], 6, $6FA87E4F); { 57 }
+  D := II(D, A, B, C, TCardinalBuf(Buf)[15], 10, $FE2CE6E0); { 58 }
+  C := II(C, D, A, B, TCardinalBuf(Buf)[6], 15, $A3014314); { 59 }
+  B := II(B, C, D, A, TCardinalBuf(Buf)[13], 21, $4E0811A1); { 60 }
+  A := II(A, B, C, D, TCardinalBuf(Buf)[4], 6, $F7537E82); { 61 }
+  D := II(D, A, B, C, TCardinalBuf(Buf)[11], 10, $BD3AF235); { 62 }
+  C := II(C, D, A, B, TCardinalBuf(Buf)[2], 15, $2AD7D2BB); { 63 }
+  B := II(B, C, D, A, TCardinalBuf(Buf)[9], 21, $EB86D391); { 64 }
 
   inc(TDigestCardinal(Accu)[0], A);
   inc(TDigestCardinal(Accu)[1], B);
-  inc(TDigestCardinal(Accu)[2], c);
-  inc(TDigestCardinal(Accu)[3], d)
+  inc(TDigestCardinal(Accu)[2], C);
+  inc(TDigestCardinal(Accu)[3], D)
 end;
 {$ENDIF}
 
@@ -6676,15 +6888,12 @@ var
   ChunkIndex: Byte;
   ChunkBuff: array [0 .. 63] of Byte;
 begin
-  Lo := 0;
-  Hi := 0;
   PCardinal(@Digest[0])^ := $67452301;
   PCardinal(@Digest[4])^ := $EFCDAB89;
   PCardinal(@Digest[8])^ := $98BADCFE;
   PCardinal(@Digest[12])^ := $10325476;
-
-  inc(Lo, bufSiz shl 3);
-  inc(Hi, bufSiz shr 29);
+  Lo := bufSiz shl 3;
+  Hi := bufSiz shr 29;
 
   p := buffPtr;
 
@@ -6773,9 +6982,6 @@ begin
     end;
 {$ENDIF OptimizationMemoryStreamMD5}
   //
-
-  Lo := 0;
-  Hi := 0;
   PCardinal(@Digest[0])^ := $67452301;
   PCardinal(@Digest[4])^ := $EFCDAB89;
   PCardinal(@Digest[8])^ := $98BADCFE;
@@ -6783,9 +6989,8 @@ begin
 
   bufSiz := EndPos - StartPos;
   Rest := 0;
-
-  inc(Lo, bufSiz shl 3);
-  inc(Hi, bufSiz shr 29);
+  Lo := bufSiz shl 3;
+  Hi := bufSiz shr 29;
 
   DeltaBuf := GetMemory(deltaSize);
   stream.Position := StartPos;
@@ -7028,14 +7233,14 @@ begin
   Result := (PUInt64(@m1[0])^ = PUInt64(@m2[0])^) and (PUInt64(@m1[8])^ = PUInt64(@m2[8])^);
 end;
 
-function umlIsNullMD5(m: TMD5): Boolean;
+function umlIsNullMD5(M: TMD5): Boolean;
 begin
-  Result := umlCompareMD5(m, NULLMD5);
+  Result := umlCompareMD5(M, NULLMD5);
 end;
 
-function umlWasNullMD5(m: TMD5): Boolean;
+function umlWasNullMD5(M: TMD5): Boolean;
 begin
-  Result := umlCompareMD5(m, NULLMD5);
+  Result := umlCompareMD5(M, NULLMD5);
 end;
 
 type
@@ -7123,7 +7328,7 @@ begin
   FHash.OnFreePtr := DoDataFreeProc;
   FHash.IgnoreCase := True;
   FHash.AccessOptimization := True;
-  Critical := TCritical.Create;
+  Critical := TCritical.Create('TFileMD5Cache.Critical');
 end;
 
 destructor TFileMD5Cache.Destroy;
@@ -7289,13 +7494,15 @@ begin
   stream.Position := StartPos;
 
   { Process full chunks }
-  for j := 0 to Num - 1 do begin
+  for j := 0 to Num - 1 do
+    begin
       stream.Read(Buf^, ChunkSize);
       CRC16BUpdate(Result, Buf, ChunkSize);
     end;
 
   { Process remaining bytes }
-  if Rest > 0 then begin
+  if Rest > 0 then
+    begin
       stream.Read(Buf^, Rest);
       CRC16BUpdate(Result, Buf, Rest);
     end;
@@ -7394,13 +7601,15 @@ begin
   stream.Position := StartPos;
 
   { Process full chunks }
-  for j := 0 to Num - 1 do begin
+  for j := 0 to Num - 1 do
+    begin
       stream.Read(Buf^, ChunkSize);
       CRC32BUpdate(Result, Buf, ChunkSize);
     end;
 
   { Process remaining bytes }
-  if Rest > 0 then begin
+  if Rest > 0 then
+    begin
       stream.Read(Buf^, Rest);
       CRC32BUpdate(Result, Buf, Rest);
     end;
@@ -7966,15 +8175,15 @@ end;
 
 function umlMakeComponentName(Owner: TCore_Component; RefrenceName: TPascalString): TPascalString;
 var
-  c: Cardinal;
+  C: Cardinal;
 begin
-  c := 1;
+  C := 1;
   RefrenceName := umlUpdateComponentName(RefrenceName);
   Result := RefrenceName;
   while Owner.FindComponent(Result.text) <> nil do
     begin
-      Result := RefrenceName + IntToStr(c);
-      inc(c);
+      Result := RefrenceName + IntToStr(C);
+      inc(C);
     end;
 end;
 
@@ -8102,8 +8311,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8123,8 +8332,8 @@ begin
             j := 0;
             while (j < length(buff)) and (n.L > 0) do
               begin
-                buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-                n := umlDeleteFirstStr_Discontinuity(n, ',');
+                buff[j] := umlGetFirstStr___(n, ',');
+                n := umlDeleteFirstStr___(n, ',');
                 inc(j);
               end;
             OnNotify(sour[i], king, buff);
@@ -8162,8 +8371,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8187,8 +8396,8 @@ begin
           j := 0;
           while (j < length(buff)) and (n.L > 0) do
             begin
-              buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              buff[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
           OnNotify(S, king, buff);
@@ -8223,8 +8432,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8244,8 +8453,8 @@ begin
             j := 0;
             while (j < length(buff)) and (n.L > 0) do
               begin
-                buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-                n := umlDeleteFirstStr_Discontinuity(n, ',');
+                buff[j] := umlGetFirstStr___(n, ',');
+                n := umlDeleteFirstStr___(n, ',');
                 inc(j);
               end;
             OnNotify(sour[i], king, buff);
@@ -8283,8 +8492,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8308,8 +8517,8 @@ begin
           j := 0;
           while (j < length(buff)) and (n.L > 0) do
             begin
-              buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              buff[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
           OnNotify(S, king, buff);
@@ -8344,8 +8553,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8365,8 +8574,8 @@ begin
             j := 0;
             while (j < length(buff)) and (n.L > 0) do
               begin
-                buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-                n := umlDeleteFirstStr_Discontinuity(n, ',');
+                buff[j] := umlGetFirstStr___(n, ',');
+                n := umlDeleteFirstStr___(n, ',');
                 inc(j);
               end;
             OnNotify(sour[i], king, buff);
@@ -8404,8 +8613,8 @@ begin
           j := 0;
           while (j < length(king)) and (n.L > 0) do
             begin
-              king[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              king[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
 
@@ -8429,8 +8638,8 @@ begin
           j := 0;
           while (j < length(buff)) and (n.L > 0) do
             begin
-              buff[j] := umlGetFirstStr_Discontinuity(n, ',');
-              n := umlDeleteFirstStr_Discontinuity(n, ',');
+              buff[j] := umlGetFirstStr___(n, ',');
+              n := umlDeleteFirstStr___(n, ',');
               inc(j);
             end;
           OnNotify(S, king, buff);
@@ -8442,16 +8651,20 @@ begin
   n := '';
 end;
 
+type
+  THash_ExtLibs = class(TString_Big_Hash_Pair_Pool<HMODULE>)
+  end;
+
 var
-  ExLibs: THashVariantList = nil;
+  __ExLibs__: THash_ExtLibs = nil;
 
 function GetExtLib(LibName: SystemString): HMODULE;
 begin
   Result := 0;
 {$IF not(Defined(IOS) and Defined(CPUARM))}
-  if ExLibs = nil then
-      ExLibs := THashVariantList.Create;
-  if not ExLibs.Exists(LibName) then
+  if __ExLibs__ = nil then
+      __ExLibs__ := THash_ExtLibs.Create($FF);
+  if not __ExLibs__.Exists(LibName) then
     begin
       try
 {$IFNDEF FPC}
@@ -8461,16 +8674,16 @@ begin
         Result := LoadLibrary(PChar(LibName));
 {$ENDIF ANDROID}
 {$ELSE FPC}
-        Result := LoadLibrary(PChar(LibName));
+        Result := LoadLibrary(PAnsiChar(LibName));
 {$ENDIF FPC}
-        ExLibs.add(LibName, Result);
+        __ExLibs__.add(LibName, Result, False);
       except
         FreeExtLib(LibName);
         Result := 0;
       end;
     end
   else
-      Result := ExLibs[LibName];
+      Result := __ExLibs__[LibName];
 {$ENDIF}
 end;
 
@@ -8478,15 +8691,15 @@ function FreeExtLib(LibName: SystemString): Boolean;
 begin
   Result := False;
 {$IF not(Defined(IOS) and Defined(CPUARM))}
-  if ExLibs = nil then
-      ExLibs := THashVariantList.Create;
-  if ExLibs.Exists(LibName) then
+  if __ExLibs__ = nil then
+      __ExLibs__ := THash_ExtLibs.Create;
+  if __ExLibs__.Exists(LibName) then
     begin
       try
-          FreeLibrary(HMODULE(ExLibs[LibName]));
+          FreeLibrary(__ExLibs__[LibName]);
       except
       end;
-      ExLibs.Delete(LibName);
+      __ExLibs__.Delete(LibName);
       Result := True;
     end;
 {$ENDIF}
@@ -8495,15 +8708,15 @@ end;
 function GetExtProc(const LibName, ProcName: SystemString): Pointer;
 {$IF not(Defined(IOS) and Defined(CPUARM))}
 var
-  h: HMODULE;
+  H: HMODULE;
 {$ENDIF}
 begin
   Result := nil;
 {$IF not(Defined(IOS) and Defined(CPUARM))}
-  h := GetExtLib(LibName);
-  if h <> 0 then
+  H := GetExtLib(LibName);
+  if H <> 0 then
     begin
-      Result := GetProcAddress(h, PChar(ProcName));
+      Result := GetProcAddress(H, PChar(ProcName));
       if Result = nil then
           DoStatus('error external libray: %s - %s', [LibName, ProcName]);
     end;
@@ -8515,26 +8728,26 @@ end;
 
 function umlCompareByteString(const s1: TPascalString; const s2: PArrayRawByte): Boolean;
 var
-  tmp: TBytes;
+  Tmp: TBytes;
   i: Integer;
 begin
-  SetLength(tmp, s1.L);
+  SetLength(Tmp, s1.L);
   for i := 0 to s1.L - 1 do
-      tmp[i] := Byte(s1.buff[i]);
+      Tmp[i] := Byte(s1.buff[i]);
 
-  Result := CompareMemory(@tmp[0], @s2^[0], s1.L);
+  Result := CompareMemory(@Tmp[0], @s2^[0], s1.L);
 end;
 
 function umlCompareByteString(const s2: PArrayRawByte; const s1: TPascalString): Boolean;
 var
-  tmp: TBytes;
+  Tmp: TBytes;
   i: Integer;
 begin
-  SetLength(tmp, s1.L);
+  SetLength(Tmp, s1.L);
   for i := 0 to s1.L - 1 do
-      tmp[i] := Byte(s1.buff[i]);
+      Tmp[i] := Byte(s1.buff[i]);
 
-  Result := CompareMemory(@tmp[0], @s2^[0], s1.L);
+  Result := CompareMemory(@Tmp[0], @s2^[0], s1.L);
 end;
 
 procedure umlSetByteString(const sour: TPascalString; const dest: PArrayRawByte);
@@ -8740,14 +8953,16 @@ Lib_DateTimeFormatSettings.DecimalSeparator := '.';
 Lib_DateTimeFormatSettings.LongTimeFormat := 'hh:mm:ss.zz';
 Lib_DateTimeFormatSettings.ShortTimeFormat := 'hh:mm:ss.zz';
 
+__ExLibs__ := nil;
+
 finalization
 
 CacheThreadIsAcivted := False;
 while CacheFileMD5FromDirectory_Num > 0 do
     TCompute.Sleep(1);
 
-if ExLibs <> nil then
-    DisposeObject(ExLibs);
+if __ExLibs__ <> nil then
+    DisposeObjectAndNil(__ExLibs__);
 DisposeObject(FileMD5Cache);
 
 end.

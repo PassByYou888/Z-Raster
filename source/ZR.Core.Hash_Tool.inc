@@ -1,3 +1,10 @@
+function TBig_Hash_Pair_Pool<TKey_, TValue_>.Get_Critical__: TCritical;
+begin
+  if FCritical__ = nil then
+      FCritical__ := TCritical.Create('TBig_Hash_Pair_Pool.FCritical__');
+  Result := FCritical__;
+end;
+
 function TBig_Hash_Pair_Pool<TKey_, TValue_>.Get_Value_List(const Key_: TKey_; var Key_Hash_: THash): TValue_Pair_Pool__;
 var
   i: integer;
@@ -59,8 +66,10 @@ var
 begin
   inherited Create;
   CreateBefore();
+  FCritical__ := nil;
   FQueue_Pool := TPool___.Create;
   FQueue_Pool.FOnFree := Internal_Do_Queue_Pool_Free;
+  FTrack_Queue := True;
   FHash_Buffer := TKey_Hash_Buffer.Create;
   FHash_Buffer.Count := HashSize_;
   for i := 0 to FHash_Buffer.Count - 1 do
@@ -84,6 +93,7 @@ begin
   Clear;
   FQueue_Pool.Free;
   DisposeObjectAndNil(FHash_Buffer);
+  DisposeObjectAndNil(FCritical__);
   inherited Destroy;
 end;
 
@@ -150,6 +160,16 @@ begin
       Result := CompareMemory(@Value_1, @Value_2, SizeOf(TValue_));
 end;
 
+procedure TBig_Hash_Pair_Pool<TKey_, TValue_>.Lock;
+begin
+  Critical__.Lock;
+end;
+
+procedure TBig_Hash_Pair_Pool<TKey_, TValue_>.UnLock;
+begin
+  Critical__.UnLock;
+end;
+
 procedure TBig_Hash_Pair_Pool<TKey_, TValue_>.Extract_Queue_Pool_Third;
 begin
   if FQueue_Pool.Num > 0 then
@@ -167,12 +187,24 @@ end;
 procedure TBig_Hash_Pair_Pool<TKey_, TValue_>.Clear;
 var
   i: integer;
+  L: TValue_Pair_Pool__;
+  Again: Boolean;
 begin
-  for i := 0 to FHash_Buffer.Count - 1 do
-    begin
-      DisposeObject(FHash_Buffer[i]);
-      FHash_Buffer[i] := nil;
-    end;
+  { Detach each bucket from its slot before disposing it: a value's destructor
+    is allowed to call Delete on this same pool, and Delete frees the bucket once
+    it turns empty. Disposing first would have that inner free destroy the bucket
+    while its own destructor is still running - a double free. }
+  repeat
+    Again := False;
+    for i := 0 to FHash_Buffer.Count - 1 do
+      if FHash_Buffer[i] <> nil then
+        begin
+          L := FHash_Buffer[i];
+          FHash_Buffer[i] := nil;
+          Again := True;
+          DisposeObject(L);
+        end;
+  until not Again;
 end;
 
 function TBig_Hash_Pair_Pool<TKey_, TValue_>.Exists_Key(const Key: TKey_): Boolean;
@@ -193,7 +225,8 @@ begin
           if (Key_Hash_ = p^.Data.Fourth) and Compare_Key(Key, p^.Data.Primary) then
             begin
               L.L.MoveToFirst(p);
-              Exit(True);
+              Result := True;
+              Exit;
             end;
           Inc(i);
           p := p^.Next;
@@ -218,7 +251,10 @@ begin
           while j < L.L.Num do
             begin
               if Compare_Value(Data, p^.Data.Second) then
-                  Exit(True);
+                begin
+                  Result := True;
+                  Exit;
+                end;
               Inc(j);
               p := p^.Next;
             end;
@@ -258,7 +294,10 @@ begin
   p := L.L.Add_Null();
   p^.Data.Primary := Key;
   p^.Data.Second := Value;
-  p^.Data.Third := FQueue_Pool.Add(p);
+  if FTrack_Queue then
+      p^.Data.Third := FQueue_Pool.Add(p)
+  else
+      p^.Data.Third := nil;
   p^.Data.Fourth := Key_Hash_;
   L.L.MoveToFirst(p);
   Result := p;
@@ -325,18 +364,26 @@ begin
 end;
 
 procedure TBig_Hash_Pair_Pool<TKey_, TValue_>.Remove(p: PPair_Pool_Value__);
+begin
+  Remove(p, True);
+end;
+
+procedure TBig_Hash_Pair_Pool<TKey_, TValue_>.Remove(p: PPair_Pool_Value__; Do_Free_Recycle_Pool_: Boolean);
 var
   inst_: TValue_Pair_Pool__.TPair_ZR_BL__;
 begin
   inst_ := p^.Instance___;
   inst_.Remove_P(p);
-  if inst_.Num <= 0 then
+  if (Do_Free_Recycle_Pool_) and (inst_.Num <= 0) then
       Free_Recycle_Pool();
 end;
 
 function TBig_Hash_Pair_Pool<TKey_, TValue_>.Num: NativeInt;
 begin
-  Result := FQueue_Pool.Num;
+  if FTrack_Queue then
+      Result := FQueue_Pool.Num
+  else
+      Result := GetSum;
 end;
 
 function TBig_Hash_Pair_Pool<TKey_, TValue_>.GetSum: NativeInt;
@@ -349,12 +396,12 @@ begin
         Inc(Result, FHash_Buffer[i].L.Num);
 end;
 
-function TBig_Hash_Pair_Pool<TKey_, TValue_>.Get_Value_Ptr(const Key: TKey_): PValue_;
+function TBig_Hash_Pair_Pool<TKey_, TValue_>.Get_Or_Create_Value_Ptr(const Key: TKey_): PValue_;
 begin
-  Result := Get_Value_Ptr(Key, FNULL_VALUE);
+  Result := Get_Or_Create_Value_Ptr(Key, FNULL_VALUE);
 end;
 
-function TBig_Hash_Pair_Pool<TKey_, TValue_>.Get_Value_Ptr(const Key: TKey_; const Default_: TValue_): PValue_;
+function TBig_Hash_Pair_Pool<TKey_, TValue_>.Get_Or_Create_Value_Ptr(const Key: TKey_; const Default_: TValue_): PValue_;
 var
   Key_Hash_: THash;
   L: TValue_Pair_Pool__;
@@ -372,7 +419,8 @@ begin
           if (Key_Hash_ = p^.Data.Fourth) and Compare_Key(Key, p^.Data.Primary) then
             begin
               L.L.MoveToFirst(p);
-              Exit(@p^.Data.Second);
+              Result := @p^.Data.Second;
+              Exit;
             end;
           Inc(i);
           p := p^.Next;
@@ -383,6 +431,33 @@ begin
     begin
       p := Add(Key, Default_, False);
       Result := @p^.Data.Second;
+    end;
+end;
+
+function TBig_Hash_Pair_Pool<TKey_, TValue_>.Get_Value_Ptr___(const Key: TKey_): PValue_;
+var
+  Key_Hash_: THash;
+  L: TValue_Pair_Pool__;
+  i: NativeInt;
+  p: PPair_Pool_Value__;
+begin
+  Result := nil;
+  L := Get_Value_List(Key, Key_Hash_);
+  if L.L.Num > 0 then
+    begin
+      i := 0;
+      p := L.L.First;
+      while i < L.L.Num do
+        begin
+          if (Key_Hash_ = p^.Data.Fourth) and Compare_Key(Key, p^.Data.Primary) then
+            begin
+              L.L.MoveToFirst(p);
+              Result := @p^.Data.Second;
+              Exit;
+            end;
+          Inc(i);
+          p := p^.Next;
+        end;
     end;
 end;
 
@@ -527,6 +602,11 @@ end;
 procedure TBig_Hash_Pair_Pool<TKey_, TValue_>.Push_To_Recycle_Pool(p: PPair_Pool_Value__);
 begin
   p^.Instance___.Push_To_Recycle_Pool(p);
+end;
+
+procedure TBig_Hash_Pair_Pool<TKey_, TValue_>.Push_To_Recycle_Pool2(p: TPool_Queue_Ptr___);
+begin
+  p^.Data.Instance___.Push_To_Recycle_Pool(p^.Data);
 end;
 
 procedure TBig_Hash_Pair_Pool<TKey_, TValue_>.Free_Recycle_Pool;
@@ -867,9 +947,10 @@ var
 begin
   inherited Create;
   CreateBefore();
-  FCritical__ := TCritical.Create;
+  FCritical__ := TCritical.Create('TCritical_Big_Hash_Pair_Pool.FCritical__');
   FQueue_Pool := TPool___.Create;
   FQueue_Pool.FOnFree := Internal_Do_Queue_Pool_Free;
+  FTrack_Queue := True;
   FHash_Buffer := TKey_Hash_Buffer.Create;
   FHash_Buffer.Count := HashSize_;
   for i := 0 to FHash_Buffer.Count - 1 do
@@ -960,6 +1041,16 @@ begin
       Result := CompareMemory(@Value_1, @Value_2, SizeOf(TValue_));
 end;
 
+procedure TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Lock;
+begin
+  FCritical__.Lock;
+end;
+
+procedure TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.UnLock;
+begin
+  FCritical__.UnLock;
+end;
+
 procedure TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Extract_Queue_Pool_Third;
 begin
   if FQueue_Pool.Num > 0 then
@@ -977,14 +1068,24 @@ end;
 procedure TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Clear;
 var
   i: integer;
+  L: TValue_Pair_Pool__;
+  Again: Boolean;
 begin
   FCritical__.Lock;
   try
-    for i := 0 to FHash_Buffer.Count - 1 do
-      begin
-        DisposeObject(FHash_Buffer[i]);
-        FHash_Buffer[i] := nil;
-      end;
+    { Detach before dispose - see TBig_Hash_Pair_Pool.Clear. A value destructor
+      may re-enter Delete, which frees a bucket as soon as it is empty. }
+    repeat
+      Again := False;
+      for i := 0 to FHash_Buffer.Count - 1 do
+        if FHash_Buffer[i] <> nil then
+          begin
+            L := FHash_Buffer[i];
+            FHash_Buffer[i] := nil;
+            Again := True;
+            DisposeObject(L);
+          end;
+    until not Again;
   finally
       FCritical__.UnLock;
   end;
@@ -1010,7 +1111,8 @@ begin
             if (Key_Hash_ = p^.Data.Fourth) and Compare_Key(Key, p^.Data.Primary) then
               begin
                 L.L.MoveToFirst(p);
-                Exit(True);
+                Result := True;
+                Exit;
               end;
             Inc(i);
             p := p^.Next;
@@ -1040,7 +1142,10 @@ begin
             while j < L.L.Num do
               begin
                 if Compare_Value(Data, p^.Data.Second) then
-                    Exit(True);
+                  begin
+                    Result := True;
+                    Exit;
+                  end;
                 Inc(j);
                 p := p^.Next;
               end;
@@ -1085,14 +1190,17 @@ begin
     p := L.L.Add_Null();
     p^.Data.Primary := Key;
     p^.Data.Second := Value;
-    p^.Data.Third := FQueue_Pool.Add(p);
+    if FTrack_Queue then
+        p^.Data.Third := FQueue_Pool.Add(p)
+    else
+        p^.Data.Third := nil;
     p^.Data.Fourth := Key_Hash_;
     L.L.MoveToFirst(p);
-    Result := p;
-    DoAdd(p^.Data.Primary, p^.Data.Second);
   finally
       FCritical__.UnLock;
   end;
+  Result := p;
+  DoAdd(p^.Data.Primary, p^.Data.Second);
 end;
 
 function TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Get_Key_Value(const Key: TKey_): TValue_;
@@ -1165,6 +1273,11 @@ begin
 end;
 
 procedure TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Remove(p: PPair_Pool_Value__);
+begin
+  Remove(p, True);
+end;
+
+procedure TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Remove(p: PPair_Pool_Value__; Do_Free_Recycle_Pool_: Boolean);
 var
   inst_: TValue_Pair_Pool__.TPair_ZR_BL__;
 begin
@@ -1175,13 +1288,16 @@ begin
   finally
       FCritical__.UnLock;
   end;
-  if inst_.Num <= 0 then
+  if (Do_Free_Recycle_Pool_) and (inst_.Num <= 0) then
       Free_Recycle_Pool();
 end;
 
 function TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Num: NativeInt;
 begin
-  Result := FQueue_Pool.Num;
+  if FTrack_Queue then
+      Result := FQueue_Pool.Num
+  else
+      Result := GetSum;
 end;
 
 function TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.GetSum: NativeInt;
@@ -1199,12 +1315,12 @@ begin
   end;
 end;
 
-function TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Get_Value_Ptr(const Key: TKey_): PValue_;
+function TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Get_Or_Create_Value_Ptr(const Key: TKey_): PValue_;
 begin
-  Result := Get_Value_Ptr(Key, FNULL_VALUE);
+  Result := Get_Or_Create_Value_Ptr(Key, FNULL_VALUE);
 end;
 
-function TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Get_Value_Ptr(const Key: TKey_; const Default_: TValue_): PValue_;
+function TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Get_Or_Create_Value_Ptr(const Key: TKey_; const Default_: TValue_): PValue_;
 var
   Key_Hash_: THash;
   L: TValue_Pair_Pool__;
@@ -1224,7 +1340,8 @@ begin
             if (Key_Hash_ = p^.Data.Fourth) and Compare_Key(Key, p^.Data.Primary) then
               begin
                 L.L.MoveToFirst(p);
-                Exit(@p^.Data.Second);
+                Result := @p^.Data.Second;
+                Exit;
               end;
             Inc(i);
             p := p^.Next;
@@ -1235,6 +1352,38 @@ begin
       begin
         p := Add(Key, Default_, False);
         Result := @p^.Data.Second;
+      end;
+  finally
+      FCritical__.UnLock;
+  end;
+end;
+
+function TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Get_Value_Ptr___(const Key: TKey_): PValue_;
+var
+  Key_Hash_: THash;
+  L: TValue_Pair_Pool__;
+  i: NativeInt;
+  p: PPair_Pool_Value__;
+begin
+  Result := nil;
+  FCritical__.Lock;
+  try
+    L := Get_Value_List(Key, Key_Hash_);
+    if L.L.Num > 0 then
+      begin
+        i := 0;
+        p := L.L.First;
+        while i < L.L.Num do
+          begin
+            if (Key_Hash_ = p^.Data.Fourth) and Compare_Key(Key, p^.Data.Primary) then
+              begin
+                L.L.MoveToFirst(p);
+                Result := @p^.Data.Second;
+                Exit;
+              end;
+            Inc(i);
+            p := p^.Next;
+          end;
       end;
   finally
       FCritical__.UnLock;
@@ -1402,6 +1551,11 @@ end;
 procedure TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Push_To_Recycle_Pool(p: PPair_Pool_Value__);
 begin
   p^.Instance___.Push_To_Recycle_Pool(p);
+end;
+
+procedure TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Push_To_Recycle_Pool2(p: TPool_Queue_Ptr___);
+begin
+  p^.Data.Instance___.Push_To_Recycle_Pool(p^.Data);
 end;
 
 procedure TCritical_Big_Hash_Pair_Pool<TKey_, TValue_>.Free_Recycle_Pool;
@@ -1741,7 +1895,11 @@ end;
 
 constructor TBig_Hash_Object_Pool<TKey_, TValue_>.Create(const HashSize_: integer; const AutoFree_: Boolean);
 begin
-  inherited Create(HashSize_, nil);
+  { The single argument overload zeroes the null value, which is what nil means
+    for an object key. Passing nil explicitly fails on FPC 3.2.2 for darwin:
+    "Incompatible type for arg no. 2: Got Pointer, expected <anonymous generic>".
+    The one argument form compiles on every compiler this library targets. }
+  inherited Create(HashSize_);
   AutoFree := AutoFree_;
 end;
 
@@ -1754,7 +1912,9 @@ end;
 
 constructor TCritical_Big_Hash_Object_Pool<TKey_, TValue_>.Create(const HashSize_: integer; const AutoFree_: Boolean);
 begin
-  inherited Create(HashSize_, nil);
+  { Same reason as TBig_Hash_Object_Pool.Create: no explicit nil for a
+    generic parameter, the single argument overload zeroes it. }
+  inherited Create(HashSize_);
   AutoFree := AutoFree_;
 end;
 

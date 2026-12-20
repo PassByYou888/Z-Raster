@@ -70,6 +70,12 @@ type
   public
     FScanCount: byte;
     FMarkerInfo: array of TSOSMarkerInfo;
+    { Declares this scan as a complete sequential band: Ss = 0, Se = 63 and
+      Ah = Al = 0.  Encoders must call it after creating the marker, because a
+      sequential scan with Se = 0 is not legal - libjpeg based decoders then
+      report "Invalid SOS parameters for sequential JPEG" and patch the
+      header themselves. }
+    procedure InitSequentialScan;
     procedure ReadMarker; override;
     procedure WriteMarker; override;
   end;
@@ -218,7 +224,11 @@ type
     property Transform: byte read GetTransform write SetTransform;
   end;
 
-  TJpegMarkerClassList = TGenericsList<TJpegMarkerClass>;
+  // Registry of marker classes, ordered by signature length and then by tag so
+  // that longer (more specific) signatures are probed first.  It used to be a
+  // TGenericsList (array backed); it is now a TBigList, which has no owned
+  // objects, so plain nodes are enough.
+  TJpegMarkerClassList = TZR_BL<TJpegMarkerClass>;
 
 var
   glJpegMarkerClassList: TJpegMarkerClassList;
@@ -241,50 +251,59 @@ begin
   glJpegMarkerClassList.Add(Class_);
   repeat
     Res := False;
-    for i := 0 to glJpegMarkerClassList.Count - 2 do
+    // Index driven on purpose: this pass compares position i against i + 1 and
+    // advances by exactly one element, so an iterator would not reproduce it.
+    // Exchange swaps the data of two neighbouring nodes, which is the exact
+    // equivalent of the old TList.Move(i, i + 1) call.
+    for i := 0 to glJpegMarkerClassList.Num - 2 do
       begin
-        S1 := TJpegMarkerClass(glJpegMarkerClassList[i]).GetSignature;
-        S2 := TJpegMarkerClass(glJpegMarkerClassList[i + 1]).GetSignature;
+        S1 := glJpegMarkerClassList[i].GetSignature;
+        S2 := glJpegMarkerClassList[i + 1].GetSignature;
         if S1 > S2 then
           begin
-            glJpegMarkerClassList.Move(i, i + 1);
+            glJpegMarkerClassList.Exchange(glJpegMarkerClassList.List[i], glJpegMarkerClassList.List[i + 1]);
             Res := True;
           end
         else
           if S1 = S2 then
           begin
-            M1 := TJpegMarkerClass(glJpegMarkerClassList[i]).GetMarker;
-            M2 := TJpegMarkerClass(glJpegMarkerClassList[i + 1]).GetMarker;
+            M1 := glJpegMarkerClassList[i].GetMarker;
+            M2 := glJpegMarkerClassList[i + 1].GetMarker;
             if M1 > M2 then
               begin
-                glJpegMarkerClassList.Move(i, i + 1);
+                glJpegMarkerClassList.Exchange(glJpegMarkerClassList.List[i], glJpegMarkerClassList.List[i + 1]);
                 Res := True;
-              end
-          end
+              end;
+          end;
       end;
   until not Res;
 end;
 
 function FindJpegMarkerClassList(Marker_: byte; Stream_: TMS64): TJpegMarkerClass;
 var
-  i: Integer;
   SavePos: Int64;
 begin
   Result := nil;
   if glJpegMarkerClassList = nil then
       Exit;
+  if glJpegMarkerClassList.Num = 0 then
+      Exit;
   SavePos := Stream_.Position;
   try
-    for i := glJpegMarkerClassList.Count - 1 downto 0 do
-      try
-        Stream_.Position := SavePos;
-        if TJpegMarkerClass(glJpegMarkerClassList[i]).IsSegment(Marker_, Stream_) then
-          begin
-            Result := TJpegMarkerClass(glJpegMarkerClassList[i]);
-            Break;
-          end;
-      except
-      end;
+    // Probe backwards: the last registered class wins, which is what the old
+    // "for i := Count - 1 downto 0" loop did.
+    with glJpegMarkerClassList.Invert_Repeat_ do
+      repeat
+        try
+          Stream_.Position := SavePos;
+          if Queue^.Data.IsSegment(Marker_, Stream_) then
+            begin
+              Result := Queue^.Data;
+              exit;
+            end;
+        except
+        end;
+      until not Prev;
   finally
       Stream_.Position := SavePos;
   end;
@@ -764,6 +783,15 @@ begin
   FCodingInfo.FSpectralEnd := FSpectralEnd;
   FCodingInfo.FApproxHigh := FApproxHigh;
   FCodingInfo.FApproxLow := FApproxLow;
+end;
+
+procedure TSOSMarker.InitSequentialScan;
+begin
+  // Full spectral band, single pass, no successive approximation.
+  FSpectralStart := 0;
+  FSpectralEnd := 63;
+  FApproxHigh := 0;
+  FApproxLow := 0;
 end;
 
 { TSOIMarker }

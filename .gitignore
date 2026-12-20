@@ -19,6 +19,11 @@ __recovery/
 /.scb_manifest
 /include_path.txt
 
+# Demo build outputs (screenshots are committed under /demo/screenshots)
+/demo/Binary/
+/demo/Temp/
+/demo/*/lib/
+
 # Removed legacy trees (FFmpeg prebuilt libraries live in GitHub Releases)
 /Samples/
 /FFMPEGBuildeDone/

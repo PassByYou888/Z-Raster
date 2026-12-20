@@ -13,7 +13,7 @@ uses
   ZR.FPC.GenericList,
 {$ENDIF FPC}
   ZR.Core,
-  ZR.Status, ZR.PascalStrings, ZR.UPascalStrings, ZR.UnicodeMixedLib, ZR.ListEngine, ZR.Geometry2D;
+  ZR.Status, ZR.PascalStrings, ZR.UPascalStrings, ZR.UnicodeMixedLib, ZR.ListEngine, ZR.Int128;
 
 function IsEqual__(const Val1, Val2, Epsilon_: Single): Boolean; overload;
 function IsEqual__(const Val1, Val2, Epsilon_: Double): Boolean; overload;
@@ -21,9 +21,7 @@ function IsEqual__(const Val1, Val2, Epsilon_: Double): Boolean; overload;
 type
   TString_Num_Analysis_Tool = class;
 
-  TPascalString_Hash_Pool__ = TBig_Hash_Pair_Pool<TPascalString, TPascalString>;
-
-  TPascalString_Hash_Pool = class(TPascalString_Hash_Pool__)
+  TPascalString_Hash_Pool = class(TBig_Hash_Pair_Pool<TPascalString, TPascalString>)
   private
     FMaxNameSize: Integer;
     FMinNameSize: Integer;
@@ -514,7 +512,7 @@ var
 begin
   if Value_ = 0 then
       exit;
-  p := Get_Value_Ptr(Key_);
+  p := Get_Or_Create_Value_Ptr(Key_);
   p^ := p^ + Value_;
 end;
 
@@ -608,7 +606,7 @@ var
 begin
   if Value_ = 0 then
       exit;
-  p := Get_Value_Ptr(Key_);
+  p := Get_Or_Create_Value_Ptr(Key_);
   p^ := p^ + Value_;
 end;
 

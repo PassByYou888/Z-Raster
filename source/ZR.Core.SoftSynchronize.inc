@@ -14,17 +14,17 @@ type
 
 constructor TSimulator_Main_Thread.Create(Simulator_Main_Proc_: TOnSynchronize_C_NP);
 begin
-  if (not Used_Soft_Synchronize) or (Simulator_Main_Thread_Activted___) then
+  if (not Main_Thread_Soft_Synchronize) or (Simulator_Main_Thread_Activted___) then
       RaiseInfo('Main-Thread Simulator error!');
   inherited Create;
   Running := False;
   MainThreadProgress.Progress();
   Do_Check_System_Thread_Synchronize(0, True);
-  bak_ThreadID := Core_Main_Thread_ID;
-  bak_Thread := Core_Main_Thread;
+  bak_ThreadID := Main_Thread_ID;
+  bak_Thread := Main_Thread;
   Simulator_Main_Proc := Simulator_Main_Proc_;
   Simulator_Main_Thread_Activted___ := True;
-  On_Check_System_Thread_Synchronize := nil;
+  On_Check_System_Thread_Synchronize := Do_Check_Soft_Thread_Synchronize; // close Check_System_Thread_Synchronize
   CPS_Check_Soft_Thread.Reset;
   CPS_Check_System_Thread.Reset;
   TCompute.RunM(nil, nil, Do_Execute_Main_Thread, @Simulator_Main_Thread_Activted___, nil);
@@ -33,20 +33,20 @@ end;
 procedure TSimulator_Main_Thread.Do_Execute_Main_Thread(Sender: TCompute);
 begin
   TCompute.Set_Thread_Info('Main-Thread Simulator');
-  Core_Main_Thread_ID := Sender.ThreadID;
-  Core_Main_Thread := Sender;
+  Main_Thread_ID := Sender.ThreadID;
+  Main_Thread := Sender;
   MainThreadProgress.ThreadID := Sender.ThreadID;
-  MainThread_Sync_Tool.Soft_Synchronize_Main_Thread := Sender;
+  Main_Thread_Sync_Tool.Soft_Synchronize_Main_Thread := Sender;
   try
       Simulator_Main_Proc();
   except
   end;
   Do_Check_Soft_Thread_Synchronize(100, True);
-  Core_Main_Thread_ID := bak_ThreadID;
-  Core_Main_Thread := bak_Thread;
-  MainThreadProgress.ThreadID := Core_Main_Thread_ID;
-  MainThread_Sync_Tool.Soft_Synchronize_Main_Thread := Core_Main_Thread;
-  On_Check_System_Thread_Synchronize := Do_Check_System_Thread_Synchronize;
+  Main_Thread_ID := bak_ThreadID;
+  Main_Thread := bak_Thread;
+  MainThreadProgress.ThreadID := Main_Thread_ID;
+  Main_Thread_Sync_Tool.Soft_Synchronize_Main_Thread := Main_Thread;
+  On_Check_System_Thread_Synchronize := Do_Check_System_Thread_Synchronize; // open Check_System_Thread_Synchronize
   CPS_Check_Soft_Thread.Reset;
   CPS_Check_System_Thread.Reset;
   Free;
@@ -67,43 +67,79 @@ constructor TSoft_Synchronize_Tool.Create(Soft_Synchronize_Main_Thread_: TCore_T
 begin
   inherited Create;
   SyncQueue__ := TSynchronize_Queue___.Create;
+  Critical__ := TCritical.Create(ClassName + '.Critical__');
   Soft_Synchronize_Main_Thread := Soft_Synchronize_Main_Thread_;
 end;
 
 destructor TSoft_Synchronize_Tool.Destroy;
 begin
   DisposeObjectAndNil(SyncQueue__);
+  DisposeObjectAndNil(Critical__);
   inherited Destroy;
 end;
 
 function TSoft_Synchronize_Tool.Check_Synchronize(Check_Time_: TTimeTick): NativeInt;
 var
   tk: TTimeTick;
-  sync_: TSynchronize_Data___; // anti dead loop
+  Temp_SyncQueue__: TSynchronize_Queue___;
+  sync_: PSynchronize_Data___;
 begin
   Result := 0;
   if (TCore_Thread.CurrentThread <> Soft_Synchronize_Main_Thread) then
       exit;
-  if Check_Time_ > 0 then
-      tk := GetTimeTick;
-  repeat
-    while SyncQueue__.Num > 0 do
-      begin
-        sync_ := SyncQueue__.First^.Data; // anti dead loop
-        SyncQueue__.Next; // anti dead loop
-        try
-          if Assigned(sync_.Primary) then
-              sync_.Primary();
-          if Assigned(sync_.Second) then
-              sync_.Second();
-          if Assigned(sync_.Third) then
-              sync_.Third();
-        except
+
+  if Check_Time_ > 0 then tk := GetTimeTick
+  else tk := 0;
+
+  Temp_SyncQueue__ := TSynchronize_Queue___.Create;
+  while True do
+    begin
+      Critical__.Lock;
+      Temp_SyncQueue__.SwapInstance(SyncQueue__);
+      Critical__.UnLock;
+
+      while Temp_SyncQueue__.Num > 0 do
+        begin
+          sync_ := Temp_SyncQueue__.First^.Data;
+          try
+            if Assigned(sync_^.Primary) then
+                sync_^.Primary()
+            else if Assigned(sync_^.Second) then
+                sync_^.Second()
+            else if Assigned(sync_^.Third) then
+                sync_^.Third();
+          except
+          end;
+          sync_^.Fourth := False;
+          inc(Result);
+          Temp_SyncQueue__.Next;
         end;
-        sync_.Fourth^ := False;
-        inc(Result);
-      end;
-  until (Check_Time_ = 0) or (GetTimeTick - tk >= Check_Time_);
+
+      if Check_Time_ = 0 then break;
+      if GetTimeTick - tk > Check_Time_ then break;
+      TCompute.Sleep(1);
+    end;
+  DisposeObject(Temp_SyncQueue__);
+end;
+
+procedure TSoft_Synchronize_Tool.Synchronize(OnSync: TOnSynchronize_P_NP);
+begin
+  Synchronize_P(TCore_Thread.CurrentThread, OnSync);
+end;
+
+procedure TSoft_Synchronize_Tool.Synchronize_C(OnSync: TOnSynchronize_C_NP);
+begin
+  Synchronize_C(TCore_Thread.CurrentThread, OnSync);
+end;
+
+procedure TSoft_Synchronize_Tool.Synchronize_M(OnSync: TOnSynchronize_M_NP);
+begin
+  Synchronize_M(TCore_Thread.CurrentThread, OnSync);
+end;
+
+procedure TSoft_Synchronize_Tool.Synchronize_P(OnSync: TOnSynchronize_P_NP);
+begin
+  Synchronize_P(TCore_Thread.CurrentThread, OnSync);
 end;
 
 procedure TSoft_Synchronize_Tool.Synchronize(Thread_: TCore_Thread; OnSync: TOnSynchronize_P_NP);
@@ -113,7 +149,7 @@ end;
 
 procedure TSoft_Synchronize_Tool.Synchronize_C(Thread_: TCore_Thread; OnSync: TOnSynchronize_C_NP);
 var
-  Wait_Signal__: Boolean;
+  tmp: TSynchronize_Data___;
 begin
   if Thread_ = Soft_Synchronize_Main_Thread then
     begin
@@ -125,16 +161,18 @@ begin
     end
   else
     begin
-      Wait_Signal__ := True;
-      SyncQueue__.Add(TSynchronize_Data___.Init(OnSync, nil, nil, @Wait_Signal__));
-      while Wait_Signal__ do
-          ;
+      tmp := TSynchronize_Data___.Init(OnSync, nil, nil, True);
+      Critical__.Lock;
+      SyncQueue__.Push(@tmp);
+      Critical__.UnLock;
+      while tmp.Fourth do
+          TCompute.Sleep(1);
     end;
 end;
 
 procedure TSoft_Synchronize_Tool.Synchronize_M(Thread_: TCore_Thread; OnSync: TOnSynchronize_M_NP);
 var
-  Wait_Signal__: Boolean;
+  tmp: TSynchronize_Data___;
 begin
   if Thread_ = Soft_Synchronize_Main_Thread then
     begin
@@ -146,16 +184,18 @@ begin
     end
   else
     begin
-      Wait_Signal__ := True;
-      SyncQueue__.Add(TSynchronize_Data___.Init(nil, OnSync, nil, @Wait_Signal__));
-      while Wait_Signal__ do
-          ;
+      tmp := TSynchronize_Data___.Init(nil, OnSync, nil, True);
+      Critical__.Lock;
+      SyncQueue__.Push(@tmp);
+      Critical__.UnLock;
+      while tmp.Fourth do
+          TCompute.Sleep(1);
     end;
 end;
 
 procedure TSoft_Synchronize_Tool.Synchronize_P(Thread_: TCore_Thread; OnSync: TOnSynchronize_P_NP);
 var
-  Wait_Signal__: Boolean;
+  tmp: TSynchronize_Data___;
 begin
   if Thread_ = Soft_Synchronize_Main_Thread then
     begin
@@ -167,19 +207,21 @@ begin
     end
   else
     begin
-      Wait_Signal__ := True;
-      SyncQueue__.Add(TSynchronize_Data___.Init(nil, nil, OnSync, @Wait_Signal__));
-      while Wait_Signal__ do
-          ;
+      tmp := TSynchronize_Data___.Init(nil, nil, OnSync, True);
+      Critical__.Lock;
+      SyncQueue__.Push(@tmp);
+      Critical__.UnLock;
+      while tmp.Fourth do
+          TCompute.Sleep(1);
     end;
 end;
 
 function Do_Check_Soft_Thread_Synchronize(Timeout: TTimeTick; Run_Hook_Event_: Boolean): Boolean;
 begin
   Result := False;
-  if Used_Soft_Synchronize then
+  if Main_Thread_Soft_Synchronize then
     begin
-      if (TCore_Thread.CurrentThread <> MainThread_Sync_Tool.Soft_Synchronize_Main_Thread) then
+      if (TCore_Thread.CurrentThread <> Main_Thread_Sync_Tool.Soft_Synchronize_Main_Thread) then
         begin
           if TCore_Thread.CurrentThread.ThreadID = MainThreadID then
               Result := CheckSynchronize(Timeout)
@@ -190,12 +232,10 @@ begin
         begin
           Main_Thread_Synchronize_Running := True;
           CPS_Check_Soft_Thread.Begin_Caller;
-          MainThreadProgress.Progress(Core_Main_Thread_ID);
+          MainThreadProgress.Progress(Main_Thread_ID);
+          Timer_Event_Pool__.Progress();
 
-          try
-              MainThread_Sync_Tool.Check_Synchronize(Timeout);
-          except
-          end;
+          Main_Thread_Sync_Tool.Check_Synchronize(Timeout);
 
           if Run_Hook_Event_ then
             begin
@@ -206,7 +246,7 @@ begin
               end;
             end;
 
-          if Core_Main_Thread_ID = MainThreadID then
+          if Main_Thread_ID = MainThreadID then
             begin
               try
                   Result := CheckSynchronize(if_(Timeout > 0, 1, 0)) or Result;
@@ -225,10 +265,10 @@ end;
 function Do_Check_System_Thread_Synchronize(Timeout: TTimeTick; Run_Hook_Event_: Boolean): Boolean;
 begin
   Result := False;
-  if (TCore_Thread.CurrentThread.ThreadID <> Core_Main_Thread_ID) then
+  if (TCore_Thread.CurrentThread.ThreadID <> Main_Thread_ID) then
     begin
-      if Used_Soft_Synchronize and (TCore_Thread.CurrentThread = MainThread_Sync_Tool.Soft_Synchronize_Main_Thread) then
-          Result := (MainThread_Sync_Tool.Check_Synchronize(Timeout) > 0)
+      if Main_Thread_Soft_Synchronize and (TCore_Thread.CurrentThread = Main_Thread_Sync_Tool.Soft_Synchronize_Main_Thread) then
+          Result := (Main_Thread_Sync_Tool.Check_Synchronize(Timeout) > 0)
       else if Timeout > 0 then
           TCore_Thread.Sleep(Timeout);
     end
@@ -239,9 +279,10 @@ begin
           Main_Thread_Synchronize_Running := True;
 
           CPS_Check_System_Thread.Begin_Caller;
-          MainThreadProgress.Progress(Core_Main_Thread_ID);
+          MainThreadProgress.Progress(Main_Thread_ID);
+          Timer_Event_Pool__.Progress();
 
-          if Core_Main_Thread_ID = MainThreadID then
+          if Main_Thread_ID = MainThreadID then
             begin
               try
                   Result := CheckSynchronize(Timeout);
@@ -249,12 +290,9 @@ begin
               end;
             end;
 
-          if Used_Soft_Synchronize and (MainThread_Sync_Tool.Soft_Synchronize_Main_Thread = Core_Main_Thread) then
+          if Main_Thread_Soft_Synchronize and (Main_Thread_Sync_Tool.Soft_Synchronize_Main_Thread = Main_Thread) then
             begin
-              try
-                  Result := (MainThread_Sync_Tool.Check_Synchronize(if_(Timeout > 0, 1, 0)) > 0) or Result;
-              except
-              end;
+              Result := (Main_Thread_Sync_Tool.Check_Synchronize(if_(Timeout > 0, 1, 0)) > 0) or Result;
             end;
 
           if Run_Hook_Event_ then
@@ -272,3 +310,4 @@ begin
         end;
     end;
 end;
+

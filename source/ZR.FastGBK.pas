@@ -50,7 +50,60 @@ implementation
 
 uses Types, SysUtils;
 
+// First code point of a UTF-8 byte string, decoded arithmetically so the result
+// cannot depend on the platform code page.  Returns 0 on an empty prefix and
+// keeps a lone continuation byte as its raw value.
+function UTF8_First_Codepoint_(const S: TPascalString): Cardinal;
+var
+  b: TBytes;
+  n: Integer;
+begin
+  Result := 0;
+  b := S.Bytes;
+  n := Length(b);
+  if n = 0 then
+      exit;
+
+  if b[0] < $80 then
+      Result := b[0]
+  else if (b[0] and $E0) = $C0 then
+    begin
+      Result := b[0] and $1F;
+      if n > 1 then
+          Result := (Result shl 6) or (Cardinal(b[1]) and $3F);
+    end
+  else if (b[0] and $F0) = $E0 then
+    begin
+      Result := b[0] and $0F;
+      if n > 1 then
+          Result := (Result shl 6) or (Cardinal(b[1]) and $3F);
+      if n > 2 then
+          Result := (Result shl 6) or (Cardinal(b[2]) and $3F);
+    end
+  else if (b[0] and $F8) = $F0 then
+    begin
+      Result := b[0] and $07;
+      if n > 1 then
+          Result := (Result shl 6) or (Cardinal(b[1]) and $3F);
+      if n > 2 then
+          Result := (Result shl 6) or (Cardinal(b[2]) and $3F);
+      if n > 3 then
+          Result := (Result shl 6) or (Cardinal(b[3]) and $3F);
+    end
+  else
+      Result := b[0];
+end;
+
+{$IFDEF FPC}
+// Free Pascal cannot embed a Delphi .RES here: with the internal linker the
+// .rsrc section is emitted without a resource data-directory entry (so
+// FindResource reports "not found"), and fpcres' object is rejected by the
+// external linker.  Under FPC the payload is instead supplied as a GNU
+// windres COFF object passed to the linker by the build (-Xe plus a -k
+// argument pointing at fastgbk_res.obj, produced by nlp_tools\build_res.ps1).
+{$ELSE FPC}
 {$RESOURCE FastGBK.RES}
+{$ENDIF FPC}
 
 
 function IfGBKChar(const c: USystemChar; const ASCII_, GBK_, FULL_: Boolean): Boolean;
@@ -516,27 +569,117 @@ procedure InitFastGBKThread(thSender: TCompute);
 var
   output: TCore_ResourceStream;
   lst: TListPascalString;
-  n: TUPascalString;
-  i: Integer;
+  line, headP, tailP: TPascalString;
+  headU: TUPascalString;
+  cp: Cardinal;
+  i, skipped: Integer;
+  msB: TMS64;
+  dir_, fn: SystemString;
 begin
 {$IFDEF initializationStatus}
   DoStatusNoLn('Init FastGBK Dict');
 {$ENDIF initializationStatus}
-  output := TCore_ResourceStream.Create(HInstance, 'FastGBK', RT_RCDATA);
+  // Non-Windows targets carry no PE resource, so TCore_ResourceStream finds
+  // nothing and this thread used to die before setting GBKCache_Inited --
+  // every later WaitFastGBKInit then spun forever.  Load what we can, and
+  // always release the waiters.
   lst := TListPascalString.Create;
-  lst.LoadFromStream(output);
-  DisposeObject(output);
+  output := nil;
+  msB := nil;
+  try
+    try
+        output := TCore_ResourceStream.Create(HInstance, 'FastGBK', RT_RCDATA);
+        lst.LoadFromStream(output);
+    except
+      // No PE resource here.  The RCDATA payload is byte for byte the file
+      // FastGBK.BuildIn (a serialised TListPascalString), so load that instead
+      // -- a text file would be parsed as one entry per line and lose the
+      // binary framing altogether.
+      // Candidate directories follow the same order Z.GBKMediaCenter uses:
+      // $Z_GBK_DIR, the exe directory, its GBK/gbk subfolder, then the current
+      // directory and its GBK/gbk subfolder.  The subfolder form is what a
+      // packaged or staged layout produces (gbk\ beside the binary); without it
+      // a unix host needs a hand-set Z_GBK_DIR, and a missing cache silently
+      // makes every Chinese character classify as non-Chinese -- which turns a
+      // whole segmentation run into zero tokens with no visible error.
+      fn := '';
+      dir_ := GetEnvironmentVariable('Z_GBK_DIR');
+      if (dir_ <> '') and FileExists(dir_ + PathDelim + 'FastGBK.BuildIn') then
+          fn := dir_ + PathDelim + 'FastGBK.BuildIn';
+
+      if fn = '' then
+        begin
+          dir_ := ExtractFileDir(ParamStr(0));
+          if FileExists(dir_ + PathDelim + 'FastGBK.BuildIn') then
+              fn := dir_ + PathDelim + 'FastGBK.BuildIn'
+          else if FileExists(dir_ + PathDelim + 'GBK' + PathDelim + 'FastGBK.BuildIn') then
+              fn := dir_ + PathDelim + 'GBK' + PathDelim + 'FastGBK.BuildIn'
+          else if FileExists(dir_ + PathDelim + 'gbk' + PathDelim + 'FastGBK.BuildIn') then
+              fn := dir_ + PathDelim + 'gbk' + PathDelim + 'FastGBK.BuildIn';
+        end;
+
+      if fn = '' then
+        begin
+          dir_ := GetCurrentDir;
+          if FileExists(dir_ + PathDelim + 'FastGBK.BuildIn') then
+              fn := dir_ + PathDelim + 'FastGBK.BuildIn'
+          else if FileExists(dir_ + PathDelim + 'GBK' + PathDelim + 'FastGBK.BuildIn') then
+              fn := dir_ + PathDelim + 'GBK' + PathDelim + 'FastGBK.BuildIn'
+          else if FileExists(dir_ + PathDelim + 'gbk' + PathDelim + 'FastGBK.BuildIn') then
+              fn := dir_ + PathDelim + 'gbk' + PathDelim + 'FastGBK.BuildIn';
+        end;
+      if fn <> '' then
+        begin
+          msB := TMS64.Create;
+          msB.LoadFromFile(fn);
+          msB.Position := 0;
+          lst.LoadFromStream(msB);
+        end;
+    end;
+    if output <> nil then
+        DisposeObject(output);
 
   for i := low(GBKCache) to high(GBKCache) do
       GBKCache[i] := '';
 
+  skipped := 0;
   for i := 0 to lst.Count - 1 do
     begin
-      n := lst[i];
-      GBKCache[Ord(TUPascalString(umlGetFirstStr(n.Text, '=')).First)] := umlDeleteFirstStr(n.Text, '=');
+      // The split MUST stay in the byte domain: every text value in this
+      // library is a UTF-8 byte sequence, and umlGetFirstStr compares bytes.
+      // Passing an AnsiString (line.Text) instead made FPC re-interpret the
+      // prefix while converting it back to wide text, and 20651 of 20777
+      // entries collapsed onto a handful of bogus code points.
+      line := lst[i];
+      headP := umlGetFirstStr(line, '=');
+      tailP := umlDeleteFirstStr(line, '=');
+
+      // Byte -> wide conversion of the prefix.  Both the implicit cast and the
+      // .Bytes setter depend on the platform code page, and on a unix host with
+      // neither GBK nor 936 available every key decoded to a sub-$FF value and
+      // was skipped (measured: 20777 of 20777).  Decode the UTF-8 bytes by hand
+      // instead: this is pure arithmetic and identical on every target.
+      cp := UTF8_First_Codepoint_(headP);
+
+      // GBKCache is declared as array [$FF .. $FFFF]: an index outside that
+      // range writes past the array and corrupts unrelated globals.  That is
+      // exactly what used to happen - part of the dictionary produced a sub-
+      // $FF key, the loader thread died on the corrupted memory and
+      // WaitFastGBKInit then blocked forever.
+      if (cp >= $FF) and (cp <= $FFFF) then
+          GBKCache[cp] := tailP
+      else
+          inc(skipped);
     end;
-  DisposeObject(lst);
-  GBKCache_Inited.V := True;
+  if skipped > 0 then
+      DoStatus('FastGBK: %d dictionary line(s) skipped, code point outside table range', [skipped]);
+  finally
+    if msB <> nil then
+        DisposeObject(msB);
+    DisposeObject(lst);
+    // Always release WaitFastGBKInit, even when the payload was unavailable.
+    GBKCache_Inited.V := True;
+  end;
 
 {$IFDEF initializationStatus}
   DoStatusNoLn(' done.');
@@ -562,7 +705,7 @@ end;
 initialization
 
 GBKCache_Inited := TAtomBool.Create(False);
-TCompute.RunC(InitFastGBKThread);
+TCompute.RunC(nil, nil, InitFastGBKThread);
 
 Chinese_Number := #65296#65297#65298#65299#65300#65301#65302#65303#65304#65305;
 Chinese_Letter :=

@@ -14,7 +14,7 @@ uses Math, ZR.Geometry3D, ZR.ListEngine, ZR.PascalStrings, ZR.UPascalStrings, ZR
 type
   TDrawEngine_H264 = class(TDrawEngine_Raster)
   private
-    FH264W: TH264Writer;
+    FH264W: TH264Writer___;
   public
     constructor Create(const w, h, totalframe: int32_t; psf: Single; const FileName: SystemString); overload;
     constructor Create(const w, h, totalframe: int32_t; psf: Single; const stream: TCore_Stream); overload;
@@ -38,7 +38,7 @@ begin
   inherited Create;
   NW := w - (w mod 2);
   NH := h - (h mod 2);
-  FH264W := TH264Writer.Create(NW, NH, totalframe, psf, FileName);
+  FH264W := TH264Writer___.Create(NW, NH, totalframe, psf, FileName);
   Memory.SetSize(NW, NH);
 end;
 
@@ -49,7 +49,7 @@ begin
   inherited Create;
   NW := w - (w mod 2);
   NH := h - (h mod 2);
-  FH264W := TH264Writer.Create(NW, NH, totalframe, psf, stream);
+  FH264W := TH264Writer___.Create(NW, NH, totalframe, psf, stream);
   Memory.SetSize(NW, NH);
 end;
 

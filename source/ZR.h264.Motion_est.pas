@@ -1,6 +1,8 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Encoder motion-estimation orchestration.
+  Builds candidate start vectors from neighbouring motion fields, evaluates the
+  configured reference list with TRegionSearch and selects the winning
+  reference/MV pair. subme controls how many sub-pel refinement stages run; the
+  final chosen MV is written back to mb.mv and mb.ref. }
 unit ZR.h264.Motion_est;
 
 {$DEFINE FPC_DELPHI_MODE}

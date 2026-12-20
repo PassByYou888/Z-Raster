@@ -1,6 +1,7 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Frame-level rate control and GOP QP shaping.
+  Supports constant QP and two-pass average-bitrate modes, tracks per-frame
+  texture/misc bits and adjusts QPs by GOP/frame relative size and reference
+  usage. The controller only proposes QPs; the macroblock layer applies them. }
 unit ZR.h264.RateControl;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -59,7 +60,7 @@ type
     nframes: int32_t;
     frames: array of TRcFrame;
     gop_list: TRcGopList;
-    desired_bitrate: int32_t; // kbps
+    desired_bitrate: int32_t;
     fps: Single;
     encoded_qp_avg: Single;
     rate_mult: Single;

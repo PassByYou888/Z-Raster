@@ -78,8 +78,8 @@ type
     Left, Top, Right, Bottom, Angle: TDEFloat;
     function IsEqual(Dest: TDE4V): Boolean;
     function IsZero: Boolean;
-    function width: TDEFloat;
-    function height: TDEFloat;
+    function Width: TDEFloat;
+    function Height: TDEFloat;
     function MakeRectV2: TDERect; overload;
     function MakeRectf: TRectf; overload;
     function BoundRect: TDERect;
@@ -158,6 +158,9 @@ type
 {$REGION 'DrawEngine Interface'}
 
   TDrawEngineInterface = class(TCore_Object_Intermediate)
+  protected
+    FClipStack: array of TDERect;
+    FClipNeed: Boolean;
   public
     procedure SetSize(r: TDERect); virtual; // set canvas or rasterization size
     procedure SetLineWidth(w: TDEFloat); virtual; // set line width
@@ -176,6 +179,22 @@ type
     procedure EndDraw; virtual; // end draw
     function CurrentScreenSize: TDEVec; virtual; // get canvas or rasterization size
     function GetTextSize(const Text: SystemString; Size: TDEFloat): TDEVec; virtual; // compute text for pixel size
+  { the visible coverage of the same text: no leading above or below, so it is
+    the number a layout needs to centre type optically.  The base class falls
+    back to GetTextSize, which keeps every existing backend valid. }
+  function GetTextInkSize(const Text: SystemString; Size: TDEFloat): TDEVec; virtual;
+  { ink offset from the origin; 0 keeps callers on the cell box }
+  function GetTextInkTop(const Text: SystemString; Size: TDEFloat): TDEFloat; virtual;
+  { clip stack: PushClip narrows everything drawn afterwards to r (device
+    pixels, same space the primitives are given in), PopClip restores the
+    previous level.  An empty stack means "no clip", which is the state every
+    existing project runs in, so nothing changes until somebody pushes. }
+  procedure PushClip(const r: TDERect); virtual;
+  procedure PopClip; virtual;
+  procedure ResetClip; virtual;
+  function ClipBox: TDERect; // effective clip in device pixels
+  function ClipEmpty: Boolean; // nothing can be drawn at the current level
+  property ClipActive: Boolean read FClipNeed;
     function ReadyOK: Boolean; virtual; // check state
   end;
 {$ENDREGION 'DrawEngine Interface'}
@@ -255,7 +274,7 @@ type
 
   TDrawCommandType = (dctSetSize, dctSetLineWidth,
     dctDotLine, dctLine, dctDrawRect, dctFillRect, dctDrawEllipse, dctFillEllipse, dctPolygon,
-    dctDrawText, dctDrawPicture, dctUserCustom, dctFlush);
+    dctDrawText, dctDrawPicture, dctUserCustom, dctClipPush, dctClipPop, dctClipReset, dctFlush);
 
   TDrawExecute = class;
 
@@ -312,6 +331,9 @@ type
     procedure DrawText(const Text: SystemString; Size: TDEFloat; r: TDERect; COLOR: TDEColor; center: Boolean; RotateVec: TDEVec; Angle: TDEFloat); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
     procedure DrawPicture(t: TCore_Object; Sour, Dest: TDE4V; Alpha: TDEFloat); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
     procedure DrawUserCustom(const OnDraw: TCustomDraw_Method; const UserData: Pointer; const UserObject: TCore_Object); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+    procedure PushClip(const r: TDERect); {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+    procedure PopClip; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+    procedure ResetClip; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
     procedure Flush; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
     procedure BeginCaptureShadow(const ScreenOffsetVec_: TDEVec; const Alpha_: TDEFloat); overload;
     procedure BeginCaptureShadow(const ScreenOffsetVec_: TDEVec; const Alpha_: TDEFloat; ShadowSIGMA_: TGeoFloat; ShadowSigmaGaussianKernelFactor_: Integer); overload;
@@ -533,8 +555,8 @@ type
     procedure Progress(deltaTime: Double);
   public
     Source: TCore_Object;
-    width: Integer;
-    height: Integer;
+    Width: Integer;
+    Height: Integer;
     Total: Integer;
     Column: Integer;
     CompleteTime: Double;
@@ -786,6 +808,8 @@ type
     procedure EndDraw; override;
     function CurrentScreenSize: TDEVec; override;
     function GetTextSize(const Text: SystemString; Size: TDEFloat): TDEVec; override;
+    function GetTextInkSize(const Text: SystemString; Size: TDEFloat): TDEVec; override;
+    function GetTextInkTop(const Text: SystemString; Size: TDEFloat): TDEFloat; override;
     function ReadyOK: Boolean; override;
   public
     property Memory: TDETexture read FMemory;
@@ -824,7 +848,7 @@ type
   TScroll_Text_Data_Source = class;
   TScroll_Text_Data_Source_Pool_Decl = TZR_BL<TScroll_Text_Data_Source>;
 
-  TScroll_Text_Data_Source = class(TCore_Object_Intermediate)
+  TScroll_Text_Data_Source = class(TCore_Object)
   private
     Ptr_QueueStruct__: TScroll_Text_Data_Source_Pool_Decl.PQueueStruct;
   public
@@ -875,6 +899,11 @@ type
     FLast_Draw_Info: SystemString;
     FFPS_Addional_Info: SystemString;
     FTextSizeCache: TText_Size_Cache_Pool;
+    { centre text by its ink box rather than its cell box; off by default so
+      that every existing layout stays exactly where it was }
+    FTextAlignByInk: Boolean;
+    { align the ink top of a draw to the rect top instead of the cell top }
+    FTextTopByInk: Boolean;
     FMaxScrollText: Integer;
     FScroll_Text_Pool: TScroll_Text_Data_Source_Pool;
     FDownPT, FMovePT, FUpPT: TDEVec;
@@ -963,13 +992,23 @@ type
     function ScreenToScene(r: TV2Rect4): TV2Rect4; overload;
     function ScreenToScene(buff: TArrayVec2): TArrayVec2; overload;
 
-    { camera }
+    { camera rect }
     function GetCameraR: TDERect;
     procedure SetCameraR(const Value: TDERect);
     property CameraR: TDERect read GetCameraR write SetCameraR;
-    function GetCamera: TDEVec;
-    procedure SetCamera(const Value: TDEVec);
-    property Camera: TDEVec read GetCamera write SetCamera;
+    { camera centre }
+    function GetCamera_Centre: TDEVec;
+    procedure SetCamera_Centre(const Value: TDEVec);
+    property Camera_Centre: TDEVec read GetCamera_Centre write SetCamera_Centre;
+    { camera box left-top }
+    function GetCamera_LeftTop: TDEVec;
+    procedure SetCamera_LeftTop(const Value: TDEVec);
+    property Camera_LeftTop: TDEVec read GetCamera_LeftTop write SetCamera_LeftTop;
+    { camera box right-bottom }
+    function GetCamera_RightBottom: TDEVec;
+    procedure SetCamera_RightBottom(const Value: TDEVec);
+    property Camera_RightBottom: TDEVec read GetCamera_RightBottom write SetCamera_RightBottom;
+    { camera scale }
     procedure ScaleCamera(f: TDEFloat);
     procedure ScaleCameraFromWheelDelta(WheelDelta: Integer);
     procedure ResetCamera();
@@ -995,11 +1034,13 @@ type
     procedure SetSize(siz: TDEVec); overload;
     procedure SetSize(raster: TMZR); overload;
     procedure SetSizeAndOffset(r: TDERect); overload;
-    property width: TDEFloat read FWidth;
-    property height: TDEFloat read FHeight;
-    function SizeVec: TDEVec;
+    property Width: TDEFloat read FWidth;
+    property Height: TDEFloat read FHeight;
+    function Screen_Size_Vec: TDEVec;
+    property Size_Vec: TDEVec read Screen_Size_Vec;
     function SceneWidth: TDEFloat;
     function SceneHeight: TDEFloat;
+    function Scene_Size_Vec: TDEVec;
     function Compute_Screen_Box(siz, SPos: TDEVec): TDERect;
     function Compute_Scale_Position_Box(sour_box: TDERect; siz, SPos: TDEVec): TDERect;
 
@@ -1013,11 +1054,25 @@ type
     procedure ClearTextCache;
     function Compute_Text_Scale_Position_Box(box: TDERect; Text_: SystemString; TextSize: TDEFloat; SPos: TDEVec): TDERect;
     function GetTextSize(const t: SystemString; Size: TDEFloat): TDEVec; overload;
+    { visible coverage of the text, without the font leading; InkTop optionally
+      receives the offset from the drawn origin down to the first ink row }
+    function GetTextInkSize(const Text: SystemString; Size: TDEFloat): TDEVec; overload;
     function GetTextSize(const buff: TDSegmentionLine): TDEVec; overload;
     function GetTextSize(const buff: TDArraySegmentionText): TDEVec; overload;
     function GetTextSizeR(const Text: SystemString; Size: TDEFloat): TDERect; overload;
     function GetTextSizeR(const buff: TDArraySegmentionText): TDERect; overload;
     function ComputeScaleTextSize(const t: SystemString; Size: TDEFloat; MaxSiz: TDEVec): TDEFloat;
+    { distance from the drawn origin down to the first ink row of the text }
+    function GetTextInkTop(const Text: SystemString; Size: TDEFloat): TDEFloat;
+    { top left corner a centred draw must use so that the ink of Text lands in
+      the middle of nr; leaves the cell box of the caller untouched }
+    function InkOrderPoint(nr: TDERect; const Text: SystemString; Size: TDEFloat): TDEVec;
+
+
+    { when set, DrawText with center = true aligns the ink box, not the cell box }
+    property TextAlignByInk: Boolean read FTextAlignByInk write FTextAlignByInk;
+    { when set, a draw without center lands its first ink row on the rect top }
+    property TextTopByInk: Boolean read FTextTopByInk write FTextTopByInk;
 
     { scroll text and UI }
     property MaxScrollText: Integer read FMaxScrollText write FMaxScrollText;
@@ -1380,6 +1435,11 @@ type
     { draw interface }
     property DrawInterface: TDrawEngineInterface read FDrawInterface write SetDrawInterface;
     procedure SetDrawInterfaceAsDefault;
+    { clip stack, screen(device) coordinates, ordered inside the draw sequence }
+    procedure PushClip(const r: TDERect); overload;
+    procedure PushClip(x0, y0, x1, y1: TDEFloat); overload;
+    procedure PopClip;
+    procedure ResetClip;
     { draw sequence }
     property DrawCommand: TDrawQueue read FDrawCommand;
     property DrawExecute: TDrawExecute read FDrawExecute;
@@ -1437,7 +1497,7 @@ type
     procedure Reset(XBox_, YBox_: Integer; reset_Instance_: Boolean); overload;
     procedure Reset(Instance: T_); overload;
     procedure Reset(); overload;
-    procedure Resize(width, height: TGeoFloat);
+    procedure Resize(Width, Height: TGeoFloat);
     property XBox: Integer read FXBox;
     property YBox: Integer read FYBox;
   end;
@@ -1769,35 +1829,165 @@ begin
         Result.Append(buff[j, i].Text);
 end;
 
+var
+  { The style run parser runs on every caption, and since a run that does not
+    parse is now drawn as text, failing is a normal outcome: "A | B | C" and
+    "row 12 | " fail by design. Printing a status line per failure flooded the
+    IDE and the console of the headless probes, one line per caption per frame.
+    Turn this on while hunting a typo in a markup string. }
+  Segmention_Text_Parse_Diagnostic: Boolean = False;
+
+{ Declared ahead of Is_Segmentation_Run, which needs the real grammar to decide
+  whether a pipe pair is markup; the body sits further down, next to the layout
+  code that also uses it. }
+function Parse_Segmention_TextSet(const order_s: SystemString; var o: TDSegmentionText; RT: TDrawTextExpressionRunTimeClass; var oprt: TDrawTextExpressionRunTime): Boolean; forward;
+
+{ Tells whether the run between two pipe characters (positions a and b, both
+  pointing at a '|') is a style declaration, i.e. markup that has to be removed
+  from a plain text copy.
+
+  The answer must be the one the layout side gets, otherwise measured text and
+  drawn text disagree. It is therefore produced by the same parser:
+    * an empty or blank run ("||", "|  |") is the "reset to caller style" form;
+    * a run that is one of the four reset keywords is markup as well (the layout
+      side consumes those before it ever calls the parser);
+    * anything else is handed to Parse_Segmention_TextSet. A run such as
+      "A | B | C" fails there and stays in the plain text.
+  A hand written "contains an =" test was tried first and was wrong for
+  "|color(1,0.5,0.5)|", which is valid markup without any '=' character. }
+function Is_Segmentation_Run(const s: U_String; a, b: Integer; var oprt: TDrawTextExpressionRunTime): Boolean;
+const
+  cKey: array [0 .. 3] of string = ('default', 'nil', 'null', 'origin');
+var
+  i, k, ch, st, en, n, x: Integer;
+  run: TPascalString;
+  o: TDSegmentionText;
+begin
+  { Empty run: the reset form. }
+  Result := True;
+  st := a + 1;
+  en := b - 1;
+  while (st <= en) and (Ord(s.buff[st]) = Ord(' ')) do
+      Inc(st);
+  while (en >= st) and (Ord(s.buff[en]) = Ord(' ')) do
+      Dec(en);
+  if st > en then
+      exit;
+
+  run := '';
+  for i := st to en do
+      run.Append(s.buff[i]);
+
+  for k := 0 to High(cKey) do
+    begin
+      if run.Len <> Length(cKey[k]) then
+          continue;
+      Result := True;
+      for x := 1 to run.Len do
+        begin
+          ch := Ord(run[x]);
+          if (ch >= Ord('A')) and (ch <= Ord('Z')) then
+              Inc(ch, 32);
+          if ch <> Ord(cKey[k][x]) then
+            begin
+              Result := False;
+              break;
+            end;
+        end;
+      if Result then
+          exit;
+    end;
+
+  { Not a keyword: let the real parser decide. }
+  FillChar(o, SizeOf(o), 0);
+  Result := Parse_Segmention_TextSet(run, o, nil, oprt);
+end;
+
 function Remove_Segmentation_Text(const s: U_String): U_String;
 var
   m64: TMem64;
   C: SystemChar;
   b: Boolean;
+  i, pc, pidx: Integer;
+  pipes: array of Integer;
+  markup: array of Boolean;
+  oprt: TDrawTextExpressionRunTime;
+
+  procedure Emit(const Ch: SystemChar);
+  begin
+    if m64 <> nil then
+        m64.Write(Ch, SizeOf(SystemChar))
+    else
+        Result.Append(Ch);
+  end;
+
 begin
   Result := '';
-  if s.L > 500 then
-    begin
-      m64 := TMem64.CustomCreate(s.L);
-      b := False;
-      for C in s.buff do
-        if C = '|' then
-            b := not b
+  m64 := nil;
+  oprt := nil;
+  try
+    if s.L > 500 then
+        m64 := TMem64.CustomCreate(s.L);
+
+    { Pipe positions and, for each pipe, whether it belongs to a real style run.
+      Only a marked pipe toggles the "inside markup" state; an unmarked pipe is a
+      plain character, so "A | B | C" survives intact while "|r=1|red" still
+      loses its declaration. Both this function and Extract_Segmention_Text ask
+      Is_Segmentation_Run, so plain text and drawn text agree by construction. }
+    SetLength(pipes, s.L + 1);
+    SetLength(markup, s.L + 1);
+    pc := 0;
+    for i := 0 to s.L - 1 do
+      if Ord(s.buff[i]) = Ord('|') then
+        begin
+          if pc <= High(pipes) then
+            begin
+              pipes[pc] := i;
+              markup[pc] := False;
+            end;
+          Inc(pc);
+        end;
+
+    i := 0;
+    while (i + 1 < pc) and (i + 1 <= High(pipes)) do
+      begin
+        if Is_Segmentation_Run(s, pipes[i], pipes[i + 1], oprt) then
+          begin
+            markup[i] := True;
+            markup[i + 1] := True;
+          end;
+        Inc(i, 2);
+      end;
+
+    b := False;
+    pidx := 0;
+    for i := 0 to s.L - 1 do
+      begin
+        C := s.buff[i];
+        if (pidx < pc) and (pidx <= High(pipes)) and (pipes[pidx] = i) then
+          begin
+            if markup[pidx] then
+                b := not b
+            else if not b then
+                Emit(C);
+            Inc(pidx);
+          end
         else if not b then
-            m64.Write(C, SizeOf(SystemChar));
-      Result.L := m64.Size div SizeOf(SystemChar);
-      CopyPtr(m64.Memory, @Result.buff[0], m64.Size);
-      disposeObject(m64);
-    end
-  else
-    begin
-      b := False;
-      for C in s.buff do
-        if C = '|' then
-            b := not b
-        else if not b then
-            Result.Append(C);
-    end;
+            Emit(C);
+      end;
+
+    if m64 <> nil then
+      begin
+        Result.L := m64.Size div SizeOf(SystemChar);
+        if Result.L > 0 then
+            CopyPtr(m64.Memory, @Result.buff[0], m64.Size);
+      end;
+  finally
+    if m64 <> nil then
+        disposeObject(m64);
+    if oprt <> nil then
+        disposeObject(oprt);
+  end;
 end;
 
 function Extract_Segmentation_Text_To_Single_Line(const s: U_String): U_StringArray;
@@ -1842,6 +2032,200 @@ begin
   disposeObject(L);
 end;
 
+{ One style run such as "r=1,g=0,b=0", "color(1,0.5,0.5)" or "s:12,size=20".
+  This used to be a nested function of Extract_Segmention_Text, so only the
+  layout side could ask "is this a declaration?". Remove_Segmentation_Text -
+  the plain text copy that callers measure and store - needs the very same
+  answer, and a second, cheaper test there disagreed with the parser: that path
+  kept "|color(1,0.5,0.5)|" because the run carries no "=" sign. Sharing one
+  parser is the only way drawn text and plain text cannot drift apart.
+
+  oprt is the runtime the evaluator binds colours and sizes to; the caller owns
+  it and disposes it. A nil class means the base class is used. }
+function Parse_Segmention_TextSet(const order_s: SystemString; var o: TDSegmentionText; RT: TDrawTextExpressionRunTimeClass; var oprt: TDrawTextExpressionRunTime): Boolean;
+type
+  TFillOrderState = (fosWait, fosBeginProc, fosBeginVar);
+var
+  t: TTextParsing;
+  i: Integer;
+  p, paramB, paramE: PTokenData;
+  state: TFillOrderState;
+  vName, vParam: TPascalString;
+  v: Variant;
+begin
+  Result := False;
+
+  t := TTextParsing.Create(order_s, tsText);
+  try
+    i := 0;
+    state := fosWait;
+    p := nil;
+    paramB := nil;
+    paramE := nil;
+
+    while i < t.TokenCount do
+      begin
+        case state of
+          fosWait:
+            begin
+              p := t.TokenProbeR(i, [ttAscii]);
+              if p = nil then
+                  break;
+              vName := p^.Text;
+              i := p^.Index + 1;
+              p := t.TokenProbeR(i, [ttSymbol]);
+              if p = nil then
+                begin
+                  if Segmention_Text_Parse_Diagnostic then DoStatus('Illegal declaration: %s', [vName.Text]);
+                  exit;
+                end;
+              i := p^.Index;
+              if p^.Text.Same('=', ':') then
+                begin
+                  state := fosBeginVar;
+                  paramB := p;
+                  paramE := p;
+                end
+              else if p^.Text.Same('(') then
+                begin
+                  state := fosBeginProc;
+                  paramB := p;
+                  paramE := p;
+                end
+              else if p^.Text.Same(',') then
+                  inc(i)
+              else
+                begin
+                  if Segmention_Text_Parse_Diagnostic then DoStatus('Illegal declaration: %s', [vName.Text]);
+                  exit;
+                end;
+              continue;
+            end;
+          fosBeginProc:
+            begin
+              paramE := t.IndentSymbolEndProbeR(paramE^.Index, '(', ')');
+              if paramE = nil then
+                begin
+                  if Segmention_Text_Parse_Diagnostic then DoStatus('Illegal function indent: %s', [vName.Text]);
+                  exit;
+                end;
+
+              vParam := t.TokenCombine(paramB^.Index, paramE^.Index);
+
+              if umlTrimSpace(vParam) <> '' then
+                begin
+                  if oprt = nil then
+        if RT <> nil then
+            oprt := RT.Create
+        else
+            oprt := TDrawTextExpressionRunTime.Create;
+
+                  oprt.Size := @o.Size;
+                  oprt.COLOR := @o.COLOR;
+                  oprt.BK_COLOR := @o.BK_COLOR;
+                  oprt.ID := @o.ID;
+                  oprt.BOX_COLOR := @o.BOX_COLOR;
+                  oprt.BOX_Line := @o.BOX_Line;
+                  if VarIsNull(EvaluateExpressionValue(tsPascal, vName.Text + vParam.Text, oprt)) then
+                    begin
+                      if Segmention_Text_Parse_Diagnostic then DoStatus('Illegal Expression: %s', [vName.Text + vParam.Text]);
+                      exit;
+                    end;
+                end;
+
+              if paramE = nil then
+                  break;
+
+              i := paramE^.Index + 1;
+              state := fosWait;
+            end;
+          fosBeginVar:
+            begin
+              if paramE <> nil then
+                  paramE := t.TokenProbeR(paramE^.Index + 1, [ttSymbol]);
+
+              if paramE <> nil then
+                begin
+                  if paramE^.Text.Same('(') then
+                    begin
+                      paramE := t.IndentSymbolEndProbeR(paramE^.Index, '(', ')');
+                      if paramE = nil then
+                        begin
+                          if Segmention_Text_Parse_Diagnostic then DoStatus('Illegal variant set indent: %s', [vName.Text]);
+                          exit;
+                        end;
+                      continue;
+                    end
+                  else if not paramE^.Text.Same(',', ';') then
+                      continue
+                  else
+                      vParam := t.TokenCombine(paramB^.Index + 1, paramE^.Index - 1);
+                end
+              else
+                  vParam := t.TokenCombine(paramB^.Index + 1, t.TokenCount - 1);
+
+              vParam := umlTrimSpace(vParam);
+              if vParam.Len > 0 then
+                begin
+                  if oprt = nil then
+        if RT <> nil then
+            oprt := RT.Create
+        else
+            oprt := TDrawTextExpressionRunTime.Create;
+
+                  oprt.Size := @o.Size;
+                  oprt.COLOR := @o.COLOR;
+                  oprt.BK_COLOR := @o.BK_COLOR;
+                  oprt.ID := @o.ID;
+                  oprt.BOX_COLOR := @o.BOX_COLOR;
+                  oprt.BOX_Line := @o.BOX_Line;
+                  v := EvaluateExpressionValue(tsPascal, vParam.Text, oprt);
+
+                  if vName.Same('s', 'size', 'siz') then
+                      o.Size := v
+                  else if vName.Same('id') then
+                      o.ID := v
+                  else if vName.Same('line', 'l', 'boxline', 'box_line') then
+                      o.BOX_Line := v
+                  else if vName.Same('red', 'r') then
+                      o.COLOR[0] := v
+                  else if vName.Same('green', 'g') then
+                      o.COLOR[1] := v
+                  else if vName.Same('blue', 'b') then
+                      o.COLOR[2] := v
+                  else if vName.Same('alpha', 'a') then
+                      o.COLOR[3] := v
+                  else if vName.Same('bk_red', 'bk_r') then
+                      o.BK_COLOR[0] := v
+                  else if vName.Same('bk_green', 'bk_g') then
+                      o.BK_COLOR[1] := v
+                  else if vName.Same('bk_blue', 'bk_b') then
+                      o.BK_COLOR[2] := v
+                  else if vName.Same('bk_alpha', 'bk_a') then
+                      o.BK_COLOR[3] := v
+                  else
+                    begin
+                      DoStatus('Invalid variable: %s', [vName.Text]);
+                      exit;
+                    end;
+                end;
+
+              if paramE = nil then
+                  break;
+
+              i := paramE^.Index + 1;
+              state := fosWait;
+            end;
+        end;
+      end;
+
+    Result := True;
+  finally
+      disposeObject(t);
+  end;
+end;
+
+
 function Extract_Segmention_Text(const s: TPascalString; Size: TDEFloat; COLOR, BK_COLOR: TDEColor; RT: TDrawTextExpressionRunTimeClass): TDArraySegmentionText;
 type
   TSegmentionTextList = TGenericsList<TDSegmentionText>;
@@ -1850,183 +2234,6 @@ type
 var
   oprt: TDrawTextExpressionRunTime;
 
-  function Extract_Segmention_TextSet_(const order_s: SystemString; var o: TDSegmentionText): Boolean;
-  type
-    TFillOrderState = (fosWait, fosBeginProc, fosBeginVar);
-  var
-    t: TTextParsing;
-    i: Integer;
-    p, paramB, paramE: PTokenData;
-    state: TFillOrderState;
-    vName, vParam: TPascalString;
-    v: Variant;
-  begin
-    Result := False;
-
-    t := TTextParsing.Create(order_s, tsText);
-    try
-      i := 0;
-      state := fosWait;
-      p := nil;
-      paramB := nil;
-      paramE := nil;
-
-      while i < t.TokenCount do
-        begin
-          case state of
-            fosWait:
-              begin
-                p := t.TokenProbeR(i, [ttAscii]);
-                if p = nil then
-                    break;
-                vName := p^.Text;
-                i := p^.Index + 1;
-                p := t.TokenProbeR(i, [ttSymbol]);
-                if p = nil then
-                  begin
-                    DoStatus('Illegal declaration: %s', [vName.Text]);
-                    exit;
-                  end;
-                i := p^.Index;
-                if p^.Text.Same('=', ':') then
-                  begin
-                    state := fosBeginVar;
-                    paramB := p;
-                    paramE := p;
-                  end
-                else if p^.Text.Same('(') then
-                  begin
-                    state := fosBeginProc;
-                    paramB := p;
-                    paramE := p;
-                  end
-                else if p^.Text.Same(',') then
-                    inc(i)
-                else
-                  begin
-                    DoStatus('Illegal declaration: %s', [vName.Text]);
-                    exit;
-                  end;
-                continue;
-              end;
-            fosBeginProc:
-              begin
-                paramE := t.IndentSymbolEndProbeR(paramE^.Index, '(', ')');
-                if paramE = nil then
-                  begin
-                    DoStatus('Illegal function indent: %s', [vName.Text]);
-                    exit;
-                  end;
-
-                vParam := t.TokenCombine(paramB^.Index, paramE^.Index);
-
-                if umlTrimSpace(vParam) <> '' then
-                  begin
-                    if oprt = nil then
-                        oprt := RT.Create;
-
-                    oprt.Size := @o.Size;
-                    oprt.COLOR := @o.COLOR;
-                    oprt.BK_COLOR := @o.BK_COLOR;
-                    oprt.ID := @o.ID;
-                    oprt.BOX_COLOR := @o.BOX_COLOR;
-                    oprt.BOX_Line := @o.BOX_Line;
-                    if VarIsNull(EvaluateExpressionValue(tsPascal, vName.Text + vParam.Text, oprt)) then
-                      begin
-                        DoStatus('Illegal Expression: %s', [vName.Text + vParam.Text]);
-                        exit;
-                      end;
-                  end;
-
-                if paramE = nil then
-                    break;
-
-                i := paramE^.Index + 1;
-                state := fosWait;
-              end;
-            fosBeginVar:
-              begin
-                if paramE <> nil then
-                    paramE := t.TokenProbeR(paramE^.Index + 1, [ttSymbol]);
-
-                if paramE <> nil then
-                  begin
-                    if paramE^.Text.Same('(') then
-                      begin
-                        paramE := t.IndentSymbolEndProbeR(paramE^.Index, '(', ')');
-                        if paramE = nil then
-                          begin
-                            DoStatus('Illegal variant set indent: %s', [vName.Text]);
-                            exit;
-                          end;
-                        continue;
-                      end
-                    else if not paramE^.Text.Same(',', ';') then
-                        continue
-                    else
-                        vParam := t.TokenCombine(paramB^.Index + 1, paramE^.Index - 1);
-                  end
-                else
-                    vParam := t.TokenCombine(paramB^.Index + 1, t.TokenCount - 1);
-
-                vParam := umlTrimSpace(vParam);
-                if vParam.Len > 0 then
-                  begin
-                    if oprt = nil then
-                        oprt := RT.Create;
-
-                    oprt.Size := @o.Size;
-                    oprt.COLOR := @o.COLOR;
-                    oprt.BK_COLOR := @o.BK_COLOR;
-                    oprt.ID := @o.ID;
-                    oprt.BOX_COLOR := @o.BOX_COLOR;
-                    oprt.BOX_Line := @o.BOX_Line;
-                    v := EvaluateExpressionValue(tsPascal, vParam.Text, oprt);
-
-                    if vName.Same('s', 'size', 'siz') then
-                        o.Size := v
-                    else if vName.Same('id') then
-                        o.ID := v
-                    else if vName.Same('line', 'l', 'boxline', 'box_line') then
-                        o.BOX_Line := v
-                    else if vName.Same('red', 'r') then
-                        o.COLOR[0] := v
-                    else if vName.Same('green', 'g') then
-                        o.COLOR[1] := v
-                    else if vName.Same('blue', 'b') then
-                        o.COLOR[2] := v
-                    else if vName.Same('alpha', 'a') then
-                        o.COLOR[3] := v
-                    else if vName.Same('bk_red', 'bk_r') then
-                        o.BK_COLOR[0] := v
-                    else if vName.Same('bk_green', 'bk_g') then
-                        o.BK_COLOR[1] := v
-                    else if vName.Same('bk_blue', 'bk_b') then
-                        o.BK_COLOR[2] := v
-                    else if vName.Same('bk_alpha', 'bk_a') then
-                        o.BK_COLOR[3] := v
-                    else
-                      begin
-                        DoStatus('Invalid variable: %s', [vName.Text]);
-                        exit;
-                      end;
-                  end;
-
-                if paramE = nil then
-                    break;
-
-                i := paramE^.Index + 1;
-                state := fosWait;
-              end;
-          end;
-        end;
-
-      Result := True;
-    finally
-        disposeObject(t);
-    end;
-  end;
-
   procedure ProcessLBreak(o: TDSegmentionText; L: TSegmentionTextLists);
   var
     n_o: TDSegmentionText;
@@ -2034,7 +2241,7 @@ var
   begin
     n := umlDeleteChar(o.Text, #13);
 
-    n_o.Text := umlGetFirstStr_Discontinuity(n, #10);
+    n_o.Text := umlGetFirstStr___(n, #10);
     n_o.Size := o.Size;
     n_o.COLOR := o.COLOR;
     n_o.BK_COLOR := o.BK_COLOR;
@@ -2045,8 +2252,8 @@ var
 
     while n.Exists(#10) do
       begin
-        n := umlDeleteFirstStr_Discontinuity(n, #10);
-        n_o.Text := umlGetFirstStr_Discontinuity(n, #10);
+        n := umlDeleteFirstStr___(n, #10);
+        n_o.Text := umlGetFirstStr___(n, #10);
         n_o.Size := o.Size;
         n_o.COLOR := o.COLOR;
         n_o.BK_COLOR := o.BK_COLOR;
@@ -2064,8 +2271,26 @@ var
   L: TSegmentionTextLists;
   o: TDSegmentionText;
   pb, pe: PTokenData;
-  error: Boolean;
   n: TPascalString;
+
+  { Emit one pipe pair as ordinary text. The pair is written as three separate
+    runs - the opening pipe, the run between the pipes, the closing pipe -
+    because a run that keeps both pipes in one segment would be routed back
+    into this same parser when the segment is drawn, and that recursion is what
+    crashed the text engine. A single pipe can never satisfy the even-pipe
+    rule, so every run produced here is drawn literally. }
+  procedure Emit_Pipe_Pair_As_Text(pbIndex, peIndex: Integer);
+  begin
+    o.Text := '|';
+    ProcessLBreak(o, L);
+    if pbIndex + 1 <= peIndex - 1 then
+      begin
+        o.Text := t.TokenCombine(pbIndex + 1, peIndex - 1);
+        ProcessLBreak(o, L);
+      end;
+    o.Text := '|';
+    ProcessLBreak(o, L);
+  end;
 begin
   SetLength(Result, 0);
 
@@ -2087,7 +2312,6 @@ begin
   L.Add(TSegmentionTextList.Create);
   oprt := nil;
 
-  error := False;
 
   o.Text := '';
   o.Size := Size;
@@ -2117,8 +2341,12 @@ begin
           pe := t.TokenProbeR(pb^.Index + 1, [ttSymbol], '|');
           if pe = nil then
             begin
-              DoStatus('%s There is no end sign:"|", or there should to be no "|" sign.', [s.Text]);
-              error := True;
+              { An unpaired pipe is a character, not a markup error: this text
+                only reached the segmentation parser because it also carries a
+                line break, and dropping it would hide the whole caption. Draw
+                the remainder as it stands and stop looking for pairs. }
+              o.Text := t.TokenCombine(pb^.Index, t.TokenCount - 1);
+              ProcessLBreak(o, L);
               break;
             end
           else
@@ -2126,7 +2354,12 @@ begin
               i := pe^.Index + 1;
 
               { fill order preset }
-              if pb^.Index + 1 < pe^.Index - 1 then
+              { The inner run spans every token strictly between the two pipes,
+                including the case of exactly one token. The old test used a
+                strict comparison, so "|B|" reported an empty run and the B was
+                silently swallowed by the reset branch; a really empty pair
+                ("||") still yields an empty run and stays a pure reset. }
+              if pb^.Index + 1 <= pe^.Index - 1 then
                 begin
                   n := t.TokenCombine(pb^.Index + 1, pe^.Index - 1);
                   n := umlTrimSpace(n);
@@ -2142,15 +2375,40 @@ begin
                   o.ID := 0;
                   o.BOX_COLOR := DEColor(0, 0, 0, 0);
                   o.BOX_Line := 1.0;
-                  if not Extract_Segmention_TextSet_(n, o) then
+                  if not Parse_Segmention_TextSet(n, o, RT, oprt) then
                     begin
-                      error := True;
-                      break;
-                    end;
-                  o.COLOR[3] := o.COLOR[3] * COLOR[3];
+                      { A pipe pair whose inner run is not a style set is plain
+                        text, not an error. Previously this aborted the whole
+                        layout, so a caption such as "A | B | C" rendered as
+                        nothing at all - the pipe count was even, the text was
+                        routed into the segmentation parser, "B" failed as a
+                        style specification and every other character was
+                        dropped. }
+                      Emit_Pipe_Pair_As_Text(pb^.Index, pe^.Index);
+                    end
+                  else
+                      o.COLOR[3] := o.COLOR[3] * COLOR[3];
+                end
+              else if n.Len > 0 then
+                begin
+                  { Reset keywords (|default|, |nil|, |null|, |origin|) put the
+                    run back to the caller supplied style and print nothing. }
+                  o.Size := Size;
+                  o.COLOR := COLOR;
+                  o.BK_COLOR := BK_COLOR;
+                  o.ID := 0;
+                  o.BOX_COLOR := DEColor(0, 0, 0, 0);
+                  o.BOX_Line := 1.0;
                 end
               else
                 begin
+                  { Two pipes with nothing between them - "a||b" - are the
+                    documented "reset to the caller supplied style and print
+                    nothing" form used all over the samples to close a styled
+                    run ("...|s:12|value||"). It must stay invisible. Only a
+                    pair that actually carries an inner run is treated as an
+                    attempted declaration, and when that declaration fails the
+                    run is emitted as text instead of vanishing. }
                   o.Size := Size;
                   o.COLOR := COLOR;
                   o.BK_COLOR := BK_COLOR;
@@ -2163,15 +2421,15 @@ begin
     end;
   disposeObject(t);
 
-  if not error then
+  { The layout is now always delivered: a malformed style run or an unpaired
+    pipe is drawn as literal text instead of emptying the buffer, so there is
+    no failure state left to test here. }
+  SetLength(Result, L.Count);
+  for j := 0 to L.Count - 1 do
     begin
-      SetLength(Result, L.Count);
-      for j := 0 to L.Count - 1 do
-        begin
-          SetLength(Result[j], L[j].Count);
-          for i := 0 to L[j].Count - 1 do
-              Result[j, i] := L[j][i];
-        end;
+      SetLength(Result[j], L[j].Count);
+      for i := 0 to L[j].Count - 1 do
+          Result[j, i] := L[j][i];
     end;
 
   for i := 0 to L.Count - 1 do
@@ -2253,7 +2511,7 @@ begin
     ZR.Geometry2D.IsZero(Bottom);
 end;
 
-function TDE4V.width: TDEFloat;
+function TDE4V.Width: TDEFloat;
 begin
   if Right > Left then
       Result := Right - Left
@@ -2261,7 +2519,7 @@ begin
       Result := Left - Right;
 end;
 
-function TDE4V.height: TDEFloat;
+function TDE4V.Height: TDEFloat;
 begin
   if Bottom > Top then
       Result := Bottom - Top
@@ -2582,9 +2840,9 @@ begin
         begin
           FStaticShadow := DefaultTextureClass.Create;
           FStaticShadow.FIsShadow := True;
-          FStaticShadow.SetSize(width, height);
+          FStaticShadow.SetSize(Width, Height);
           bits_ := FStaticShadow.Bits;
-          for i := (width * height) - 1 downto 0 do
+          for i := (Width * Height) - 1 downto 0 do
               bits_^[i] := RColor(0, 0, 0, TZRColorEntry(Bits^[i]).a);
 
           if (SIGMA_ > 0) and (SigmaGaussianKernelFactor_ > 0) then
@@ -2741,6 +2999,92 @@ begin
   Result := NULLVec;
 end;
 
+{ Backends that know their font override this; the fallback keeps the cell box
+  of GetTextSize so that nothing that never asked for ink can break. }
+function TDrawEngineInterface.GetTextInkSize(const Text: SystemString; Size: TDEFloat): TDEVec;
+begin
+  Result := GetTextSize(Text, Size);
+end;
+
+function TDrawEngineInterface.GetTextInkTop(const Text: SystemString; Size: TDEFloat): TDEFloat;
+begin
+  Result := 0;
+end;
+
+{ --- clip stack ------------------------------------------------------------
+  The stack keeps one already-intersected rect per level, so a pop restores
+  the exact state the level below had.  An empty stack is the "no clip" state
+  every existing project lives in, and FClipNeed lets a backend skip the test
+  with a single boolean. }
+
+function DEClip_Intersect(const A, B: TDERect): TDERect;
+begin
+  Result[0, 0] := Max(A[0, 0], B[0, 0]);
+  Result[0, 1] := Max(A[0, 1], B[0, 1]);
+  Result[1, 0] := Min(A[1, 0], B[1, 0]);
+  Result[1, 1] := Min(A[1, 1], B[1, 1]);
+end;
+
+procedure TDrawEngineInterface.PushClip(const r: TDERect);
+var
+  n: Integer;
+begin
+  n := Length(FClipStack);
+  SetLength(FClipStack, n + 1);
+  if n > 0 then
+      FClipStack[n] := DEClip_Intersect(FClipStack[n - 1], r)
+  else
+      FClipStack[n] := r;
+  FClipNeed := True;
+end;
+
+procedure TDrawEngineInterface.PopClip;
+var
+  n: Integer;
+begin
+  n := Length(FClipStack);
+  if n > 0 then
+      SetLength(FClipStack, n - 1);
+  FClipNeed := Length(FClipStack) > 0;
+end;
+
+procedure TDrawEngineInterface.ResetClip;
+begin
+  SetLength(FClipStack, 0);
+  FClipNeed := False;
+end;
+
+function TDrawEngineInterface.ClipBox: TDERect;
+var
+  n: Integer;
+  sz: TDEVec;
+begin
+  n := Length(FClipStack);
+  if n > 0 then
+      Result := FClipStack[n - 1]
+  else
+    begin
+      sz := CurrentScreenSize;
+      Result[0, 0] := 0;
+      Result[0, 1] := 0;
+      Result[1, 0] := sz[0];
+      Result[1, 1] := sz[1];
+    end;
+end;
+
+function TDrawEngineInterface.ClipEmpty: Boolean;
+var
+  r: TDERect;
+begin
+  if not FClipNeed then
+      Result := False
+  else
+    begin
+      r := ClipBox;
+      Result := (r[1, 0] <= r[0, 0]) or (r[1, 1] <= r[0, 1]);
+    end;
+end;
+
 function TDrawEngineInterface.ReadyOK: Boolean;
 begin
   Result := False;
@@ -2774,6 +3118,7 @@ begin
         Dispose(PDrawCommandParam_DrawText(Data));
       end;
     dctDrawPicture: Dispose(PDrawCommandParam_Picture(Data));
+    dctClipPush: Dispose(PDrawCommandParam_1Rect(Data));
     dctUserCustom: Dispose(PDrawCommandParam_Custom(Data));
   end;
 end;
@@ -2805,6 +3150,10 @@ begin
           Draw.DrawPicture(not IsNormal, t, Sour, Dest, Alpha);
     dctUserCustom: with PDrawCommandParam_Custom(Data)^ do
           OnDraw(OwnerDrawExecute.FOwner, Draw, UserData, UserObject);
+    dctClipPush: with PDrawCommandParam_1Rect(Data)^ do
+          Draw.PushClip(r);
+    dctClipPop: Draw.PopClip;
+    dctClipReset: Draw.ResetClip;
     dctFlush: Draw.Flush;
   end;
 end;
@@ -2872,6 +3221,11 @@ begin
       begin
         new(PDrawCommandParam_Picture(Dst.Data));
         PDrawCommandParam_Picture(Dst.Data)^ := PDrawCommandParam_Picture(Data)^;
+      end;
+    dctClipPush:
+      begin
+        new(PDrawCommandParam_1Rect(Dst.Data));
+        PDrawCommandParam_1Rect(Dst.Data)^ := PDrawCommandParam_1Rect(Data)^;
       end;
     dctUserCustom:
       begin
@@ -3025,6 +3379,39 @@ begin
 
         FCommandList.Add(p);
       end;
+end;
+
+procedure TDrawQueue.PushClip(const r: TDERect);
+var
+  p: PDrawCommand;
+  Data: PDrawCommandParam_1Rect;
+begin
+  new(p);
+  new(Data);
+  Data^.r := r;
+  p^.t := dctClipPush;
+  p^.Data := Data;
+  FCommandList.Add(p);
+end;
+
+procedure TDrawQueue.PopClip;
+var
+  p: PDrawCommand;
+begin
+  new(p);
+  p^.t := dctClipPop;
+  p^.Data := nil;
+  FCommandList.Add(p);
+end;
+
+procedure TDrawQueue.ResetClip;
+var
+  p: PDrawCommand;
+begin
+  new(p);
+  p^.t := dctClipReset;
+  p^.Data := nil;
+  FCommandList.Add(p);
 end;
 
 procedure TDrawQueue.FillRect(r: TDERect; Angle: TDEFloat; COLOR: TDEColor);
@@ -4101,8 +4488,8 @@ begin
   Effect := nil;
   Owner := Owner_;
   Source := nil;
-  width := 0;
-  height := 0;
+  Width := 0;
+  Height := 0;
   Total := 0;
   Column := 0;
   CompleteTime := 0;
@@ -4173,7 +4560,7 @@ var
   Width_, Height_: Integer;
 begin
   if Total <= 1 then
-      exit(TDE4V.Init(width, height, 0));
+      exit(TDE4V.Init(Width, Height, 0));
 
   if Column > Total then
       Column := Total;
@@ -4185,8 +4572,8 @@ begin
   if Total mod Column > 0 then
       inc(Row);
 
-  Width_ := width div Column;
-  Height_ := height div Row;
+  Width_ := Width div Column;
+  Height_ := Height div Row;
 
   Result := TDE4V.Init(Rect(colIdx * Width_, rowIdx * Height_, colIdx * Width_ + Width_, rowIdx * Height_ + Height_), 0);
 end;
@@ -4199,8 +4586,8 @@ begin
   df.LoadFromStream(stream);
 
   Source := Owner.GetTexture(df.Reader.ReadString);
-  width := df.Reader.ReadInteger;
-  height := df.Reader.ReadInteger;
+  Width := df.Reader.ReadInteger;
+  Height := df.Reader.ReadInteger;
   Total := df.Reader.ReadInteger;
   Column := df.Reader.ReadInteger;
   CompleteTime := df.Reader.ReadDouble;
@@ -4221,8 +4608,8 @@ begin
   df := TDFE.Create;
 
   df.WriteString(Owner.GetTextureName(Source));
-  df.WriteInteger(width);
-  df.WriteInteger(height);
+  df.WriteInteger(Width);
+  df.WriteInteger(Height);
   df.WriteInteger(Total);
   df.WriteInteger(Column);
   df.WriteDouble(CompleteTime);
@@ -4606,7 +4993,7 @@ end;
 constructor TDrawEnginePool.Create;
 begin
   inherited Create;
-  FCritical__ := TCritical.Create;
+  FCritical__ := TCritical.Create('TDrawEnginePool.FCritical__');
   FDrawEngineClass := TDrawEngine;
   FDrawEngine_Pool := TDrawEngine_Pool_Data_List.Create;
   FPostProgress := TN_Progress_Tool.Create;
@@ -4779,29 +5166,71 @@ begin
 end;
 
 procedure TDrawEngine_Raster.DrawDotLine(pt1, pt2: TDEVec; COLOR: TDEColor);
+var
+  cb: TDERect;
 begin
+  if FClipNeed then
+    begin
+      cb := ClipBox;
+      if (Min(pt1[0], pt2[0]) >= cb[1, 0]) or (Max(pt1[0], pt2[0]) <= cb[0, 0]) or
+        (Min(pt1[1], pt2[1]) >= cb[1, 1]) or (Max(pt1[1], pt2[1]) <= cb[0, 1]) then
+          Exit;
+    end;
   FMemory.LineF(pt1, pt2, DEColor2RasterColor(COLOR), True);
 end;
 
 procedure TDrawEngine_Raster.DrawLine(pt1, pt2: TDEVec; COLOR: TDEColor);
+var
+  cb: TDERect;
 begin
+  if FClipNeed then
+    begin
+      { a hair line cannot be cut in half by TMRaster, so a line whose bounding
+        box misses the clip is dropped and one that touches it is drawn whole }
+      cb := ClipBox;
+      if (Min(pt1[0], pt2[0]) >= cb[1, 0]) or (Max(pt1[0], pt2[0]) <= cb[0, 0]) or
+        (Min(pt1[1], pt2[1]) >= cb[1, 1]) or (Max(pt1[1], pt2[1]) <= cb[0, 1]) then
+          Exit;
+    end;
   FMemory.LineF(pt1, pt2, DEColor2RasterColor(COLOR), True);
 end;
 
 procedure TDrawEngine_Raster.DrawRect(r: TDERect; Angle: TDEFloat; COLOR: TDEColor);
+var
+  cb: TDERect;
 begin
+  if FClipNeed then
+    begin
+      cb := ClipBox;
+      if (r[0, 0] >= cb[1, 0]) or (r[1, 0] <= cb[0, 0]) or (r[0, 1] >= cb[1, 1]) or (r[1, 1] <= cb[0, 1]) then
+          Exit;
+    end;
   FMemory.DrawRect(r, Angle, DEColor2RasterColor(COLOR));
 end;
 
 procedure TDrawEngine_Raster.FillRect(r: TDERect; Angle: TDEFloat; COLOR: TDEColor);
 begin
+  if FClipNeed then
+    begin
+      { a filled box is one solid run per line, so it can be cut exactly }
+      r := DEClip_Intersect(r, ClipBox);
+      if (r[1, 0] <= r[0, 0]) or (r[1, 1] <= r[0, 1]) then
+          Exit;
+    end;
   FMemory.FillRect(r, Angle, DEColor2RasterColor(COLOR));
 end;
 
 procedure TDrawEngine_Raster.DrawEllipse(r: TDERect; COLOR: TDEColor);
 var
   C: TDEVec;
+  cb: TDERect;
 begin
+  if FClipNeed then
+    begin
+      cb := ClipBox;
+      if (r[0, 0] >= cb[1, 0]) or (r[1, 0] <= cb[0, 0]) or (r[0, 1] >= cb[1, 1]) or (r[1, 1] <= cb[0, 1]) then
+          Exit;
+    end;
   C := RectCentre(r);
   FMemory.DrawEllipse(C, RectWidth(r) * 0.5, RectHeight(r) * 0.5, DEColor2RasterColor(COLOR));
 end;
@@ -4809,13 +5238,43 @@ end;
 procedure TDrawEngine_Raster.FillEllipse(r: TDERect; COLOR: TDEColor);
 var
   C: TDEVec;
+  cb: TDERect;
 begin
+  if FClipNeed then
+    begin
+      cb := ClipBox;
+      if (r[0, 0] >= cb[1, 0]) or (r[1, 0] <= cb[0, 0]) or (r[0, 1] >= cb[1, 1]) or (r[1, 1] <= cb[0, 1]) then
+          Exit;
+    end;
   C := RectCentre(r);
   FMemory.FillEllipse(C, RectWidth(r) * 0.5, RectHeight(r) * 0.5, DEColor2RasterColor(COLOR));
 end;
 
 procedure TDrawEngine_Raster.FillPolygon(PolygonBuff: TArrayVec2; COLOR: TDEColor);
+var
+  cb: TDERect;
+  i: Integer;
+  x0, y0, x1, y1: TDEFloat;
 begin
+  if FClipNeed then
+    begin
+      if Length(PolygonBuff) = 0 then
+          Exit;
+      cb := ClipBox;
+      x0 := PolygonBuff[0][0];
+      y0 := PolygonBuff[0][1];
+      x1 := x0;
+      y1 := y0;
+      for i := 1 to Length(PolygonBuff) - 1 do
+        begin
+          x0 := Min(x0, PolygonBuff[i][0]);
+          y0 := Min(y0, PolygonBuff[i][1]);
+          x1 := Max(x1, PolygonBuff[i][0]);
+          y1 := Max(y1, PolygonBuff[i][1]);
+        end;
+      if (x0 >= cb[1, 0]) or (x1 <= cb[0, 0]) or (y0 >= cb[1, 1]) or (y1 <= cb[0, 1]) then
+          Exit;
+    end;
   FMemory.FillPolygon(PolygonBuff, DEColor2RasterColor(COLOR));
 end;
 
@@ -4826,6 +5285,7 @@ var
   DrawCoordinate, BoundBoxCoordinate: TArrayV2R4;
   i: Integer;
   info: TSoftRaster_TextCoordinate;
+  cb: TDERect;
 begin
   vSiz := FMemory.TextSize(Text, Size);
   if center then
@@ -4837,6 +5297,14 @@ begin
     begin
       x := r[0, 0];
       y := r[0, 1];
+    end;
+  if FClipNeed then
+    begin
+      { glyphs are stamped one by one by TMRaster; a whole string that misses
+        the clip is skipped, one that touches it is drawn in full }
+      cb := ClipBox;
+      if (x >= cb[1, 0]) or (y >= cb[1, 1]) or (x + vSiz[0] <= cb[0, 0]) or (y + vSiz[1] <= cb[0, 1]) then
+          Exit;
     end;
   FMemory.DrawText(Text, Round(x), Round(y), RotateVec, Angle, 1.0, Size, DEColor2RasterColor(COLOR));
 
@@ -4857,9 +5325,41 @@ begin
 end;
 
 procedure TDrawEngine_Raster.DrawPicture(Shadow: Boolean; t: TCore_Object; Sour, Dest: TDE4V; Alpha: TDEFloat);
+var
+  d, s, cb, inter, ns: TDERect;
+  sx, sy: TDEFloat;
 begin
   if t is TDETexture then
       TDETexture(t).DrawUsage;
+
+  if FClipNeed then
+    begin
+      { axis aligned quads can be cut exactly on both sides: trim the
+        destination and move the source window by the same fraction }
+      d := Dest.MakeRectV2;
+      cb := ClipBox;
+      inter := DEClip_Intersect(d, cb);
+      if (inter[1, 0] <= inter[0, 0]) or (inter[1, 1] <= inter[0, 1]) then
+          Exit;
+      if (Dest.Angle = 0) and (Sour.Angle = 0) and
+        ((inter[0, 0] <> d[0, 0]) or (inter[0, 1] <> d[0, 1]) or
+        (inter[1, 0] <> d[1, 0]) or (inter[1, 1] <> d[1, 1])) then
+        begin
+          s := Sour.MakeRectV2;
+          sx := 0;
+          sy := 0;
+          if RectWidth(d) <> 0 then
+              sx := RectWidth(s) / RectWidth(d);
+          if RectHeight(d) <> 0 then
+              sy := RectHeight(s) / RectHeight(d);
+          ns[0, 0] := s[0, 0] + (inter[0, 0] - d[0, 0]) * sx;
+          ns[0, 1] := s[0, 1] + (inter[0, 1] - d[0, 1]) * sy;
+          ns[1, 0] := s[0, 0] + (inter[1, 0] - d[0, 0]) * sx;
+          ns[1, 1] := s[0, 1] + (inter[1, 1] - d[0, 1]) * sy;
+          Sour := TDE4V.Init(ns, 0);
+          Dest := TDE4V.Init(inter, 0);
+        end;
+    end;
 
   if t is TMZR then
       TMZR(t).ProjectionTo(FMemory, TV2Rect4.Init(Sour.MakeRectV2, Sour.Angle), TV2Rect4.Init(Dest.MakeRectV2, Dest.Angle), True, Alpha)
@@ -4898,6 +5398,18 @@ end;
 function TDrawEngine_Raster.GetTextSize(const Text: SystemString; Size: TDEFloat): TDEVec;
 begin
   Result := FMemory.TextSize(Text, Size);
+end;
+
+function TDrawEngine_Raster.GetTextInkSize(const Text: SystemString; Size: TDEFloat): TDEVec;
+begin
+  Result := FMemory.TextInkSize(Text, Size);
+end;
+
+function TDrawEngine_Raster.GetTextInkTop(const Text: SystemString; Size: TDEFloat): TDEFloat;
+var
+  s: TVec2;
+begin
+  s := FMemory.TextInkSize(Text, Size, Result);
 end;
 
 function TDrawEngine_Raster.ReadyOK: Boolean;
@@ -5177,7 +5689,7 @@ end;
 constructor TDeflectionPolygonListRenderer.Create;
 begin
   inherited Create;
-  Critical := TCritical.Create;
+  Critical := TCritical.Create('TDeflectionPolygonListRenderer.Critical');
   RendererConfigure := THashTextEngine.Create;
 end;
 
@@ -5285,7 +5797,7 @@ var
   buff: TArrayVec2;
   color3: TVec3;
   Alpha: TGeoFloat;
-  width: TGeoFloat;
+  Width: TGeoFloat;
   Text: SystemString;
   TextSize: TGeoFloat;
   lb, le, sizV2: TDEVec;
@@ -5326,12 +5838,12 @@ begin
               end;
               color3 := StrToVec3(RendererConfigure.GetDefaultText(Poly.Name, 'LineColor', '1,1,1'));
               Alpha := umlStrToFloat(RendererConfigure.GetDefaultText(Poly.Name, 'LineAlpha', '1.0'), 1.0);
-              width := umlStrToFloat(RendererConfigure.GetDefaultText(Poly.Name, 'LineWidth', '1.0'), 1.0);
+              Width := umlStrToFloat(RendererConfigure.GetDefaultText(Poly.Name, 'LineWidth', '1.0'), 1.0);
 
               if InScene then
-                  D.DrawPolygonInScene(buff, DEColor(color3, Alpha), width)
+                  D.DrawPolygonInScene(buff, DEColor(color3, Alpha), Width)
               else
-                  D.DrawPolygon(buff, DEColor(color3, Alpha), width);
+                  D.DrawPolygon(buff, DEColor(color3, Alpha), Width);
 
               SetLength(buff, 0);
             end;
@@ -5666,22 +6178,49 @@ var
   r: TDERect;
 begin
   r := RectFit(ScreenRect, Value, True);
-  Scale := width / RectWidth(r);
+  Scale := Width / RectWidth(r);
   Offset[0] := -(r[0, 0] * Scale);
   Offset[1] := -(r[0, 1] * Scale);
 end;
 
-function TDrawEngine.GetCamera: TDEVec;
+function TDrawEngine.GetCamera_Centre: TDEVec;
 begin
   Result := ScreenCentreToScene;
 end;
 
-procedure TDrawEngine.SetCamera(const Value: TDEVec);
+procedure TDrawEngine.SetCamera_Centre(const Value: TDEVec);
+var
+  siz: TDEVec;
+  hf: TDEFloat;
+begin
+  siz := Vec2Mul(RectSize(CameraR), 0.5);
+  CameraR := RectV2(Value[0] - siz[0], Value[1] - siz[1], Value[0] + siz[0], Value[1] + siz[1]);
+end;
+
+function TDrawEngine.GetCamera_LeftTop: TDEVec;
+begin
+  Result := ScreenToScene(0, 0);
+end;
+
+procedure TDrawEngine.SetCamera_LeftTop(const Value: TDEVec);
 var
   siz: TDEVec;
 begin
   siz := RectSize(CameraR);
-  CameraR := RectV2(Value, siz[0], siz[1]);
+  CameraR := RectV2(Value[0], Value[1], Value[0] + siz[0], Value[1] + siz[1]);
+end;
+
+function TDrawEngine.GetCamera_RightBottom: TDEVec;
+begin
+  Result := ScreenToScene(Width, Height);
+end;
+
+procedure TDrawEngine.SetCamera_RightBottom(const Value: TDEVec);
+var
+  siz: TDEVec;
+begin
+  siz := RectSize(CameraR);
+  CameraR := RectV2(Value[0] - siz[0], Value[1] - siz[1], Value[0], Value[1]);
 end;
 
 procedure TDrawEngine.ScaleCamera(f: TDEFloat);
@@ -5715,25 +6254,25 @@ end;
 
 function TDrawEngine.ScreenCentreToScene: TDEVec;
 begin
-  Result := ScreenToScene(DEVec(width * 0.5, height * 0.5));
+  Result := ScreenToScene(DEVec(Width * 0.5, Height * 0.5));
 end;
 
 function TDrawEngine.ScreenRectToScene: TDERect;
 begin
   Result[0] := ScreenToScene(0, 0);
-  Result[1] := ScreenToScene(width, height);
+  Result[1] := ScreenToScene(Width, Height);
 end;
 
 function TDrawEngine.ScreenRectV2: TDERect;
 begin
   Result[0] := NULLPoint;
-  Result[1][0] := width;
-  Result[1][1] := height;
+  Result[1][0] := Width;
+  Result[1][1] := Height;
 end;
 
 function TDrawEngine.ScreenV2Rect4: TV2Rect4;
 begin
-  Result := TV2Rect4.Init(width, height);
+  Result := TV2Rect4.Init(Width, Height);
 end;
 
 procedure TDrawEngine.SetSize;
@@ -5766,7 +6305,7 @@ begin
   Offset := r[0];
 end;
 
-function TDrawEngine.SizeVec: TDEVec;
+function TDrawEngine.Screen_Size_Vec: TDEVec;
 begin
   Result[0] := FWidth;
   Result[1] := FHeight;
@@ -5774,12 +6313,18 @@ end;
 
 function TDrawEngine.SceneWidth: TDEFloat;
 begin
-  Result := width * Scale;
+  Result := Width / Scale;
 end;
 
 function TDrawEngine.SceneHeight: TDEFloat;
 begin
-  Result := height * Scale;
+  Result := Height / Scale;
+end;
+
+function TDrawEngine.Scene_Size_Vec: TDEVec;
+begin
+  Result[0] := Width / Scale;
+  Result[1] := Height / Scale;
 end;
 
 function TDrawEngine.Compute_Screen_Box(siz, SPos: TDEVec): TDERect;
@@ -5859,6 +6404,33 @@ begin
           Result := FTextSizeCache[n];
         end;
     end
+  else
+      Result := DEVec(0, 0);
+end;
+
+function TDrawEngine.InkOrderPoint(nr: TDERect; const Text: SystemString; Size: TDEFloat): TDEVec;
+var
+  ink: TDEVec;
+begin
+  ink := GetTextInkSize(Text, Size);
+  Result[0] := nr[0, 0] + (RectWidth(nr) - ink[0]) * 0.5;
+  Result[1] := nr[0, 1] + (RectHeight(nr) - ink[1]) * 0.5 - GetTextInkTop(Text, Size);
+end;
+
+function TDrawEngine.GetTextInkTop(const Text: SystemString; Size: TDEFloat): TDEFloat;
+begin
+  if (FDrawInterface <> nil) and (FDrawInterface.ReadyOK) then
+    begin
+      Result := FDrawInterface.GetTextInkTop(Text, Size);
+    end
+  else
+    Result := 0;
+end;
+
+function TDrawEngine.GetTextInkSize(const Text: SystemString; Size: TDEFloat): TDEVec;
+begin
+  if (FDrawInterface <> nil) and (Text <> '') and (FDrawInterface.ReadyOK) then
+      Result := FDrawInterface.GetTextInkSize(Text, Size)
   else
       Result := DEVec(0, 0);
 end;
@@ -5947,8 +6519,8 @@ begin
   if n.Exists(#10) then
     begin
       n := n.DeleteChar(#13);
-      PostScrollText(LifeTime, umlGetFirstStr_Discontinuity(n, #10), Size, COLOR);
-      n := umlDeleteFirstStr_Discontinuity(n, #10);
+      PostScrollText(LifeTime, umlGetFirstStr___(n, #10), Size, COLOR);
+      n := umlDeleteFirstStr___(n, #10);
       Result := PostScrollText(LifeTime, n, Size, COLOR);
       exit;
     end;
@@ -5994,8 +6566,8 @@ begin
   if n.Exists(#10) then
     begin
       n := n.DeleteChar(#13);
-      PostScrollText(Tag, LifeTime, umlGetFirstStr_Discontinuity(n, #10), Size, COLOR);
-      n := umlDeleteFirstStr_Discontinuity(n, #10);
+      PostScrollText(Tag, LifeTime, umlGetFirstStr___(n, #10), Size, COLOR);
+      n := umlDeleteFirstStr___(n, #10);
       Result := PostScrollText(Tag, LifeTime, n, Size, COLOR);
       exit;
     end;
@@ -6613,8 +7185,8 @@ end;
 
 procedure TDrawEngine.DrawScreenPoint(pt: TDEVec; COLOR: TDEColor; LineWidth: TDEFloat);
 begin
-  DrawLine(DEVec(pt[0], 0), DEVec(pt[0], height), COLOR, LineWidth);
-  DrawLine(DEVec(0, pt[1]), DEVec(width, pt[1]), COLOR, LineWidth);
+  DrawLine(DEVec(pt[0], 0), DEVec(pt[0], Height), COLOR, LineWidth);
+  DrawLine(DEVec(0, pt[1]), DEVec(Width, pt[1]), COLOR, LineWidth);
 end;
 
 procedure TDrawEngine.DrawScreenPointInScene(pt: TDEVec; COLOR: TDEColor; LineWidth: TDEFloat);
@@ -6998,7 +7570,9 @@ var
   buff: TArrayVec2;
 begin
   buff := SceneToScreen(PolygonBuff);
-  DrawPolygonDotLineInScene(buff, COLOR, LineWidth);
+  { Was a self call, i.e. unbounded recursion (stack overflow) on every use.
+    Delegate to the screen-space implementation. }
+  DrawPolygonDotLine(buff, COLOR, LineWidth);
   SetLength(buff, 0);
 end;
 
@@ -7143,9 +7717,23 @@ begin
   siz := GetTextSize(buff);
   if center then
     begin
-      order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
-      order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+      if FTextAlignByInk and (not Is_Segmention_Text(Text)) then
+          { the cell box carries the font leading and sits the ink low; centre
+            the ink instead and pull the origin up by the ink offset }
+          order_pt := InkOrderPoint(nr, Text, Size)
+      else
+        begin
+          order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
+          order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+        end;
     end
+  else if FTextTopByInk and (not Is_Segmention_Text(Text)) then
+      begin
+        { the caller handed a rect whose top is where the type should start,
+          so line the first ink row up with it }
+        order_pt := nr[0];
+        order_pt[1] := order_pt[1] - GetTextInkTop(Text, Size);
+      end
   else
       order_pt := nr[0];
 
@@ -7164,9 +7752,23 @@ begin
   siz := GetTextSize(buff);
   if center then
     begin
-      order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
-      order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+      if FTextAlignByInk and (not Is_Segmention_Text(Text)) then
+          { the cell box carries the font leading and sits the ink low; centre
+            the ink instead and pull the origin up by the ink offset }
+          order_pt := InkOrderPoint(nr, Text, Size)
+      else
+        begin
+          order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
+          order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+        end;
     end
+  else if FTextTopByInk and (not Is_Segmention_Text(Text)) then
+      begin
+        { the caller handed a rect whose top is where the type should start,
+          so line the first ink row up with it }
+        order_pt := nr[0];
+        order_pt[1] := order_pt[1] - GetTextInkTop(Text, Size);
+      end
   else
       order_pt := nr[0];
 
@@ -7228,9 +7830,23 @@ begin
   siz := GetTextSize(buff);
   if center then
     begin
-      order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
-      order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+      if FTextAlignByInk and (not Is_Segmention_Text(Text)) then
+          { the cell box carries the font leading and sits the ink low; centre
+            the ink instead and pull the origin up by the ink offset }
+          order_pt := InkOrderPoint(nr, Text, Size)
+      else
+        begin
+          order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
+          order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+        end;
     end
+  else if FTextTopByInk and (not Is_Segmention_Text(Text)) then
+      begin
+        { the caller handed a rect whose top is where the type should start,
+          so line the first ink row up with it }
+        order_pt := nr[0];
+        order_pt[1] := order_pt[1] - GetTextInkTop(Text, Size);
+      end
   else
       order_pt := nr[0];
 
@@ -7249,9 +7865,23 @@ begin
   siz := GetTextSize(buff);
   if center then
     begin
-      order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
-      order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+      if FTextAlignByInk and (not Is_Segmention_Text(Text)) then
+          { the cell box carries the font leading and sits the ink low; centre
+            the ink instead and pull the origin up by the ink offset }
+          order_pt := InkOrderPoint(nr, Text, Size)
+      else
+        begin
+          order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
+          order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+        end;
     end
+  else if FTextTopByInk and (not Is_Segmention_Text(Text)) then
+      begin
+        { the caller handed a rect whose top is where the type should start,
+          so line the first ink row up with it }
+        order_pt := nr[0];
+        order_pt[1] := order_pt[1] - GetTextInkTop(Text, Size);
+      end
   else
       order_pt := nr[0];
 
@@ -7466,9 +8096,23 @@ begin
   siz := GetTextSize(buff);
   if center then
     begin
-      order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
-      order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+      if FTextAlignByInk and (not Is_Segmention_Text(Text)) then
+          { the cell box carries the font leading and sits the ink low; centre
+            the ink instead and pull the origin up by the ink offset }
+          order_pt := InkOrderPoint(nr, Text, Size)
+      else
+        begin
+          order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
+          order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+        end;
     end
+  else if FTextTopByInk and (not Is_Segmention_Text(Text)) then
+      begin
+        { the caller handed a rect whose top is where the type should start,
+          so line the first ink row up with it }
+        order_pt := nr[0];
+        order_pt[1] := order_pt[1] - GetTextInkTop(Text, Size);
+      end
   else
       order_pt := nr[0];
 
@@ -7487,9 +8131,23 @@ begin
   siz := GetTextSize(buff);
   if center then
     begin
-      order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
-      order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+      if FTextAlignByInk and (not Is_Segmention_Text(Text)) then
+          { the cell box carries the font leading and sits the ink low; centre
+            the ink instead and pull the origin up by the ink offset }
+          order_pt := InkOrderPoint(nr, Text, Size)
+      else
+        begin
+          order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
+          order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+        end;
     end
+  else if FTextTopByInk and (not Is_Segmention_Text(Text)) then
+      begin
+        { the caller handed a rect whose top is where the type should start,
+          so line the first ink row up with it }
+        order_pt := nr[0];
+        order_pt[1] := order_pt[1] - GetTextInkTop(Text, Size);
+      end
   else
       order_pt := nr[0];
 
@@ -7551,9 +8209,23 @@ begin
   siz := GetTextSize(buff);
   if center then
     begin
-      order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
-      order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+      if FTextAlignByInk and (not Is_Segmention_Text(Text)) then
+          { the cell box carries the font leading and sits the ink low; centre
+            the ink instead and pull the origin up by the ink offset }
+          order_pt := InkOrderPoint(nr, Text, Size)
+      else
+        begin
+          order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
+          order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+        end;
     end
+  else if FTextTopByInk and (not Is_Segmention_Text(Text)) then
+      begin
+        { the caller handed a rect whose top is where the type should start,
+          so line the first ink row up with it }
+        order_pt := nr[0];
+        order_pt[1] := order_pt[1] - GetTextInkTop(Text, Size);
+      end
   else
       order_pt := nr[0];
 
@@ -7572,9 +8244,23 @@ begin
   siz := GetTextSize(buff);
   if center then
     begin
-      order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
-      order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+      if FTextAlignByInk and (not Is_Segmention_Text(Text)) then
+          { the cell box carries the font leading and sits the ink low; centre
+            the ink instead and pull the origin up by the ink offset }
+          order_pt := InkOrderPoint(nr, Text, Size)
+      else
+        begin
+          order_pt[0] := nr[0, 0] + (RectWidth(nr) - siz[0]) * 0.5;
+          order_pt[1] := nr[0, 1] + (RectHeight(nr) - siz[1]) * 0.5;
+        end;
     end
+  else if FTextTopByInk and (not Is_Segmention_Text(Text)) then
+      begin
+        { the caller handed a rect whose top is where the type should start,
+          so line the first ink row up with it }
+        order_pt := nr[0];
+        order_pt[1] := order_pt[1] - GetTextInkTop(Text, Size);
+      end
   else
       order_pt := nr[0];
 
@@ -7696,7 +8382,10 @@ end;
 
 function TDrawEngine.DrawTextInScene_L(const lb, le: TDEVec; const Text: SystemString; Size: TDEFloat; COLOR: TDEColor): TV2Rect4;
 begin
-  Result := DrawText_L(SceneToScreen(lb), SceneToScreen(le), Text, Size, COLOR);
+  { The rectangle overloads scale the font by the camera; this corner overload
+    did not, so text rendered through it shrank/grew wrongly under a zoomed
+    scene camera. Keep it consistent with DrawTextInScene_L(Text, Size, r...). }
+  Result := DrawText_L(SceneToScreen(lb), SceneToScreen(le), Text, Size * Scale, COLOR);
 end;
 
 function TDrawEngine.DrawTextInScene_R(const Text: SystemString; Size: TDEFloat; r: TDERect; COLOR: TDEColor; center: Boolean; RotateVec: TDEVec; Angle: TDEFloat): TV2Rect4;
@@ -8003,10 +8692,10 @@ begin
   w := RectWidth(Sour);
   h := RectHeight(Sour);
   i := 0;
-  while i < width do
+  while i < Width do
     begin
       j := 0;
-      while j < height do
+      while j < Height do
         begin
           DrawPicture(t, Sour, RectV2(i, j, i + w, j + h), Alpha);
           j := j + h;
@@ -8168,7 +8857,7 @@ begin
           Result := BoundRect(Result, r);
       DrawPictureInScene(t, t.BoundsRectV2, r, Alpha);
       if ShowBox then
-          DrawLabelBox(PFormat('%d - %d*%d', [i + 1, t.width, t.height]), 12, DEColor(1, 1, 1), SceneToScreen(r), DEColor(1, 0, 0), 2);
+          DrawLabelBox(PFormat('%d - %d*%d', [i + 1, t.Width, t.Height]), 12, DEColor(1, 1, 1), SceneToScreen(r), DEColor(1, 0, 0), 2);
     end;
 end;
 
@@ -8369,8 +9058,8 @@ begin
 
   if t is TSequenceMemoryZR then
     begin
-      Result.width := TSequenceMemoryZR(t).width;
-      Result.height := TSequenceMemoryZR(t).height;
+      Result.Width := TSequenceMemoryZR(t).Width;
+      Result.Height := TSequenceMemoryZR(t).Height;
       Result.Total := TSequenceMemoryZR(t).Total;
       Result.Column := TSequenceMemoryZR(t).Column;
     end;
@@ -8447,8 +9136,8 @@ begin
       exit;
 
   SA := GetOrCreateSequenceAnimation(flag, t);
-  SA.width := TextureWidth;
-  SA.height := TextureHeight;
+  SA.Width := TextureWidth;
+  SA.Height := TextureHeight;
   SA.Total := Total;
   SA.Column := Column;
   SA.CompleteTime := CompleteTime;
@@ -8470,29 +9159,29 @@ end;
 
 function TDrawEngine.DrawSequenceTexture(flag: Variant; t: TDETexture; CompleteTime: Double; Looped: Boolean; DestScreen: TDE4V; Alpha: TDEFloat): TSequenceAnimationBase;
 begin
-  Result := DrawSequenceTexture(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, Looped, DestScreen, Alpha);
+  Result := DrawSequenceTexture(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, Looped, DestScreen, Alpha);
 end;
 
 function TDrawEngine.DrawSequenceTexture(flag: Variant; t: TDETexture; CompleteTime: Double; Looped: Boolean; DestScreen: TDERect; Alpha: TDEFloat): TSequenceAnimationBase;
 begin
-  Result := DrawSequenceTexture(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(DestScreen, 0), Alpha);
+  Result := DrawSequenceTexture(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(DestScreen, 0), Alpha);
 end;
 
 function TDrawEngine.DrawSequenceTexture(flag: Variant; t: TDETexture; CompleteTime: Double; DestScreen: TDE4V; Alpha: TDEFloat): TSequenceAnimationBase;
 begin
-  Result := DrawSequenceTexture(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, False, DestScreen, Alpha);
+  Result := DrawSequenceTexture(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, False, DestScreen, Alpha);
 end;
 
 function TDrawEngine.FitDrawSequenceTexture(flag: Variant; t: TDETexture; CompleteTime: Double; Looped: Boolean; DestScreen: TDE4V; Alpha: TDEFloat): TDERect;
 begin
-  DrawSequenceTextureInScene(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, Looped, DestScreen, Alpha);
+  DrawSequenceTextureInScene(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, Looped, DestScreen, Alpha);
   Result := DestScreen.BoundRect;
 end;
 
 function TDrawEngine.FitDrawSequenceTexture(flag: Variant; t: TDETexture; CompleteTime: Double; Looped: Boolean; DestScreen: TDERect; Alpha: TDEFloat): TDERect;
 begin
   Result := RectFit(t.FrameRect2D, DestScreen);
-  DrawSequenceTextureInScene(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(Result, 0), Alpha);
+  DrawSequenceTextureInScene(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(Result, 0), Alpha);
 end;
 
 function TDrawEngine.FitDrawSequenceTexture(indentEndge: Boolean; flag: Variant; t: TDETexture; CompleteTime: Double; Looped: Boolean; DestScreen: TDERect; Alpha: TDEFloat): TDERect;
@@ -8505,7 +9194,7 @@ begin
       D := DestScreen;
 
   Result := RectFit(t.FrameRect2D, D);
-  DrawSequenceTextureInScene(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(Result, 0), Alpha);
+  DrawSequenceTextureInScene(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(Result, 0), Alpha);
 end;
 
 procedure TDrawEngine.DrawSequenceTexture(SA: TSequenceAnimationBase; DestScreen: TDE4V; Alpha: TDEFloat);
@@ -8522,29 +9211,29 @@ end;
 
 function TDrawEngine.DrawSequenceTextureInScene(flag: Variant; t: TDETexture; CompleteTime: Double; Looped: Boolean; destScene: TDE4V; Alpha: TDEFloat): TSequenceAnimationBase;
 begin
-  Result := DrawSequenceTextureInScene(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, Looped, destScene, Alpha);
+  Result := DrawSequenceTextureInScene(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, Looped, destScene, Alpha);
 end;
 
 function TDrawEngine.DrawSequenceTextureInScene(flag: Variant; t: TDETexture; CompleteTime: Double; Looped: Boolean; destScene: TDERect; Alpha: TDEFloat): TSequenceAnimationBase;
 begin
-  Result := DrawSequenceTextureInScene(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(destScene, 0), Alpha);
+  Result := DrawSequenceTextureInScene(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(destScene, 0), Alpha);
 end;
 
 function TDrawEngine.DrawSequenceTextureInScene(flag: Variant; t: TDETexture; CompleteTime: Double; destScene: TDE4V; Alpha: TDEFloat): TSequenceAnimationBase;
 begin
-  Result := DrawSequenceTextureInScene(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, False, destScene, Alpha);
+  Result := DrawSequenceTextureInScene(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, False, destScene, Alpha);
 end;
 
 function TDrawEngine.FitDrawSequenceTextureInScene(flag: Variant; t: TDETexture; CompleteTime: Double; Looped: Boolean; destScene: TDE4V; Alpha: TDEFloat): TDERect;
 begin
-  DrawSequenceTextureInScene(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, Looped, destScene, Alpha);
+  DrawSequenceTextureInScene(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, Looped, destScene, Alpha);
   Result := destScene.BoundRect;
 end;
 
 function TDrawEngine.FitDrawSequenceTextureInScene(flag: Variant; t: TDETexture; CompleteTime: Double; Looped: Boolean; destScene: TDERect; Alpha: TDEFloat): TDERect;
 begin
   Result := RectFit(t.FrameRect2D, destScene);
-  DrawSequenceTextureInScene(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(Result, 0), Alpha);
+  DrawSequenceTextureInScene(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(Result, 0), Alpha);
 end;
 
 function TDrawEngine.FitDrawSequenceTextureInScene(indentEndge: Boolean; flag: Variant; t: TDETexture; CompleteTime: Double; Looped: Boolean; destScene: TDERect; Alpha: TDEFloat): TDERect;
@@ -8557,7 +9246,7 @@ begin
       D := destScene;
 
   Result := RectFit(t.FrameRect2D, D);
-  DrawSequenceTextureInScene(flag, t, t.width, t.height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(Result, 0), Alpha);
+  DrawSequenceTextureInScene(flag, t, t.Width, t.Height, t.Total, t.Column, CompleteTime, Looped, TDE4V.Init(Result, 0), Alpha);
 end;
 
 procedure TDrawEngine.DrawSequenceTextureInScene(SA: TSequenceAnimationBase; destScene: TDE4V; Alpha: TDEFloat);
@@ -8757,7 +9446,7 @@ begin
 
   DoFlush;
 
-  FLast_Draw_Info := 'resolution: ' + umlIntToStr(Round(width)).Text + ' * ' + umlIntToStr(Round(height)).Text;
+  FLast_Draw_Info := 'resolution: ' + umlIntToStr(Round(Width)).Text + ' * ' + umlIntToStr(Round(Height)).Text;
   if Round(FrameCounterOfPerSec) > 0 then
       FLast_Draw_Info := FLast_Draw_Info + ' fps: ' + umlIntToStr(Round(FrameCounterOfPerSec)).Text + ' pipe: ' + umlIntToStr(Round(CommandCounterOfPerSec)).Text;
   FLast_Draw_Info := FLast_Draw_Info + FFPS_Addional_Info;
@@ -8772,9 +9461,9 @@ begin
   try
     abs_vec := DEVec(Abs(FScroll_Text_Offset[0]), Abs(FScroll_Text_Offset[1]));
     lt_pt := DEVec(abs_vec[0], abs_vec[1] + last_draw_info_box[1, 1]);
-    rt_pt := DEVec(width - abs_vec[0], abs_vec[1] + last_draw_info_box[1, 1]);
-    rb_pt := DEVec(width - abs_vec[0], height - abs_vec[1]);
-    lb_pt := DEVec(abs_vec[0], height - abs_vec[1]);
+    rt_pt := DEVec(Width - abs_vec[0], abs_vec[1] + last_draw_info_box[1, 1]);
+    rb_pt := DEVec(Width - abs_vec[0], Height - abs_vec[1]);
+    lb_pt := DEVec(abs_vec[0], Height - abs_vec[1]);
 
     if FScroll_Text_Pool.Num > 0 then
       begin
@@ -8849,7 +9538,7 @@ begin
   if voEdge in FViewOptions then
     begin
       FDrawCommand.SetLineWidth(FScreenFrameSize);
-      FDrawCommand.DrawRect(MakeRect(1, 1, width - 1, height - 1), 0, FScreenFrameColor);
+      FDrawCommand.DrawRect(MakeRect(1, 1, Width - 1, Height - 1), 0, FScreenFrameColor);
     end;
 
   if voFPS in FViewOptions then
@@ -9011,6 +9700,35 @@ begin
   DrawInterface := FRasterization;
 end;
 
+{ Clip lives in the command queue, so it takes effect in draw order together
+  with the primitives it is meant to bound. }
+
+procedure TDrawEngine.PushClip(const r: TDERect);
+begin
+  FDrawCommand.PushClip(r);
+end;
+
+procedure TDrawEngine.PushClip(x0, y0, x1, y1: TDEFloat);
+var
+  r: TDERect;
+begin
+  r[0, 0] := x0;
+  r[0, 1] := y0;
+  r[1, 0] := x1;
+  r[1, 1] := y1;
+  FDrawCommand.PushClip(r);
+end;
+
+procedure TDrawEngine.PopClip;
+begin
+  FDrawCommand.PopClip;
+end;
+
+procedure TDrawEngine.ResetClip;
+begin
+  FDrawCommand.ResetClip;
+end;
+
 function TRasterHelper_.GetDrawEngine: TDrawEngine;
 begin
   Result := TDrawEngine(DrawEngineMap);
@@ -9031,7 +9749,7 @@ begin
     for x := 0 to FXBox - 1 do
       begin
         Matrix[y, x].box := RectV2(0, 0, 1, 1);
-        Matrix[y, x].Instance := nil;
+        FillChar(Matrix[y, x].Instance, SizeOf(T_), 0); // FPC 3.2.2 rejects nil for an anonymous generic field
         Buffer[i] := @Matrix[y, x];
         inc(i);
       end;
@@ -9069,12 +9787,12 @@ begin
           begin
             Matrix[y, x] := swap_buff[i];
             if reset_Instance_ then
-                Matrix[y, x].Instance := nil;
+                FillChar(Matrix[y, x].Instance, SizeOf(T_), 0); // FPC 3.2.2 rejects nil for an anonymous generic field
           end
         else
           begin
             Matrix[y, x].box := RectV2(0, 0, 1, 1);
-            Matrix[y, x].Instance := nil;
+            FillChar(Matrix[y, x].Instance, SizeOf(T_), 0); // FPC 3.2.2 rejects nil for an anonymous generic field
           end;
         Buffer[i] := @Matrix[y, x];
         inc(i);
@@ -9088,7 +9806,7 @@ begin
   for y := 0 to FYBox - 1 do
     for x := 0 to FXBox - 1 do
       if Matrix[y, x].Instance = Instance then
-          Matrix[y, x].Instance := nil;
+          FillChar(Matrix[y, x].Instance, SizeOf(T_), 0); // FPC 3.2.2 rejects nil for an anonymous generic field
 end;
 
 procedure TBox_Instance_Tool<T_>.Reset;
@@ -9097,16 +9815,16 @@ var
 begin
   for y := 0 to FYBox - 1 do
     for x := 0 to FXBox - 1 do
-        Matrix[y, x].Instance := nil;
+        FillChar(Matrix[y, x].Instance, SizeOf(T_), 0); // FPC 3.2.2 rejects nil for an anonymous generic field
 end;
 
-procedure TBox_Instance_Tool<T_>.Resize(width, height: TGeoFloat);
+procedure TBox_Instance_Tool<T_>.Resize(Width, Height: TGeoFloat);
 var
   x, y: Integer;
   siz: TVec2;
   r: TRectV2;
 begin
-  siz := Vec2(width / FXBox, height / FYBox);
+  siz := Vec2(Width / FXBox, Height / FYBox);
   for y := 0 to FYBox - 1 do
     for x := 0 to FXBox - 1 do
       begin

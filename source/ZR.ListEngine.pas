@@ -1,6 +1,42 @@
-{ ****************************************************************************** }
-{ * List Library                                                               * }
-{ ****************************************************************************** }
+﻿{ ******************************************************************************
+  * Z.ListEngine - Legacy Collection Framework (Retained for Compatibility)
+  *
+  * ********************* HISTORICAL NOTE *************************************
+  * This unit was originally designed in the pre-generics era (Delphi 2007
+  * and earlier). At that time, generic support was not available, so this
+  * unit manually implemented typed containers using pointers, virtual methods,
+  * and extensive code duplication. It is considered "over-engineered" because
+  * it provides separate hash table implementations for each key/value type
+  * combination (string��pointer, Int64��object, UInt32��pointer, etc.).
+  *
+  * With the introduction of generics in Delphi 2009 and FPC 2.2+, the
+  * Z-framework has transitioned to generic collections (e.g., TDictionary,
+  * TGenericsList, TBigList). This unit is now **LEGACY** and is maintained
+  * ONLY for backward compatibility with existing codebases.
+  *
+  * New development SHOULD NOT use these classes. Please use the generic
+  * containers provided by System.Generics.Collections, FPC's fgl, or the
+  * modern collections in Z.Core.
+  *
+  * Despite being legacy, this unit offers functional, battle-tested
+  * implementations of:
+  *   - THashList: string-keyed pointer-valued hash map.
+  *   - TInt64HashObjectList / TInt64HashPointerList: Int64-keyed maps.
+  *   - TUInt32HashObjectList / TUInt32HashPointerList: UInt32-keyed maps.
+  *   - TPointerHashNativeUIntList: pointer-keyed NativeUInt-valued map.
+  *   - THashObjectList: string-keyed object-valued map (with auto-free).
+  *   - THashStringList: string-keyed string-valued map (with macros & I/O).
+  *   - THashVariantList: string-keyed Variant-valued map (with numeric helpers).
+  *   - TListString / TListPascalString: string lists with object association.
+  *   - TBackcall_Pool: multi-callback dispatcher.
+  *
+  * All iterable collections support three callback styles:
+  *   - _C: plain procedural/global function pointers.
+  *   - _M: object methods (of object).
+  *   - _P: anonymous methods / nested procedures (references).
+  *
+  * For migration guidance, refer to the Z-framework migration documentation.
+  ****************************************************************************** }
 unit ZR.ListEngine;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -8,44 +44,74 @@ unit ZR.ListEngine;
 
 interface
 
-uses SysUtils, Classes, Variants,
+uses
+  SysUtils, Classes, Variants,
   ZR.Core,
 {$IFDEF FPC}
   ZR.FPC.GenericList,
 {$ENDIF FPC}
-  ZR.PascalStrings, ZR.UPascalStrings;
+  ZR.PascalStrings, ZR.UPascalStrings, ZR.Int128;
 
 type
+  {
+    TSeedCounter is a type used for internal ID generation for LRU optimization.
+    It is a native unsigned integer.
+  }
   TSeedCounter = NativeUInt;
 
+  {
+    TListBuffer is an array of TCore_List, used as the bucket array for hash tables.
+    PListBuffer is a pointer to such an array.
+  }
   TListBuffer = array of TCore_List;
   PListBuffer = ^TListBuffer;
 
+  { Forward declarations for mutually dependent classes }
   THashObjectList = class;
   THashVariantList = class;
   THashStringList = class;
   TListPascalString = class;
   TListString = class;
+
+  { Legacy type aliases for compatibility }
   TPascalStringList = TListPascalString;
   TPascalStrings = TListPascalString;
   TPascalStringHashList = THashStringList;
   TPascalStringHash = THashStringList;
 
 {$REGION 'THashList'}
+  {
+    PHashListData is a pointer to a THashListData record, which is the internal
+    node structure for THashList.
+  }
   PHashListData = ^THashListData;
 
+  {
+    THashListData represents a single entry in a THashList.
+    It stores the hash, key (both lowercase and original case), associated data
+    pointer, a unique ID for LRU ordering, and links for bidirectional traversal.
+  }
   THashListData = record
-    qHash: THash;
-    LowerCaseName, OriginName: SystemString;
-    Data: Pointer;
-    ID: TSeedCounter;
-    Prev, Next: PHashListData;
+    qHash: THash; { Precomputed hash of the key (lowercase) }
+    LowerCaseName: SystemString; { Key in lowercase (for case-insensitive lookup) }
+    OriginName: SystemString; { Original key as provided }
+    Data: Pointer; { The stored value }
+    ID: TSeedCounter; { Unique ID for LRU ordering }
+    Prev, Next: PHashListData; { Doubly linked list pointers for traversal }
   end;
 
+  {
+    TOnPtr is a callback used for freeing pointer data when AutoFreeData is True.
+  }
   TOnPtr = procedure(p: Pointer) of object;
 
+  {
+    THashDataArray is an array of PHashListData, used for taking a snapshot of
+    all entries for iteration.
+  }
   THashDataArray = array of PHashListData;
 
+  { Callback styles for iterating over THashList entries }
   THashListLoop_C = procedure(Name_: PSystemString; hData: PHashListData);
   THashListLoop_M = procedure(Name_: PSystemString; hData: PHashListData) of object;
 {$IFDEF FPC}
@@ -54,86 +120,138 @@ type
   THashListLoop_P = reference to procedure(Name_: PSystemString; hData: PHashListData);
 {$ENDIF FPC}
 
+  {
+    THashList is a legacy string-keyed hash table that stores arbitrary pointer
+    values. It uses separate chaining with dynamic buckets and maintains
+    insertion order via a doubly linked list.
+
+    Key features (legacy):
+    - Case-insensitive key matching (IgnoreCase, default True).
+    - LRU access optimization (AccessOptimization) moves accessed items to end.
+    - Auto-free of data pointers on removal (AutoFreeData).
+    - Iteration with C/M/P callbacks.
+    - Merging and name list extraction.
+    - Key length statistics.
+
+    This class is obsolete. New code should use TDictionary<string, T> or
+    the generic hash maps in Z.HashList.Templet.
+  }
   THashList = class(TCore_Object_Intermediate)
   private
-    FListBuffer: TListBuffer;
-    FAutoFreeData: Boolean;
-    FCount: NativeInt;
-    FIDSeed: TSeedCounter;
-    FIgnoreCase: Boolean;
-    FAccessOptimization: Boolean;
-    FOnFreePtr: TOnPtr;
-
-    FFirst: PHashListData;
-    FLast: PHashListData;
-
-    FMaxNameSize, FMinNameSize: NativeInt;
+    FListBuffer: TListBuffer; { Array of hash buckets (each is a TCore_List) }
+    FAutoFreeData: Boolean; { If True, frees data pointers on deletion }
+    FCount: NativeInt; { Total number of entries }
+    FIDSeed: TSeedCounter; { Auto-incrementing ID for LRU optimization }
+    FIgnoreCase: Boolean; { Case-insensitive key comparison }
+    FAccessOptimization: Boolean; { LRU optimization on access }
+    FOnFreePtr: TOnPtr; { Callback for freeing data }
+    FFirst: PHashListData; { First entry in insertion order }
+    FLast: PHashListData; { Last entry in insertion order }
+    FMaxNameSize, FMinNameSize: NativeInt; { Statistics for key lengths }
 
     function GetListTable(hash: THash; AutoCreate: Boolean): TCore_List;
     function GetKeyData(const Name: SystemString): PHashListData;
     function GetKeyValue(const Name: SystemString): Pointer;
-
     procedure RebuildIDSeedCounter;
-
     procedure DoAdd(p: PHashListData);
     procedure DoInsertBefore(p, To_: PHashListData);
     procedure DoDelete(p: PHashListData);
     procedure DefaultDataFreeProc(p: Pointer);
-
     procedure DoDataFreeProc(p: Pointer);
   public
     constructor Create;
     constructor CustomCreate(HashPoolSize_: Integer);
     destructor Destroy; override;
+
+    { Clears all entries. }
     procedure Clear;
+
+    { Merges all entries from this list into another THashList. }
     procedure MergeTo(dest: THashList);
+
+    procedure Assign(Source: THashList);
+
+    { Fills output with all key names. }
     procedure GetNameList(var Output_: TArrayPascalString); overload;
     procedure GetNameList(OutputList: TListString); overload;
     procedure GetNameList(OutputList: TListPascalString); overload;
     procedure GetNameList(OutputList: TCore_Strings); overload;
+
+    { Fills output with all data records (PHashListData). }
     procedure GetListData(OutputList: TCore_List);
+
+    { Returns an array of all data records (for snapshot iteration). }
     function GetHashDataArray(): THashDataArray;
+
+    { Removes an entry by key. }
     procedure Delete(const Name: SystemString);
+
+    { Adds a key-value pair. If Overwrite_ is True, replaces existing value. }
     function Add(const Name: SystemString; Data_: Pointer; const Overwrite_: Boolean): PHashListData; overload;
+
+    { Adds a key-value pair (overwrites if exists). }
     procedure Add(const Name: SystemString; Data_: Pointer); overload;
+
+    { Sets the value for a key (creates if not exists). }
     procedure SetValue(const Name: SystemString; const Data_: Pointer);
+
+    { Inserts a new entry before a specified existing key. }
     function Insert(Name, InsertToBefore_: SystemString; Data_: Pointer; const Overwrite_: Boolean): PHashListData;
+
+    { Finds a pointer value by key (supports wildcard matching via umlMultipleMatch). }
     function Find(const Name: SystemString): Pointer;
+
+    { Checks if a key exists in the table. }
     function Exists(const Name: SystemString): Boolean;
+
+    { Resizes the hash table to the specified number of buckets. }
     procedure SetHashBlockCount(HashPoolSize_: Integer);
 
+    { Direct access to first/last entries }
     property FirstPtr: PHashListData read FFirst write FFirst;
     property LastPtr: PHashListData read FLast write FLast;
 
+    { Returns the value of the first/last entry. }
     function First: Pointer;
     function Last: Pointer;
+
+    { Returns the value of the next/previous entry relative to a key. }
     function GetNext(const Name: SystemString): Pointer;
     function GetPrev(const Name: SystemString): Pointer;
+
+    { Returns a pointer to the internal bucket array. }
     function ListBuffer: PListBuffer;
 
+    { Iteration methods with C/M/P callback styles. }
     procedure ProgressC(const OnProgress: THashListLoop_C);
     procedure ProgressM(const OnProgress: THashListLoop_M);
     procedure ProgressP(const OnProgress: THashListLoop_P);
+
+    { Prints hash table statistics (bucket usage, min/max) to the status console. }
     procedure PrintHashReport;
 
+    { Configuration properties }
     property AutoFreeData: Boolean read FAutoFreeData write FAutoFreeData;
     property IgnoreCase: Boolean read FIgnoreCase write FIgnoreCase;
     property AccessOptimization: Boolean read FAccessOptimization write FAccessOptimization;
     property Count: NativeInt read FCount write FCount;
 
+    { Indexed access: gets/sets the pointer value for a key. }
     property KeyValue[const Name: SystemString]: Pointer read GetKeyValue write SetValue; default;
     property NameValue[const Name: SystemString]: Pointer read GetKeyValue write SetValue;
 
+    { Returns the internal data record for a key. }
     property KeyData[const Name: SystemString]: PHashListData read GetKeyData;
     property NameData[const Name: SystemString]: PHashListData read GetKeyData;
 
+    { Callback for freeing data. }
     property OnFreePtr: TOnPtr read FOnFreePtr write FOnFreePtr;
 
+    { Key length statistics }
     property MaxKeySize: NativeInt read FMaxNameSize;
     property MinKeySize: NativeInt read FMinNameSize;
     property MaxNameSize: NativeInt read FMaxNameSize;
     property MinNameSize: NativeInt read FMinNameSize;
-    // alias
     property MaxKeyLen: NativeInt read FMaxNameSize;
     property MinKeyLen: NativeInt read FMinNameSize;
     property MaxNameLen: NativeInt read FMaxNameSize;
@@ -141,8 +259,17 @@ type
   end;
 
   PHashList = ^THashList;
+
 {$ENDREGION 'THashList'}
 {$REGION 'TInt64HashObjectList'}
+  {
+    TInt64HashObjectList is a legacy Int64-keyed hash table that stores
+    TCore_Object values. It is structurally similar to THashList but
+    specialized for Int64 keys and object values. It supports auto-free
+    of objects (AutoFreeData) and LRU optimization.
+
+    This class is obsolete; use TDictionary<Int64, TObject> instead.
+  }
   PInt64HashListObjectStruct = ^TInt64HashListObjectStruct;
 
   TInt64HashListObjectStruct = record
@@ -177,9 +304,7 @@ type
     function GetListTable(hash: THash; AutoCreate: Boolean): TCore_List;
     function Geti64Data(i64: Int64): PInt64HashListObjectStruct;
     function Geti64Val(i64: Int64): TCore_Object;
-
     procedure RebuildIDSeedCounter;
-
     procedure DoAdd(p: PInt64HashListObjectStruct);
     procedure DoInsertBefore(p, To_: PInt64HashListObjectStruct);
     procedure DoDelete(p: PInt64HashListObjectStruct);
@@ -203,7 +328,6 @@ type
 
     property FirstPtr: PInt64HashListObjectStruct read FFirst write FFirst;
     property LastPtr: PInt64HashListObjectStruct read FLast write FLast;
-
     function First: TCore_Object;
     function Last: TCore_Object;
     function GetNext(i64: Int64): TCore_Object;
@@ -213,7 +337,6 @@ type
     procedure ProgressC(const OnProgress: TInt64HashObjectListLoop_C);
     procedure ProgressM(const OnProgress: TInt64HashObjectListLoop_M);
     procedure ProgressP(const OnProgress: TInt64HashObjectListLoop_P);
-    // print hash status
     procedure PrintHashReport;
 
     property AutoFreeData: Boolean read FAutoFreeData write FAutoFreeData;
@@ -223,9 +346,17 @@ type
     property i64Data[i64: Int64]: PInt64HashListObjectStruct read Geti64Data;
     property OnObjectFreeProc: TObjectFreeProc read FOnObjectFreeProc write FOnObjectFreeProc;
   end;
+
 {$ENDREGION 'TInt64HashObjectList'}
 {$REGION 'TInt64HashPointerList'}
 
+  {
+    TInt64HashPointerList is a legacy Int64-keyed hash table that stores
+    pointer values. It is similar to TInt64HashObjectList but uses TOnPtr
+    for freeing data and supports OnAddPtr notification.
+
+    This class is obsolete; use TDictionary<Int64, Pointer> instead.
+  }
   PInt64HashListPointerStruct = ^TInt64HashListPointerStruct;
 
   TInt64HashListPointerStruct = record
@@ -259,9 +390,7 @@ type
     function GetListTable(hash: THash; AutoCreate: Boolean): TCore_List;
     function Geti64Data(i64: Int64): PInt64HashListPointerStruct;
     function Geti64Val(i64: Int64): Pointer;
-
     procedure RebuildIDSeedCounter;
-
     procedure DoAdd(p: PInt64HashListPointerStruct);
     procedure DoInsertBefore(p, To_: PInt64HashListPointerStruct);
     procedure DoDelete(p: PInt64HashListPointerStruct);
@@ -283,7 +412,6 @@ type
 
     property FirstPtr: PInt64HashListPointerStruct read FFirst write FFirst;
     property LastPtr: PInt64HashListPointerStruct read FLast write FLast;
-
     function First: Pointer;
     function Last: Pointer;
     function GetNext(i64: Int64): Pointer;
@@ -293,7 +421,6 @@ type
     procedure ProgressC(const OnProgress: TInt64HashPointerListLoop_C);
     procedure ProgressM(const OnProgress: TInt64HashPointerListLoop_M);
     procedure ProgressP(const OnProgress: TInt64HashPointerListLoop_P);
-    // print hash status
     procedure PrintHashReport;
 
     property AutoFreeData: Boolean read FAutoFreeData write FAutoFreeData;
@@ -304,9 +431,16 @@ type
     property OnFreePtr: TOnPtr read FOnFreePtr write FOnFreePtr;
     property OnAddPtr: TOnPtr read FOnAddPtr write FOnAddPtr;
   end;
+
 {$ENDREGION 'TInt64HashPointerList'}
 {$REGION 'TUInt32HashObjectList'}
 
+  {
+    TUInt32HashObjectList is a legacy UInt32-keyed hash table that stores
+    TCore_Object values. Similar to TInt64HashObjectList but for 32-bit keys.
+
+    Obsolete; use TDictionary<UInt32, TObject> instead.
+  }
   PUInt32HashListObjectStruct = ^TUInt32HashListObjectStruct;
 
   TUInt32HashListObjectStruct = record
@@ -338,9 +472,7 @@ type
     function GetListTable(hash: THash; AutoCreate: Boolean): TCore_List;
     function Getu32Data(u32: UInt32): PUInt32HashListObjectStruct;
     function Getu32Val(u32: UInt32): TCore_Object;
-
     procedure RebuildIDSeedCounter;
-
     procedure DoAdd(p: PUInt32HashListObjectStruct);
     procedure DoInsertBefore(p, To_: PUInt32HashListObjectStruct);
     procedure DoDelete(p: PUInt32HashListObjectStruct);
@@ -360,7 +492,6 @@ type
 
     property FirstPtr: PUInt32HashListObjectStruct read FFirst write FFirst;
     property LastPtr: PUInt32HashListObjectStruct read FLast write FLast;
-
     function First: TCore_Object;
     function Last: TCore_Object;
     function GetNext(u32: UInt32): TCore_Object;
@@ -369,9 +500,7 @@ type
     procedure ProgressC(const OnProgress: TUInt32HashObjectListLoop_C);
     procedure ProgressM(const OnProgress: TUInt32HashObjectListLoop_M);
     procedure ProgressP(const OnProgress: TUInt32HashObjectListLoop_P);
-    //
     function ExistsObject(Obj: TCore_Object): Boolean;
-
     procedure PrintHashReport;
 
     property AutoFreeData: Boolean read FAutoFreeData write FAutoFreeData;
@@ -380,9 +509,16 @@ type
     property u32Val[u32: UInt32]: TCore_Object read Getu32Val write SetValue; default;
     property u32Data[u32: UInt32]: PUInt32HashListObjectStruct read Getu32Data;
   end;
+
 {$ENDREGION 'TUInt32HashObjectList'}
 {$REGION 'TUInt32HashPointerList'}
 
+  {
+    TUInt32HashPointerList is a legacy UInt32-keyed hash table that stores
+    pointer values. Similar to TUInt32HashObjectList but for pointers.
+
+    Obsolete; use TDictionary<UInt32, Pointer> instead.
+  }
   PUInt32HashListPointerStruct = ^TUInt32HashListPointerStruct;
 
   TUInt32HashListPointerStruct = record
@@ -416,9 +552,7 @@ type
     function GetListTable(hash: THash; AutoCreate: Boolean): TCore_List;
     function Getu32Data(u32: UInt32): PUInt32HashListPointerStruct;
     function Getu32Val(u32: UInt32): Pointer;
-
     procedure RebuildIDSeedCounter;
-
     procedure DoAdd(p: PUInt32HashListPointerStruct);
     procedure DoInsertBefore(p, To_: PUInt32HashListPointerStruct);
     procedure DoDelete(p: PUInt32HashListPointerStruct);
@@ -439,7 +573,6 @@ type
 
     property FirstPtr: PUInt32HashListPointerStruct read FFirst write FFirst;
     property LastPtr: PUInt32HashListPointerStruct read FLast write FLast;
-
     function First: Pointer;
     function Last: Pointer;
     function GetNext(u32: UInt32): Pointer;
@@ -448,9 +581,7 @@ type
     procedure ProgressC(const OnProgress: TUInt32HashPointerListLoop_C);
     procedure ProgressM(const OnProgress: TUInt32HashPointerListLoop_M);
     procedure ProgressP(const OnProgress: TUInt32HashPointerListLoop_P);
-    //
     function ExistsPointer(pData: Pointer): Boolean;
-
     procedure PrintHashReport;
 
     property AutoFreeData: Boolean read FAutoFreeData write FAutoFreeData;
@@ -461,9 +592,17 @@ type
     property OnFreePtr: TOnPtr read FOnFreePtr write FOnFreePtr;
     property OnAddPtr: TOnPtr read FOnAddPtr write FOnAddPtr;
   end;
+
 {$ENDREGION 'TUInt32HashPointerList'}
 {$REGION 'TPointerHashNativeUIntList'}
 
+  {
+    TPointerHashNativeUIntList is a legacy pointer-keyed hash table that
+    stores NativeUInt values. It maintains the total sum (FTotal) and
+    the minimum/maximum pointer keys.
+
+    This class is obsolete; use TDictionary<Pointer, NativeUInt> instead.
+  }
   PPointerHashListNativeUIntStruct = ^TPointerHashListNativeUIntStruct;
 
   TPointerHashListNativeUIntStruct = record
@@ -498,9 +637,7 @@ type
     function GetListTable(hash: THash; AutoCreate: Boolean): TCore_List;
     function GetNPtrData(NPtr: Pointer): PPointerHashListNativeUIntStruct;
     function GetNPtrVal(NPtr: Pointer): NativeUInt;
-
     procedure RebuildIDSeedCounter;
-
     procedure DoAdd(p: PPointerHashListNativeUIntStruct);
     procedure DoInsertBefore(p, To_: PPointerHashListNativeUIntStruct);
     procedure DoDelete(p: PPointerHashListNativeUIntStruct);
@@ -520,18 +657,17 @@ type
 
     property FirstPtr: PPointerHashListNativeUIntStruct read FFirst write FFirst;
     property LastPtr: PPointerHashListNativeUIntStruct read FLast write FLast;
-
     function First: NativeUInt;
     function Last: NativeUInt;
     function GetNext(NPtr: Pointer): NativeUInt;
     function GetPrev(NPtr: Pointer): NativeUInt;
     function ListBuffer: PListBuffer;
+
     procedure ProgressC(const OnProgress: TPointerHashNativeUIntListLoop_C);
     procedure ProgressM(const OnProgress: TPointerHashNativeUIntListLoop_M);
     procedure ProgressP(const OnProgress: TPointerHashNativeUIntListLoop_P);
-    //
-    function ExistsNaviveUInt(Obj: NativeUInt): Boolean;
 
+    function ExistsNaviveUInt(Obj: NativeUInt): Boolean;
     procedure PrintHashReport;
 
     property Total: UInt64 read FTotal;
@@ -542,9 +678,18 @@ type
     property NPtrVal[NPtr: Pointer]: NativeUInt read GetNPtrVal write SetValue; default;
     property NPtrData[NPtr: Pointer]: PPointerHashListNativeUIntStruct read GetNPtrData;
   end;
+
 {$ENDREGION 'TPointerHashNativeUIntList'}
 {$REGION 'THashObjectList'}
 
+  {
+    THashObjectList is a legacy wrapper around THashList that stores
+    TCore_Object values. It adds automatic object lifetime management
+    (AutoFreeObject) and per-key change notifications.
+
+    Obsolete; use TDictionary<string, TObject> and manage object lifecycles
+    explicitly, or use TObjectDictionary<string, TObject>.
+  }
   THashObjectChangeEvent = procedure(Sender: THashObjectList; Name: SystemString; OLD_, New_: TCore_Object) of object;
 
   THashObjectListData = record
@@ -569,21 +714,15 @@ type
     FIncremental: NativeInt;
 
     function GetCount: NativeInt;
-
     function GetIgnoreCase: Boolean;
     procedure SetIgnoreCase(const Value: Boolean);
-
     function GetKeyValue(const Name: SystemString): TCore_Object;
     procedure SetKeyValue(const Name: SystemString; const Value: TCore_Object);
-
     function GetOnChange(const Name: SystemString): THashObjectChangeEvent;
     procedure SetOnChange(const Name: SystemString; const Value_: THashObjectChangeEvent);
-
     function GetAccessOptimization: Boolean;
     procedure SetAccessOptimization(const Value: Boolean);
-
     procedure DefaultDataFreeProc(p: Pointer);
-  protected
   public
     constructor Create(AutoFreeData_: Boolean);
     constructor CustomCreate(AutoFreeData_: Boolean; HashPoolSize_: Integer);
@@ -594,7 +733,7 @@ type
     procedure ProgressC(const OnProgress: THashObjectListLoop_C);
     procedure ProgressM(const OnProgress: THashObjectListLoop_M);
     procedure ProgressP(const OnProgress: THashObjectListLoop_P);
-    //
+
     procedure Clear;
     procedure GetNameList(OutputList: TCore_Strings); overload;
     procedure GetNameList(OutputList: TListString); overload;
@@ -619,15 +758,23 @@ type
     property IgnoreCase: Boolean read GetIgnoreCase write SetIgnoreCase;
     property AutoFreeObject: Boolean read FAutoFreeObject write FAutoFreeObject;
     property Count: NativeInt read GetCount;
-
     property KeyValue[const Name: SystemString]: TCore_Object read GetKeyValue write SetKeyValue; default;
     property NameValue[const Name: SystemString]: TCore_Object read GetKeyValue write SetKeyValue;
     property OnChange[const Name: SystemString]: THashObjectChangeEvent read GetOnChange write SetOnChange;
     property HashList: THashList read FHashList;
   end;
+
 {$ENDREGION 'THashObjectList'}
 {$REGION 'THashStringList'}
 
+  {
+    THashStringList is a legacy string-keyed string-valued map. It provides
+    convenience features like default values, macro expansion, batch replacement,
+    and stream/file I/O in a simple key=value text format.
+
+    Obsolete; use TDictionary<string, string> or TStringList with
+    Name/Value pairs for new code.
+  }
   THashStringChangeEvent = procedure(Sender: THashStringList; Name_, OLD_, New_: SystemString) of object;
 
   THashStringListData = record
@@ -652,44 +799,38 @@ type
     FOnValueChangeNotify: THashStringChangeEvent;
 
     function GetCount: NativeInt;
-
     function GetIgnoreCase: Boolean;
     procedure SetIgnoreCase(const Value: Boolean);
-
     function GetKeyValue(const Name: SystemString): SystemString;
     procedure SetKeyValue(const Name: SystemString; const Value: SystemString);
-
     function GetOnChange(const Name: SystemString): THashStringChangeEvent;
     procedure SetOnChange(const Name: SystemString; const Value_: THashStringChangeEvent);
-
     function GetAccessOptimization: Boolean;
     procedure SetAccessOptimization(const Value: Boolean);
-
     procedure DefaultDataFreeProc(p: Pointer);
-  protected
   public
     constructor Create;
     constructor CustomCreate(HashPoolSize_: Integer);
     destructor Destroy; override;
-    //
+
     procedure Assign(sour: THashStringList);
     procedure MergeTo(dest: THashStringList);
-    //
+
+    function Trim_Value_Space_And_Semicolon_Comment: THashStringList;
+
     procedure ProgressC(const OnProgress: THashStringListLoop_C);
     procedure ProgressM(const OnProgress: THashStringListLoop_M);
     procedure ProgressP(const OnProgress: THashStringListLoop_P);
-    //
+
     function FirstName: SystemString;
     function LastName: SystemString;
     function FirstData: PHashStringListData;
     function LastData: PHashStringListData;
-    //
+
     procedure Clear;
-    //
     procedure GetNameList(OutputList: TCore_Strings); overload;
     procedure GetNameList(OutputList: TListString); overload;
     procedure GetNameList(OutputList: TListPascalString); overload;
-    //
     procedure Delete(const Name: SystemString);
     function Add(const Name: SystemString; V: SystemString): SystemString;
     function FastAdd(const Name: SystemString; V: SystemString): SystemString;
@@ -710,6 +851,8 @@ type
     procedure SetDefaultText_U32(const Name: SystemString; const Value: Cardinal);
     function GetDefaultText_I64(const Name: SystemString; const Value: Int64): Int64;
     procedure SetDefaultText_I64(const Name: SystemString; const Value: Int64);
+    function GetDefaultText_I128(const Name: SystemString; const Value: Int128): Int128;
+    procedure SetDefaultText_I128(const Name: SystemString; const Value: Int128);
     function GetDefaultText_Float(const Name: SystemString; const Value: Double): Double;
     procedure SetDefaultText_Float(const Name: SystemString; const Value: Double);
     function GetDefaultText_Bool(const Name: SystemString; const Value: Boolean): Boolean;
@@ -728,7 +871,6 @@ type
 
     property KeyValue[const Name: SystemString]: SystemString read GetKeyValue write SetKeyValue; default;
     property NameValue[const Name: SystemString]: SystemString read GetKeyValue write SetKeyValue;
-
     property OnChange[const Name: SystemString]: THashStringChangeEvent read GetOnChange write SetOnChange;
     property OnValueChangeNotify: THashStringChangeEvent read FOnValueChangeNotify write FOnValueChangeNotify;
     property HashList: THashList read FHashList;
@@ -749,37 +891,39 @@ type
   THashStringTextStream = class(TCore_Object_Intermediate)
   private
     FStringList: THashStringList;
-
     function GetKeyValue(Name_: SystemString): SystemString;
     procedure SetKeyValue(Name_: SystemString; const Value: SystemString);
   public
     constructor Create(_VList: THashStringList);
     destructor Destroy; override;
     procedure Clear;
-
     class function VToStr(const V: SystemString): SystemString;
     class function StrToV(const S: SystemString): SystemString;
-
     procedure DataImport(TextList: TListPascalString); overload;
     procedure DataImport(TextList: TCore_Strings); overload;
     procedure DataExport(TextList: TListPascalString); overload;
     procedure DataExport(TextList: TCore_Strings); overload;
-
     procedure LoadFromStream(stream: TCore_Stream);
     procedure SaveToStream(stream: TCore_Stream);
     procedure LoadFromFile(FileName: SystemString);
     procedure SaveToFile(FileName: SystemString);
-
     procedure LoadFromText(Text_: SystemString);
     procedure SaveToText(var Text_: SystemString);
     function Text: SystemString;
-
     property StringList: THashStringList read FStringList write FStringList;
   end;
 
   PHashStringList = ^THashStringList;
+
 {$ENDREGION 'THashStringList'}
 {$REGION 'THashVariantList'}
+  {
+    THashVariantList is a legacy string-keyed map that stores Variant values.
+    It provides typed shortcuts (i64, i32, F, S) and supports automatic
+    default value insertion, increment/decrement, and min/max tracking.
+
+    Obsolete; use TDictionary<string, Variant> for new code.
+  }
   THashVariantChangeEvent = procedure(Sender: THashVariantList; Name_: SystemString; OLD_, New_: Variant) of object;
 
   THashVariantListData = record
@@ -804,21 +948,15 @@ type
     FOnValueChangeNotify: THashVariantChangeEvent;
 
     function GetCount: NativeInt;
-
     function GetIgnoreCase: Boolean;
     procedure SetIgnoreCase(const Value: Boolean);
-
     function GetKeyValue(const Name: SystemString): Variant;
     procedure SetKeyValue(const Name: SystemString; const Value: Variant);
-
     function GetOnChange(const Name: SystemString): THashVariantChangeEvent;
     procedure SetOnChange(const Name: SystemString; const Value_: THashVariantChangeEvent);
-
     function GetAccessOptimization: Boolean;
     procedure SetAccessOptimization(const Value: Boolean);
-
     procedure DefaultDataFreeProc(p: Pointer);
-
     function GetI64(const Name: SystemString): Int64;
     procedure SetI64(const Name: SystemString; const Value: Int64);
     function GetI32(const Name: SystemString): Integer;
@@ -827,29 +965,26 @@ type
     procedure SetF(const Name: SystemString; const Value: Double);
     function GetS(const Name: SystemString): SystemString;
     procedure SetS(const Name, Value: SystemString);
-  protected
   public
     constructor Create;
     constructor CustomCreate(HashPoolSize_: Integer);
     destructor Destroy; override;
-    //
+
     procedure Assign(sour: THashVariantList);
-    //
+
     procedure ProgressC(const OnProgress: THashVariantListLoop_C);
     procedure ProgressM(const OnProgress: THashVariantListLoop_M);
     procedure ProgressP(const OnProgress: THashVariantListLoop_P);
-    //
+
     function FirstName: SystemString;
     function LastName: SystemString;
     function FirstData: PHashVariantListData;
     function LastData: PHashVariantListData;
-    //
+
     procedure Clear;
-    //
     procedure GetNameList(OutputList: TCore_Strings); overload;
     procedure GetNameList(OutputList: TListString); overload;
     procedure GetNameList(OutputList: TListPascalString); overload;
-    //
     procedure Delete(const Name: SystemString);
     function Add(const Name: SystemString; V: Variant): Variant;
     function FastAdd(const Name: SystemString; V: Variant): Variant;
@@ -860,19 +995,14 @@ type
     function GetType(const Name: SystemString): Word;
     function IncValue(const Name: SystemString; V: Variant): Variant; overload;
     procedure IncValue(const vl: THashVariantList); overload;
-
     function SetMax(const Name: SystemString; V: Variant): Variant; overload;
     procedure SetMax(const vl: THashVariantList); overload;
-
     function SetMin(const Name: SystemString; V: Variant): Variant; overload;
     procedure SetMin(const vl: THashVariantList); overload;
-
     function GetDefaultValue(const Name: SystemString; Value_: Variant): Variant;
     procedure SetDefaultValue(const Name: SystemString; Value_: Variant);
-
     function GetDefaultValue_Str(const Name: SystemString; Value_: SystemString): SystemString;
     procedure SetDefaultValue_Str(const Name: SystemString; Value_: SystemString);
-
     function ProcessMacro(const Text_, Before__, After__: SystemString; var Output_: SystemString): Boolean;
     function Replace(const Text_: SystemString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer): SystemString;
 
@@ -888,7 +1018,6 @@ type
 
     property KeyValue[const Name: SystemString]: Variant read GetKeyValue write SetKeyValue; default;
     property NameValue[const Name: SystemString]: Variant read GetKeyValue write SetKeyValue;
-
     property OnChange[const Name: SystemString]: THashVariantChangeEvent read GetOnChange write SetOnChange;
     property OnValueChangeNotify: THashVariantChangeEvent read FOnValueChangeNotify write FOnValueChangeNotify;
 
@@ -910,41 +1039,42 @@ type
   THashVariantTextStream = class(TCore_Object_Intermediate)
   private
     FVariantList: THashVariantList;
-
     function GetKeyValue(Name_: SystemString): Variant;
     procedure SetKeyValue(Name_: SystemString; const Value: Variant);
   public
     constructor Create(_VList: THashVariantList);
     destructor Destroy; override;
     procedure Clear;
-
     class function VToStr(const V: Variant): SystemString;
     class function StrToV(const S: SystemString): Variant;
-
     procedure DataImport(TextList: TListPascalString); overload;
     procedure DataImport(TextList: TCore_Strings); overload;
     procedure DataExport(TextList: TListPascalString); overload;
     procedure DataExport(TextList: TCore_Strings); overload;
-
     procedure LoadFromStream(stream: TCore_Stream);
     procedure SaveToStream(stream: TCore_Stream);
     procedure LoadFromFile(FileName: SystemString);
     procedure SaveToFile(FileName: SystemString);
-
     procedure LoadFromText(Text_: SystemString);
-    procedure SaveToText(var Text_: SystemString); overload;
+    procedure SaveToText(var Text_: SystemString);
     function Text: SystemString;
-
     function GetValue(Name_: SystemString; V: Variant): Variant;
-
     property NameValue[Name_: SystemString]: Variant read GetKeyValue write SetKeyValue; default;
     property VariantList: THashVariantList read FVariantList write FVariantList;
   end;
 
   PHashVariantList = ^THashVariantList;
+
 {$ENDREGION 'THashVariantList'}
 {$REGION 'TListString'}
 
+  {
+    TListString is a legacy string list that stores SystemString values with
+    optional object association. It provides basic list operations and
+    stream/file I/O.
+
+    Obsolete; use TList<string> or TStringList instead.
+  }
   TListStringData = record
     Data: SystemString;
     Obj: TCore_Object;
@@ -959,7 +1089,6 @@ type
   protected
     function GetItems(idx: Integer): SystemString;
     procedure SetItems(idx: Integer; Value: SystemString);
-
     function GetObjects(idx: Integer): TCore_Object;
     procedure SetObjects(idx: Integer; Value: TCore_Object);
   public
@@ -984,9 +1113,17 @@ type
     property Items[idx: Integer]: SystemString read GetItems write SetItems; default;
     property Objects[idx: Integer]: TCore_Object read GetObjects write SetObjects;
   end;
+
 {$ENDREGION 'TListString'}
 {$REGION 'TListPascalString'}
 
+  {
+    TListPascalString is a legacy list that stores TPascalString values with
+    optional object association. It supports sorting with custom comparators
+    (C/M/P styles) and hash-based existence checking.
+
+    Obsolete; use TList<TPascalString> or TList<string> instead.
+  }
   TListPascalStringData = record
     Data: TPascalString;
     Obj: TCore_Object;
@@ -1034,6 +1171,7 @@ type
     procedure Clear;
     function Count: Integer;
     function ExistsValue(Value: TPascalString): Integer;
+    function IndexOf(Value: TPascalString): Integer;
     procedure Exchange(const idx1, idx2: Integer);
     function ReplaceSum(Pattern: TPascalString; OnlyWord, IgnoreCase: Boolean; bPos, ePos: Integer): Integer;
     procedure Sort();
@@ -1058,20 +1196,28 @@ type
     procedure SaveToFile(fn: SystemString);
 
     property AsText: SystemString read GetText write SetText;
+    property Text: SystemString read GetText write SetText;
 
     property Items[idx: Integer]: TPascalString read GetItems write SetItems; default;
     property Items_PPascalString[idx: Integer]: PPascalString read GetItems_PPascalString;
     property Objects[idx: Integer]: TCore_Object read GetObjects write SetObjects;
-
     property List: TListPascalStringData_List read FList;
   end;
+
 {$ENDREGION 'TListPascalString'}
 {$REGION 'TBackcall_Pool'}
 
+  {
+    TBackcall_Pool is a legacy callback management container that stores
+    multiple C/M/P style callbacks associated with owner objects.
+    It provides registration, unregistration, and batch execution.
+
+    Obsolete; use TNotifyEvent, TMulticastEvent, or other modern event
+    dispatch mechanisms.
+  }
   TBackcall_Pool = class;
   TOn_Backcall_C = procedure(Sender: TBackcall_Pool; TriggerObject: TCore_Object; Param1, Param2, Param3: Variant);
   TOn_Backcall_M = procedure(Sender: TBackcall_Pool; TriggerObject: TCore_Object; Param1, Param2, Param3: Variant) of object;
-
 {$IFDEF FPC}
   TOn_Backcall_P = procedure(Sender: TBackcall_Pool; TriggerObject: TCore_Object; Param1, Param2, Param3: Variant) is nested;
 {$ELSE FPC}
@@ -1098,7 +1244,6 @@ type
 
     function GetVariantList: THashVariantList;
     function GetObjectList: THashObjectList;
-  protected
   public
     constructor Create;
     destructor Destroy; override;
@@ -1107,18 +1252,22 @@ type
     procedure RegisterBackcallM(Obj_: TCore_Object; On_M_: TOn_Backcall_M);
     procedure RegisterBackcallP(Obj_: TCore_Object; On_P_: TOn_Backcall_P);
     procedure UnRegisterBackcall(Obj_: TCore_Object);
-
     procedure Clear;
-
     procedure ExecuteBackcall(TriggerObject: TCore_Object; Param1, Param2, Param3: Variant);
 
     property VariantList: THashVariantList read GetVariantList;
     property ObjectList: THashObjectList read GetObjectList;
     property Owner: TCore_Object read FOwner write FOwner;
   end;
+
 {$ENDREGION 'TBackcall_Pool'}
 {$REGION 'Generics decl'}
 
+  {
+    TStringBigList is a legacy generic-free big list for SystemString.
+    It is essentially a TBigList<SystemString> without generics.
+    Obsolete; use TBigList<SystemString> directly.
+  }
   TStringBigList_Decl = TZR_BL<SystemString>;
 
   TStringBigList = class(TStringBigList_Decl)
@@ -1126,6 +1275,10 @@ type
     procedure DoFree(var Data: SystemString); override;
   end;
 
+  {
+    TPascalStringBigList is a legacy generic-free big list for TPascalString.
+    Obsolete; use TBigList<TPascalString> directly.
+  }
   TPascalStringBigList_Decl = TZR_BL<TPascalString>;
 
   TPascalStringBigList = class(TPascalStringBigList_Decl)
@@ -1133,6 +1286,7 @@ type
     procedure DoFree(var Data: TPascalString); override;
   end;
 
+  { Generic list type aliases (these are actually modern, but retained for compatibility) }
   TUInt8List = TGenericsList<Byte>;
   TByteList = TUInt8List;
   TInt8List = TGenericsList<ShortInt>;
@@ -1147,16 +1301,20 @@ type
   TFloatList = TGenericsList<Single>;
   TDoubleList = TGenericsList<Double>;
   TVariantList = TGenericsList<Variant>;
-{$ENDREGION 'Generics decl'}
 
+{$ENDREGION 'Generics decl'}
+  {
+    Hash utility functions for computing hash values from various key types.
+    They are used internally by the legacy containers.
+  }
 function HashMod(const h: THash; const m: Integer): Integer; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
-// fast hash support
 function MakeHashS(const S: SystemString): THash; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
 function MakeHashPas(const S: PPascalString): THash; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
 function MakeHashI64(const i64: Int64): THash; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
 function MakeHashU32(const c32: Cardinal): THash; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
 function MakeHashP(const p: Pointer): THash; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
 
+{ Debug helpers to print list contents to the status console }
 procedure DoStatusL(const V: TListPascalString); overload;
 procedure DoStatusL(const V: TListString); overload;
 
@@ -1483,6 +1641,25 @@ begin
       while i < FCount do
         begin
           dest.Add(p^.OriginName, p^.Data, True);
+          inc(i);
+          p := p^.Next;
+        end;
+    end;
+end;
+
+procedure THashList.Assign(Source: THashList);
+var
+  i: Integer;
+  p: PHashListData;
+begin
+  Clear;
+  if Source.FCount > 0 then
+    begin
+      i := 0;
+      p := Source.FFirst;
+      while i < Source.FCount do
+        begin
+          Add(p^.OriginName, p^.Data, False);
           inc(i);
           p := p^.Next;
         end;
@@ -6221,6 +6398,29 @@ begin
     end;
 end;
 
+function THashStringList.Trim_Value_Space_And_Semicolon_Comment: THashStringList;
+var
+  i: Integer;
+  p: PHashListData;
+  V: U_String;
+begin
+  if HashList.Count > 0 then
+    begin
+      i := 0;
+      p := HashList.FirstPtr;
+      while i < HashList.Count do
+        begin
+          V := PHashStringListData(p^.Data)^.V;
+          if V.Exists(';') then
+              V := umlGetFirstStr(V, ';');
+          PHashStringListData(p^.Data)^.V := V.TrimChar(#32#9#13#10);
+          inc(i);
+          p := p^.Next;
+        end;
+    end;
+  Result := Self;
+end;
+
 procedure THashStringList.ProgressC(const OnProgress: THashStringListLoop_C);
 var
   i: Integer;
@@ -6599,6 +6799,16 @@ begin
   SetDefaultValue(Name, umlIntToStr(Value));
 end;
 
+function THashStringList.GetDefaultText_I128(const Name: SystemString; const Value: Int128): Int128;
+begin
+  Result := umlStrToInt128(GetDefaultValue(Name, umlIntToStr(Value)), Value);
+end;
+
+procedure THashStringList.SetDefaultText_I128(const Name: SystemString; const Value: Int128);
+begin
+  SetDefaultValue(Name, umlIntToStr(Value));
+end;
+
 function THashStringList.GetDefaultText_Float(const Name: SystemString; const Value: Double): Double;
 begin
   Result := umlStrToFloat(GetDefaultValue(Name, umlFloatToStr(Value)), Value);
@@ -6875,7 +7085,7 @@ begin
         'express(*)', 'express[*]', 'express<*>', 'express"*"', 'exp'#39'*'#39
         ], n) then
       begin
-        body := umlDeleteFirstStr_Discontinuity(n, '([<"'#39);
+        body := umlDeleteFirstStr___(n, '([<"'#39);
         body.DeleteLast;
         V := EvaluateExpressionValue(False, body);
         if VarIsNull(V) then
@@ -6886,7 +7096,7 @@ begin
     else if n.ComparePos(1, 'e') and umlMultipleMatch(['e(*)', 'e[*]', 'e<*>', 'e"*"', 'e'#39'*'#39], n) then
       begin
         body := n;
-        body := umlDeleteFirstStr_Discontinuity(n, '([<"'#39);
+        body := umlDeleteFirstStr___(n, '([<"'#39);
         body.DeleteLast;
         V := EvaluateExpressionValue(False, body);
         if VarIsNull(V) then
@@ -6918,10 +7128,10 @@ begin
 
         if ((n.Exists(':')) or (n.Exists('='))) and (not CharIn(n.First, [':', '='])) then
           begin
-            TextName := umlGetFirstStr_Discontinuity(n, ':=');
+            TextName := umlGetFirstStr___(n, ':=');
             if TextName.L > 0 then
               begin
-                TextValue := umlDeleteFirstStr_Discontinuity(n, ':=');
+                TextValue := umlDeleteFirstStr___(n, ':=');
                 FStringList[TextName.Text] := StrToV(TextValue.Text);
               end
             else
@@ -6949,6 +7159,8 @@ var
   i: Integer;
   vl: TCore_List;
   TextValue: SystemString;
+  line_: TPascalString;
+  value_: TPascalString;
 begin
   if FStringList = nil then
       Exit;
@@ -6959,10 +7171,15 @@ begin
       begin
         TextValue := VToStr(PHashStringListData(PHashListData(vl[i])^.Data)^.V);
 
+        // Byte exact concatenation; see THashVariantTextStream.DataExport.
+        line_ := PHashListData(vl[i])^.OriginName;
         if TextValue <> '' then
-            TextList.Add((PHashListData(vl[i])^.OriginName + '=' + TextValue))
-        else
-            TextList.Add(PHashListData(vl[i])^.OriginName);
+          begin
+            line_.Append('=');
+            value_ := TextValue;
+            line_.Append(value_);
+          end;
+        TextList.Add(line_);
       end;
   DisposeObject(vl);
 end;
@@ -7974,7 +8191,7 @@ begin
           Result := BoolToStr(V, True);
         end;
       else
-        Result := VarToStr(V);
+          Result := VarToStr(V);
     end;
   except
     try
@@ -8005,7 +8222,7 @@ begin
         'express(*)', 'express[*]', 'express<*>', 'express"*"', 'exp'#39'*'#39
         ], n) then
       begin
-        body := umlDeleteFirstStr_Discontinuity(n, '([<"'#39);
+        body := umlDeleteFirstStr___(n, '([<"'#39);
         body.DeleteLast;
         V := EvaluateExpressionValue(False, body);
         if VarIsNull(V) then
@@ -8016,7 +8233,7 @@ begin
     else if n.ComparePos(1, 'e') and umlMultipleMatch(['e(*)', 'e[*]', 'e<*>', 'e"*"', 'e'#39'*'#39], n) then
       begin
         body := n;
-        body := umlDeleteFirstStr_Discontinuity(n, '([<"'#39);
+        body := umlDeleteFirstStr___(n, '([<"'#39);
         body.DeleteLast;
         V := EvaluateExpressionValue(False, body);
         if VarIsNull(V) then
@@ -8066,10 +8283,10 @@ begin
 
         if ((n.Exists(':')) or (n.Exists('='))) and (not CharIn(n.First, [':', '='])) then
           begin
-            TextName := umlGetFirstStr_Discontinuity(n, ':=');
+            TextName := umlGetFirstStr___(n, ':=');
             if TextName.L > 0 then
               begin
-                TextValue := umlDeleteFirstStr_Discontinuity(n, ':=');
+                TextValue := umlDeleteFirstStr___(n, ':=');
                 FVariantList[TextName.Text] := StrToV(TextValue.Text);
               end
             else
@@ -8097,6 +8314,8 @@ var
   i: Integer;
   vl: TCore_List;
   TextValue: SystemString;
+  line_: TPascalString;
+  value_: TPascalString;
 begin
   if FVariantList = nil then
       Exit;
@@ -8107,10 +8326,17 @@ begin
       begin
         TextValue := VToStr(PHashVariantListData(PHashListData(vl[i])^.Data)^.V);
 
+        // Concatenate bytes, never native strings: a UTF-8 tagged key added
+        // to a source literal is re-encoded to the system code page (CP936),
+        // which corrupts every non ASCII section/key name written to disk.
+        line_ := PHashListData(vl[i])^.OriginName;
         if TextValue <> '' then
-            TextList.Add((PHashListData(vl[i])^.OriginName + '=' + TextValue))
-        else
-            TextList.Add(PHashListData(vl[i])^.OriginName);
+          begin
+            line_.Append('=');
+            value_ := TextValue;
+            line_.Append(value_);
+          end;
+        TextList.Add(line_);
       end;
   DisposeObject(vl);
 end;
@@ -8385,16 +8611,22 @@ begin
 end;
 
 procedure TListString.SaveToStream(stream: TCore_Stream);
+const
+  CRLF_: array [0..1] of Byte = (13, 10);
 var
   i: Integer;
   n: TPascalString;
   b: TBytes;
 begin
+  // Same rule as TListPascalString.SaveToStream: copy the bytes, never build a
+  // SystemString concatenation with the CRLF literal, which re-encodes text.
   for i := 0 to FList.Count - 1 do
     begin
-      n.Text := PListStringData(FList[i])^.Data + #13#10;
+      n := PListStringData(FList[i])^.Data;
       b := n.Bytes;
-      stream.write(b[0], Length(b));
+      if Length(b) > 0 then
+          stream.write(b[0], Length(b));
+      stream.write(CRLF_[0], 2);
       n := '';
     end;
 end;
@@ -8424,16 +8656,52 @@ begin
 end;
 
 function TListPascalString.GetText: SystemString;
+{ * Joins all items with CR/LF.
+  * The previous implementation appended one item at a time, so every append
+  * copied the complete accumulated string and made this method quadratic in
+  * the total text size. Large VCL/RTL units (for example Vcl.Forms.pas)
+  * therefore spent seconds inside this getter. The buffer is now sized once
+  * and each line is copied directly into its final position. }
 var
-  i: Integer;
+  i, total, p, len: Integer;
+  ps: TPascalString;
 begin
-  Result := '';
+  total := 0;
   if Count > 0 then
     begin
-      Result := Items[0];
-      for i := 1 to Count - 1 do
-          Result := Result + #13#10 + Items[i];
+      for i := 0 to Count - 1 do
+          Inc(total, Items[i].Len);
+      Inc(total, 2 * (Count - 1));
     end;
+
+  if total <= 0 then
+      Exit('');
+
+  SetLength(Result, total);
+  p := 1;
+  for i := 0 to Count - 1 do
+    begin
+      ps := Items[i];
+      len := ps.Len;
+      if len > 0 then
+        begin
+          Move(ps.buff[0], Result[p], len * SizeOf(SystemChar));
+          Inc(p, len);
+        end;
+      if i < Count - 1 then
+        begin
+          Result[p] := #13;
+          Result[p + 1] := #10;
+          Inc(p, 2);
+        end;
+    end;
+{$IFDEF FPC}
+  // The result holds the raw item bytes, which are UTF-8 in this library.
+  // A freshly created AnsiString is tagged with DefaultSystemCodePage (CP936
+  // here), so any later comparison or conversion would decode it wrongly and
+  // turn "科技" into "??".  Declare the tag, do not convert.
+  SetCodePage(RawByteString(Result), CP_UTF8, False);
+{$ENDIF FPC}
 end;
 
 procedure TListPascalString.SetText(const Value: SystemString);
@@ -8537,7 +8805,11 @@ var
   p: PListPascalStringData;
 begin
   new(p);
-  p^.Data.Text := Value.Text;
+  // Route through the U -> P conversion operator so the stored item keeps the
+  // UTF-8 bytes.  "p^.Data.Text := Value.Text" flattened a wide string into the
+  // byte container with DefaultSystemCodePage (CP936 here), which turned every
+  // word produced by BigWord / WordPart into GBK and broke every later lookup.
+  p^.Data := TPascalString(Value);
   p^.Obj := nil;
   p^.hash := MakeHashPas(@p^.Data);
   Result := FList.Add(p);
@@ -8570,7 +8842,8 @@ var
   p: PListPascalStringData;
 begin
   new(p);
-  p^.Data.Text := Value.Text;
+  // Same reason as the single argument overload above: keep the UTF-8 bytes.
+  p^.Data := TPascalString(Value);
   p^.Obj := Obj;
   p^.hash := MakeHashPas(@p^.Data);
   Result := FList.Add(p);
@@ -8642,6 +8915,11 @@ begin
         Result := i;
         Break;
       end;
+end;
+
+function TListPascalString.IndexOf(Value: TPascalString): Integer;
+begin
+  Result := ExistsValue(Value);
 end;
 
 procedure TListPascalString.Exchange(const idx1, idx2: Integer);
@@ -8856,8 +9134,10 @@ var
   i: Integer;
 begin
   dest.Clear;
+  dest.BeginUpdate;
   for i := 0 to Count - 1 do
       dest.AddObject(Items[i], Objects[i]);
+  dest.EndUpdate;
 end;
 
 procedure TListPascalString.AssignTo(dest: TListPascalString);
@@ -8903,10 +9183,25 @@ procedure TListPascalString.LoadFromStream(stream: TCore_Stream);
 var
   bp: Int64;
   R: TStreamReader;
+{$IFDEF FPC}
+  bom: array [0 .. 2] of Byte;
+{$ENDIF FPC}
 begin
   Clear;
   bp := stream.Position;
 {$IFDEF FPC}
+  // FPC's streamex.TStreamReader is a pure byte reader: it has no encoding
+  // parameter and, unlike Delphi's TStreamReader(.., TEncoding.UTF8), it does
+  // NOT consume a UTF-8 BOM.  Every dictionary file in this library starts
+  // with EF BB BF, so the BOM must be skipped here; otherwise the first line
+  // keeps U+FEFF and every "first character" consumer (Z.FastGBK and all
+  // dictionary loaders) silently loses one entry.
+  if stream.Size - bp >= 3 then
+    begin
+      stream.Read(bom, 3);
+      if not ((bom[0] = $EF) and (bom[1] = $BB) and (bom[2] = $BF)) then
+          stream.Position := bp;
+    end;
   R := TStreamReader.Create(stream);
   while not R.Eof do
       Add(R.ReadLine);
@@ -8928,17 +9223,22 @@ begin
 end;
 
 procedure TListPascalString.SaveToStream(stream: TCore_Stream);
+const
+  CRLF_: array [0..1] of Byte = (13, 10);
 var
   i: Integer;
-  n: TPascalString;
   b: TBytes;
 begin
+  // Write the raw bytes of every entry followed by CRLF.  Building
+  // "Data.Text + #13#10" would concatenate a SystemString with a literal that
+  // carries the system code page, which silently re-encodes non-ASCII text
+  // (CP936 under a Chinese Windows) and corrupts the file.
   for i := 0 to FList.Count - 1 do
     begin
-      n := FList[i]^.Data.Text + #13#10;
-      b := n.Bytes;
-      stream.write(b[0], Length(b));
-      n := '';
+      b := FList[i]^.Data.Bytes;
+      if Length(b) > 0 then
+          stream.write(b[0], Length(b));
+      stream.write(CRLF_[0], 2);
     end;
 end;
 

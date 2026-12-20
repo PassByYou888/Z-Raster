@@ -175,8 +175,11 @@ begin
 
   // We must also transpose quantization tables, since some software writes
   // non-axisymmetric quant tables
-  for i := 0 to Info.FQuantizationTables.Count - 1 do
-      Info.FQuantizationTables[i].Transpose;
+  if Info.FQuantizationTables.Num > 0 then
+    with Info.FQuantizationTables.Repeat_ do
+      repeat
+        Queue^.Data.Transpose;
+      until not Next;
 end;
 
 procedure TLosslessOperation.MapFlipHorz;

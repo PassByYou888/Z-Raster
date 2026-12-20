@@ -1,5 +1,21 @@
 { ****************************************************************************** }
 { * GBK Vector                                                                 * }
+{ *                                                                            * }
+{ * Queries over the section dictionaries built by Z.GBKMediaCenter.             * }
+{ *                                                                            * }
+{ * About the container types: this unit still touches THashTextEngine and      * }
+{ * THashVariantList, and that is deliberate.  A WordPartDict / WillVecDict is  * }
+{ * a section name -> THashVariantList map that comes straight out of a         * }
+{ * serialised *.BuildIn database and is shared with every other reader of that * }
+{ * file.  Those Variant tables are the on disk format, so converting them to   * }
+{ * the typed containers of Z.NLP.Tables would change the storage model for     * }
+{ * every existing project.  What this unit does with them is read:              * }
+{ *   WordPartDict.VariantList[token]   (section table, borrowed)               * }
+{ *   List.VariantList[section]         (borrowed, never freed here)            * }
+{ * Borrowed is the important word: TListPascalString.Clear disposes the node    * }
+{ * and never the Objects[] pointer, so putting these tables into a list with    * }
+{ * Add(text, obj) is safe and must not be "fixed" into an owning container.    * }
+{ * Typed containers belong to the data this unit derives itself; there is none.* }
 { ****************************************************************************** }
 unit ZR.GBKVec;
 
@@ -46,10 +62,13 @@ begin
       while j > 1 do
         begin
           tmp := n.Copy(i, j);
+          // Keep every lookup and insertion in the UTF-8 byte domain: pass the
+          // TUPascalString itself, never .Text (a UnicodeString, which would be
+          // re-encoded with CP936 on the way to SystemString).
           Successed := WordPartDict.Exists(tmp);
           if Successed then
             begin
-              Completed.Add(tmp.Text, WordPartDict.VariantList[tmp.Text]);
+              Completed.Add(tmp, WordPartDict.VariantList[tmp]);
               inc(Result);
               inc(i, j);
               Break;

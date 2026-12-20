@@ -30,5 +30,5 @@
 ## 说明
 
 - 139 条 Pattern 符号规则来自旧 `ZR_Model.OX2`（2024-07-08 模型导出），本轮沿用，使历史公开 API 的符号名保持稳定。
-- 旧 demo 兼容单元（`Z.GBK*`、`Z.NLP.Tables`、`Z.MH*`、`Z.TextTable`、`Z.ZDB.FileIndexPackage_LIB`、`Z.ZDB2.Json`）用于让旧 `Samples/`、`tools/` 的单元名仍可解析；它们不属于光栅/渲染/编解码核心闭包。
+- 旧 demo 兼容单元（`Z.GBK*`、`Z.NLP.Tables`、`Z.MH*`、`Z.TextTable`、`Z.ZDB.FileIndexPackage_LIB`、`Z.ZDB2.Json`）用于让旧 `tools/`（以及已移除的历史 `Samples/` 工程）的单元名仍可解析；它们不属于光栅/渲染/编解码核心闭包。
 - 构建记录中的原始绝对路径允许保留；根 README 与 `llms.txt` 不使用绝对盘符路径。

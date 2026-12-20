@@ -18,3 +18,7 @@ __recovery/
 # Local tool output
 /.scb_manifest
 /include_path.txt
+
+# Removed legacy trees (FFmpeg prebuilt libraries live in GitHub Releases)
+/Samples/
+/FFMPEGBuildeDone/

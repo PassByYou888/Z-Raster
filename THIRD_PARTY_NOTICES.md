@@ -6,7 +6,7 @@
 
 - 本仓库根目录 [`LICENSE`](LICENSE) 为 GNU GPL v3.0 全文，仓库整体按 GPL-3.0 分发。
 - `source/` 由 Z 系母体代码经 CodeBuilder 导出、PascalUnitRewriteTool 改名为 `ZR.*` 命名空间得到，不是全部作者原创：其中包含作者的 Z 基础库、光栅库与渲染引擎，也包含下列第三方组件、移植与参考实现。
-- 本仓库**不包含 FFmpeg 源码或 FFmpeg 二进制**：`ZR.FFMPEG.*` 是作者编写的 FFmpeg 动态库绑定（Pascal 头文件翻译与封装），运行需要目标系统提供匹配的 FFmpeg 动态库。`FFMPEGBuildeDone/` 为历史上传的 FFmpeg 预编译产物。
+- 本仓库**源码树不包含 FFmpeg 源码或 FFmpeg 二进制**：`ZR.FFMPEG.*` 是作者编写的 FFmpeg 动态库绑定（Pascal 头文件翻译与封装），运行需要目标系统提供匹配版本的 FFmpeg 9.0.2 动态库。FFmpeg 9.0.2 预编译动态库作为 GitHub Release 附件分发（见 1.10），不放入 `source/` 或仓库其它目录。
 - H.264/AVC、H.265/HEVC 等标准涉及独立的专利许可体系，**GPL 只涉及版权，不授予专利许可**；商业分发编解码器前请自行评估。
 
 ## 1. 逐项归属与许可
@@ -64,12 +64,20 @@
 - **MD5 / 加密等基础单元**: 母体基础库中的 MD5、Cipher 等实现，其第三方来源（FastMD5、mbed TLS Blowfish、Serpent 参考实现提示等）与 Z 系其他仓库一致；正式商业发布前应核对对应文件头的归属与许可提示。
 - **FastMM5**: 旧仓库 `source` 中的 `FastMM5.pas` 已在本轮导出中移除，不在当前 `source/` 内。
 
+### 1.10 FFmpeg 9.0.2 预编译动态库（GitHub Release 附件，不在源码树）
+
+- **位置**: GitHub Release `v1.0.0` 的附件 `Z-Raster-FFmpeg-9.0.2-prebuilt.zip`（全平台总包）与 `ffmpeg-9.0.2-prebuilt-<platform>.7z`（10 个平台单包：`win64`、`win32`、`winarm64`、`linux64`、`linux-arm64`、`linux-loongarch64`、`freebsd-x64`、`macos-x64`、`macos-arm64`、`android-arm64`），仓库源码树内不分发。
+- **对应绑定**: `ZR.FFMPEG.*`，ABI 主版本 avutil 61 / avcodec 63 / avformat 63 / avfilter 12 / avdevice 63 / swscale 10 / swresample 7（FFmpeg 9.0.2）。
+- **上游**: FFmpeg 9.0.2（<https://ffmpeg.org/>）。`win64` 取自 gyan.dev 官方 `ffmpeg-9.0.2-full_build-shared-win64.7z`（包 SHA-256 `4d2060a8b34a940aa47d785142055bb92a63053781e55f2ace4546edd519a8f5`，完整构建，含 libx264 / libx265）；其余 9 个平台由 FFmpeg n9.0.2 源码以 `--enable-gpl --enable-libx264` 自构建（libx264 静态链接进 libavcodec，不含 libx265 及其它可选外部编解码器）。
+- **许可**: GPL v3（官方 win64 完整构建及自构建平台均为 GPL v3）；每个包内附 `LICENSE.txt`（GPL v3 全文）、`README.md` 与 `SHA256SUMS.txt`。再分发时须保留这些文件及声明。
+- **来源说明**: 取自 `X:\ffmpeg\prebuilt\`（`Z.FFMPEG` 9.0.2 工程的预编译库目录，含 10 个平台、70 个动态库，SHA-256 校验 72/72 通过）。
+
 ## 2. 仍需注意的来源/合规边界
 
 1. **内置默认位图字体资源**：`source/MemoryRaster_DefaultFont.RES`、`MemoryRaster_LargeFont.RES`、`MemoryRasterFont.zFont`、`MemoryRasterLargeFont.zFont` 等为位图字体缓存资源，仓库内未记录原始字体名称与许可；商业发布前应补充原字体许可证明，或改用许可明确的开源字体重新生成替换。
 2. **Serpent / MARS / Twofish 等密码算法实现提示**：母体 `Z.Cipher.imp_*` 部分注释提到参考实现（如 Serpent 官方参考实现），源文件内未单独声明许可；商业发布前应确认或改写。
 3. **H.264 / H.265 / HEVC 专利**：Access Advance、Via LA 等专利池管理相关许可；本仓库不提供专利授权或 FTO 分析。
-4. **FFmpeg 许可**：FFmpeg 以 LGPL/GPL 发布（取决于编译配置）；分发 FFmpeg 动态库时须遵守其许可并保留声明。
+4. **FFmpeg 许可**：FFmpeg 以 LGPL/GPL 发布（取决于编译配置）；分发 FFmpeg 动态库时须遵守其许可并保留声明。本仓库 Releases 附件中的 FFmpeg 9.0.2 预编译库为 GPL v3（含 libx264，win64 还含 libx265），包内附 `LICENSE.txt`；使用或再分发前请阅读包内 `README.md`。
 
 ## 3. 维护规则
 

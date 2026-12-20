@@ -30,5 +30,5 @@ This directory publishes the actual raw inputs used to produce the current `sour
 ## Notes
 
 - The 139 pattern symbol rules come from the old `ZR_Model.OX2` (exported 2024-07-08) and are reused so historical public API symbols keep their names.
-- The legacy demo-compatibility units (`Z.GBK*`, `Z.NLP.Tables`, `Z.MH*`, `Z.TextTable`, `Z.ZDB.FileIndexPackage_LIB`, `Z.ZDB2.Json`) keep unit names resolvable for the old `Samples/` and `tools/`; they are not part of the raster/render/codec core closure.
+- The legacy demo-compatibility units (`Z.GBK*`, `Z.NLP.Tables`, `Z.MH*`, `Z.TextTable`, `Z.ZDB.FileIndexPackage_LIB`, `Z.ZDB2.Json`) keep unit names resolvable for the old `tools/` (and for the removed historical `Samples/` projects); they are not part of the raster/render/codec core closure.
 - Absolute paths are allowed in this build record; the root README and `llms.txt` never use drive-letter paths.

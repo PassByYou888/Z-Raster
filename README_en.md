@@ -30,16 +30,14 @@
 | Rendering engine | `ZR.DrawEngine*`, `ZR.DrawEngine.Chart.*`, `ZR.DrawEngine.UI.*`, `ZR.DrawEngine.Coord3D*`, `ZR.DrawEngine.FMX/VCL/LCL.*` | 2D/3D drawing, charts, UI widgets, platform backends |
 | Video codecs | `ZR.h264.*`, `ZR.h265.*`, `ZR.DrawEngine.H264/H265/Y4M` | H.264 / H.265 codecs and frame-rendering bridge |
 | Containers and playback | `ZR.FFMPEG.*`, `ZR.MiniAudio.*`, `ZR.Sound.Bass.API` | FFmpeg bindings (read/write/play/push/GPU) and the minimal MiniAudio/Bass dependency for the FFmpeg players |
-| Legacy demo compatibility units | `ZR.GBK*`, `ZR.NLP.Tables`, `ZR.MH*`, `ZR.TextTable`, `ZR.ZDB.FileIndexPackage_LIB`, `ZR.ZDB2.Json` | Kept only so old `Samples/` and `tools/` still resolve their unit names; the raster/render core does not depend on them |
+| Legacy demo compatibility units | `ZR.GBK*`, `ZR.NLP.Tables`, `ZR.MH*`, `ZR.TextTable`, `ZR.ZDB.FileIndexPackage_LIB`, `ZR.ZDB2.Json` | Kept only so the old `tools/` and historical sample projects still resolve their unit names; the raster/render core does not depend on them |
 
 ## Repository layout and usage
 
 ```text
 Z-Raster/
 ├── source/                  # all ZR.* units, .inc, .asm/.s/.obj, resources and fonts (658 files)
-├── Samples/                 # legacy sample projects (kept as-is, not rebuilt in this pass)
 ├── tools/                   # legacy helper tools (kept as-is)
-├── FFMPEGBuildeDone/        # prebuilt FFmpeg artifacts (multi-platform)
 ├── source-data/             # reproducible inputs: CodeBuilder config, PRP job and OX2 models, notes
 ├── LICENSE                  # GPL-3.0
 ├── THIRD_PARTY_NOTICES.md   # third-party notices and risk notes
@@ -47,6 +45,17 @@ Z-Raster/
 ├── README.md / README_en.md
 └── clear_with_dcu.bat
 ```
+
+> The legacy `Samples/` and `FFMPEGBuildeDone/` directories have been removed from the repository; prebuilt FFmpeg libraries are now distributed as GitHub Release assets (see below).
+
+### FFmpeg 9.0.2 prebuilt libraries (Release assets)
+
+`ZR.FFMPEG.*` binds **FFmpeg 9.0.2** (ABI majors: avutil 61 / avcodec 63 / avformat 63 / avfilter 12 / avdevice 63 / swscale 10 / swresample 7). The matching prebuilt shared libraries are not stored in the source tree; they are attached to the [v1.0.0 Release](https://github.com/PassByYou888/Z-Raster/releases/tag/v1.0.0):
+
+- `Z-Raster-FFmpeg-9.0.2-prebuilt.zip`: combined package for all 10 targets; after extraction it contains `FFmpeg-9.0.2-prebuilt/<platform>/`, `README.md`, `LICENSE.txt` and `SHA256SUMS.txt`;
+- `ffmpeg-9.0.2-prebuilt-<platform>.7z`: per-platform archives (`win64`, `win32`, `winarm64`, `linux64`, `linux-arm64`, `linux-loongarch64`, `freebsd-x64`, `macos-x64`, `macos-arm64`, `android-arm64`).
+
+Usage: extract and call `Load_ffmpeg('<extracted>/<platform>')`, or copy the seven shared libraries of that platform next to your executable. `win64` is the official gyan.dev full build (with libx264 / libx265); the other nine targets are self-built with `--enable-gpl --enable-libx264` (libx264 linked statically, no libx265). These binaries are distributed under GPL v3; see `README.md` and `SHA256SUMS.txt` inside the package for details and checksums.
 
 ### Minimal integration
 
@@ -90,8 +99,8 @@ The source tree is produced by two reproducible pipelines whose raw inputs are p
 - `source/` currently holds 658 files: 441 `.pas` units, about 356k lines of Pascal; 625 files carry the `ZR.*` namespace with no leftover `Z.*` unit names.
 - Verified: compilation on Windows x64 with Delphi 37.0 and FPC 3.2.2 (scope above).
 - Not verified: Linux / macOS / mobile targets, older Delphi versions (XE series, etc.), FMX/VCL under FPC or LCL under Delphi, and any run-time behaviour (drawing, decoding, playback, FFmpeg dynamic loading).
-- The legacy `Samples/`, `tools/` and `FFMPEGBuildeDone/` trees are historical and kept as-is; they were **not rebuilt in this pass**. Compatibility units preserve most legacy `ZR.*` unit names, but no guarantee is made that every old sample builds unmodified.
-- The FFmpeg bindings require matching FFmpeg shared libraries on the target system; H.264 / H.265 codecs are pure Pascal, with some SIMD paths supplied as in-repo `.asm` / `.s` / `.obj`.
+- The legacy `Samples/` and `FFMPEGBuildeDone/` trees were removed from the repository in this revision, and the FFmpeg 9.0.2 prebuilt shared libraries now live in GitHub Release assets (see above). The legacy `tools/` tree is kept as-is and was **not rebuilt in this pass**.
+- The FFmpeg bindings require matching FFmpeg 9.0.2 shared libraries on the target system (use the prebuilt libraries from the Release assets); H.264 / H.265 codecs are pure Pascal, with some SIMD paths supplied as in-repo `.asm` / `.s` / `.obj`.
 
 ## Related projects: the Z audio/video technology family
 
@@ -109,7 +118,7 @@ Z-Raster is the raster and rendering foundation of the Z audio/video family. Eac
 - The root `LICENSE` is the **GNU General Public License v3.0 (GPL-3.0)**; redistribution or modification must comply with its terms.
 - `ZR.h264.*` and `ZR.h265.*` contain x64 assembly/SIMD implementations and lookup tables, and `ZR.FFMPEG.*` binds FFmpeg dynamically; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for provenance, licensing and compliance notes.
 - **H.264 (AVC) and H.265 (HEVC) are patent-encumbered video coding standards**: commercial distribution of encoders/decoders may require patent-pool licenses in some jurisdictions, and HEVC licensing is particularly complex. GPL-3.0 covers copyright only and grants no patent license; evaluate before commercial use.
-- **FFmpeg** is distributed under LGPL/GPL depending on its build configuration; keep its notices when using or distributing FFmpeg shared libraries.
+- **FFmpeg** is distributed under LGPL/GPL depending on its build configuration; keep its notices when using or distributing FFmpeg shared libraries. The FFmpeg 9.0.2 prebuilt libraries attached to this repository's Release are distributed under GPL v3 and include `LICENSE.txt`.
 - This repository is provided "as is", without warranties of any kind.
 - This section is not legal advice.
 

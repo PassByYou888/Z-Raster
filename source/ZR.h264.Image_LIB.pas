@@ -1,6 +1,7 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Planar YV12 image buffer used by the encoder API.
+  Luma, U and V share one contiguous allocation; plane[] pointers are owned by
+  the object. Width and height must describe 4:2:0 data, and QPARAM_AUTO keeps
+  per-frame QP selection under encoder control. }
 unit ZR.h264.Image_LIB;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -23,7 +24,7 @@ type
   public
     frame_num: int32_t;
     plane: array [0 .. 2] of uint8_p; // pointers to image planes (0 - luma; 1,2 - chroma U/V)
-    stride, stride_c: int32_t; // plane strides
+    stride, stride_c: int32_t;        // plane strides
 
     property QParam: uint8_t read qp write SetQParam;
     property width: int32_t read w;
@@ -96,7 +97,7 @@ end;
 
 procedure ZRToYV12(const sour: TMZR; const dest: TPlanarImage);
 begin
-  ZRToYV12(sour, dest.plane[0], dest.plane[1], dest.plane[2], dest.w, dest.h);
+  ZRToYV12(sour, dest.plane[0], dest.plane[1], dest.plane[2], dest.w, dest.h, dest.stride, dest.stride_c, False, False);
 end;
 
 end.

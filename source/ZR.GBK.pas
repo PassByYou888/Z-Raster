@@ -66,6 +66,7 @@ end;
 function Py_(const s: TUPascalString; const multiPy: Boolean): TUPascalString;
 var
   n1, n2, n3: TUPascalString;
+  n2p: TPascalString;
   i, j: Integer;
   Successed: Boolean;
 begin
@@ -102,7 +103,15 @@ begin
                   if multiPy then
                       Result.Append('(' + n2.ReplaceChar(#32, ',') + ')' + #0)
                   else
-                      Result.Append(umlGetFirstStr(n2.Text, #32).Text + #0);
+                    begin
+                      // Split in the byte domain: n2.Text is a UnicodeString,
+                      // and every step towards SystemString would re-encode
+                      // with CP936 instead of keeping the UTF-8 bytes.  The
+                      // assignment is done through Bytes because Delphi only
+                      // applies conversion operators declared in the target type.
+                      n2p.Bytes := n2.Bytes;
+                      Result.Append(umlGetFirstStr(n2p, #32) + #0);
+                    end;
                 end
               else
                   Result.Append(n2 + #0);

@@ -1,6 +1,27 @@
-{ ****************************************************************************** }
-{ * Serializers Data Frame engine                                              * }
-{ ****************************************************************************** }
+{ ******************************************************************************
+  * Z.DFE - Data Frame Engine
+  *
+  * This unit provides a comprehensive binary serialization framework called
+  * "Data Frame Engine" (DFE). It allows you to store, retrieve, compress,
+  * encrypt, and convert between binary and JSON representations of complex
+  * data structures.
+  *
+  * Core Concepts:
+  *   - Data Frame: A single typed data item (e.g., Integer, String, Array,
+  *     Stream, Variant, etc.). Each frame has a type ID and a payload.
+  *   - TDFE: The main container that holds a list of frames. It provides
+  *     methods to write/read frames, encode/decode to/from binary streams,
+  *     compress, encrypt, and export/import JSON.
+  *   - Serialization Format: A binary stream consisting of a header (version,
+  *     size, compression info, MD5) followed by a sequence of frames.
+  *   - Compression: Supports ZLib, Deflate, BRRC, LZ4, Snappy, and an
+  *     automatic selector based on data size.
+  *   - Encryption: Quantum Cryptography (via Z.Cipher) to protect data.
+  *   - JSON Interop: DFE can be exported to JSON arrays and imported back.
+  *
+  * This engine is deeply integrated with the Z-framework, supporting all
+  * core data types including geometry, OpCode, text engines, and hash lists.
+  ****************************************************************************** }
 unit ZR.DFE;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -8,203 +29,174 @@ unit ZR.DFE;
 
 interface
 
-uses Types,
+uses
+  Types,
   ZR.Core, ZR.UnicodeMixedLib, ZR.PascalStrings, ZR.UPascalStrings,
-  ZR.ListEngine, ZR.MemoryStream, ZR.Cipher,
-  ZR.Status, ZR.Geometry.Low, ZR.TextDataEngine, ZR.Geometry2D, ZR.Geometry3D,
-  ZR.Json, ZR.Number,
 {$IFDEF FPC}
   ZR.FPC.GenericList,
 {$ELSE FPC}
   ZR.Delphi.JsonDataObjects,
 {$ENDIF FPC}
-  ZR.Compress;
+  ZR.ListEngine,
+  ZR.MemoryStream, ZR.Cipher,
+  ZR.Status, ZR.Geometry.Low, ZR.Geometry2D, ZR.Geometry3D, ZR.Json,
+  ZR.Expression, ZR.OpCode, ZR.TextDataEngine, ZR.Number,
+  ZR.Compress, ZR.Int128;
 
 type
-  TDFE = class;
-  TDataFrameEngine = TDFE;
-  TDFEngine = TDFE;
-  TDF = TDFE;
-  TDataFrame = TDFE;
+  { Type aliases for convenience }
+  TDFE = class; { Main Data Frame Engine class }
+  TDataFrameEngine = TDFE; { Alias }
+  TDFEngine = TDFE; { Alias }
+  TDF = TDFE; { Alias }
+  TDataFrame = TDFE; { Alias }
 
-  TDFBase = class(TCore_Object_Intermediate)
+  {
+    TDF_Base is the abstract base class for all data frames.
+    Each frame has a unique ID byte that identifies its data type.
+    Derived classes implement serialization, JSON conversion, and size computation.
+  }
+  TDF_Base = class(TCore_Object)
   protected
-    FID: Byte;
+    FID: Byte; { Type identifier for this frame }
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
+    { Loads the frame's data from a binary stream }
     procedure LoadFromStream(stream: TCore_Stream); virtual; abstract;
+    { Writes the frame's data to a binary stream }
     procedure SaveToStream(stream: TCore_Stream); virtual; abstract;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); virtual; abstract;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); virtual; abstract;
+    { Computes the exact size (in bytes) that this frame will occupy when serialized }
     function ComputeEncodeSize: Int64; virtual; abstract;
   end;
 
-  TDFString = class(TDFBase)
+  { Concrete frame types for various data kinds }
+  TDF_String = class sealed(TDF_Base) { UTF-8 string }
   public
-    Buffer: TBytes;
-
+    Buffer: TBytes; { Raw UTF-8 bytes }
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
   end;
 
-  TDFInteger = class(TDFBase)
+  TDF_Integer = class sealed(TDF_Base) { 32-bit signed integer }
   protected
     FBuffer: Integer;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     property Buffer: Integer read FBuffer write FBuffer;
   end;
 
-  TDFCardinal = class(TDFBase)
+  TDF_Cardinal = class sealed(TDF_Base) { 32-bit unsigned integer }
   protected
     FBuffer: Cardinal;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     property Buffer: Cardinal read FBuffer write FBuffer;
   end;
 
-  TDFWord = class(TDFBase)
+  TDF_Word = class sealed(TDF_Base) { 16-bit unsigned integer }
   protected
     FBuffer: Word;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     property Buffer: Word read FBuffer write FBuffer;
   end;
 
-  TDFByte = class(TDFBase)
+  TDF_Byte = class sealed(TDF_Base) { 8-bit unsigned integer }
   protected
     FBuffer: Byte;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     property Buffer: Byte read FBuffer write FBuffer;
   end;
 
-  TDFSingle = class(TDFBase)
+  TDF_Single = class sealed(TDF_Base) { 32-bit floating point }
   protected
     FBuffer: Single;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     property Buffer: Single read FBuffer write FBuffer;
   end;
 
-  TDFDouble = class(TDFBase)
+  TDF_Double = class sealed(TDF_Base) { 64-bit floating point }
   protected
     FBuffer: Double;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     property Buffer: Double read FBuffer write FBuffer;
   end;
 
-  TDFArrayInteger = class(TDFBase)
+  TDF_ArrayInteger = class sealed(TDF_Base) { Dynamic array of 32-bit signed integers }
   protected
-    FBuffer: TMS64;
+    FBuffer: TMS64; { Internal memory stream storing the array }
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure Clear;
     procedure Add(v: Integer);
     function Count: Integer;
     procedure WriteArray(const arry_: array of Integer);
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     function GetBuffer(index_: Integer): Integer;
     procedure SetBuffer(index_: Integer; Value: Integer);
     property Buffer[index_: Integer]: Integer read GetBuffer write SetBuffer; default;
     property Buffer__: TMS64 read FBuffer;
   end;
 
-  TDFArrayShortInt = class(TDFBase)
+  TDF_ArrayShortInt = class sealed(TDF_Base) { Dynamic array of 8-bit signed integers }
   protected
     FBuffer: TMS64;
   public
     constructor Create(ID: ShortInt);
     destructor Destroy; override;
-
     procedure Clear;
     procedure Add(v: ShortInt);
     function Count: Integer;
     procedure WriteArray(const arry_: array of ShortInt);
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     function GetBuffer(index_: Integer): ShortInt;
     procedure SetBuffer(index_: Integer; Value: ShortInt);
     property Buffer[index_: Integer]: ShortInt read GetBuffer write SetBuffer; default;
     property Buffer__: TMS64 read FBuffer;
   end;
 
-  TDFArrayByte = class(TDFBase)
+  TDF_ArrayByte = class sealed(TDF_Base) { Dynamic byte array (raw binary) }
   protected
     FBuffer: TMS64;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure Clear;
     procedure Add(v: Byte);
     procedure AddPtrBuff(p: PByte; Size_: Integer);
@@ -218,161 +210,173 @@ type
     procedure SetArray(const arry_: array of Byte);
     procedure SetBuff(p: PByte; Size_: Integer);
     procedure GetBuff(p: PByte);
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     function GetBuffer(index_: Integer): Byte;
     procedure SetBuffer(index_: Integer; Value: Byte);
     property Buffer[index_: Integer]: Byte read GetBuffer write SetBuffer; default;
     property Buffer__: TMS64 read FBuffer;
   end;
 
-  TDFArraySingle = class(TDFBase)
+  TDF_ArraySingle = class sealed(TDF_Base) { Dynamic array of 32-bit floats }
   protected
     FBuffer: TMS64;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure Clear;
     procedure Add(v: Single);
     function Count: Integer;
     procedure WriteArray(const arry_: array of Single);
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     function GetBuffer(index_: Integer): Single;
     procedure SetBuffer(index_: Integer; Value: Single);
     property Buffer[index_: Integer]: Single read GetBuffer write SetBuffer; default;
     property Buffer__: TMS64 read FBuffer;
   end;
 
-  TDFArrayDouble = class(TDFBase)
+  TDF_ArrayDouble = class sealed(TDF_Base) { Dynamic array of 64-bit floats }
   protected
     FBuffer: TMS64;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure Clear;
     procedure Add(v: Double);
     function Count: Integer;
     procedure WriteArray(const arry_: array of Double);
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     function GetBuffer(index_: Integer): Double;
     procedure SetBuffer(index_: Integer; Value: Double);
     property Buffer[index_: Integer]: Double read GetBuffer write SetBuffer; default;
     property Buffer__: TMS64 read FBuffer;
   end;
 
-  TDFArrayInt64 = class(TDFBase)
+  TDF_ArrayInt64 = class sealed(TDF_Base) { Dynamic array of 64-bit signed integers }
   protected
     FBuffer: TMS64;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure Clear;
     procedure Add(v: Int64);
     function Count: Integer;
     procedure WriteArray(const arry_: array of Int64);
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     function GetBuffer(index_: Integer): Int64;
     procedure SetBuffer(index_: Integer; Value: Int64);
     property Buffer[index_: Integer]: Int64 read GetBuffer write SetBuffer; default;
     property Buffer__: TMS64 read FBuffer;
   end;
 
-  TDFStream = class(TDFBase)
+  TDF_ArrayInt128 = class sealed(TDF_Base) { Dynamic array of 128-bit signed integers }
   protected
     FBuffer: TMS64;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure Clear;
-
+    procedure Add(v: Int128);
+    function Count: Integer;
+    procedure WriteArray(const arry_: array of Int128);
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
+    function GetBuffer(index_: Integer): Int128;
+    procedure SetBuffer(index_: Integer; Value: Int128);
+    property Buffer[index_: Integer]: Int128 read GetBuffer write SetBuffer; default;
+    property Buffer__: TMS64 read FBuffer;
+  end;
 
+  TDF_Stream = class sealed(TDF_Base) { Arbitrary binary stream (raw bytes) }
+  protected
+    FBuffer: TMS64; { Internal memory stream }
+  public
+    constructor Create(ID: Byte);
+    destructor Destroy; override;
+    procedure Clear;
+    procedure LoadFromStream(stream: TCore_Stream); override;
+    procedure SaveToStream(stream: TCore_Stream); override;
+    function ComputeEncodeSize: Int64; override;
     function GetBuffer: TCore_Stream;
     procedure SetBuffer(Value_: TCore_Stream);
     property Buffer: TCore_Stream read GetBuffer write SetBuffer;
     property Buffer64: TMS64 read FBuffer;
   end;
 
-  TDFVariant = class(TDFBase)
+  TDF_Variant = class sealed(TDF_Base) { Delphi/FPC Variant type }
   protected
     FBuffer: Variant;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     property Buffer: Variant read FBuffer write FBuffer;
   end;
 
-  TDFInt64 = class(TDFBase)
+  TDF_Int64 = class sealed(TDF_Base) { 64-bit signed integer }
   protected
     FBuffer: Int64;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     property Buffer: Int64 read FBuffer write FBuffer;
   end;
 
-  TDFUInt64 = class(TDFBase)
+  TDF_UInt64 = class sealed(TDF_Base) { 64-bit unsigned integer }
   protected
     FBuffer: UInt64;
   public
     constructor Create(ID: Byte);
     destructor Destroy; override;
-
     procedure LoadFromStream(stream: TCore_Stream); override;
     procedure SaveToStream(stream: TCore_Stream); override;
-    procedure LoadFromJson(jarry: TZ_JsonArray; index_: Integer); override;
-    procedure SaveToJson(jarry: TZ_JsonArray; index_: Integer); override;
     function ComputeEncodeSize: Int64; override;
-
     property Buffer: UInt64 read FBuffer write FBuffer;
   end;
 
-  TDFEReader = class(TCore_Object_Intermediate)
+  TDF_Int128 = class sealed(TDF_Base) { 128-bit signed integer }
+  protected
+    FBuffer: Int128;
+  public
+    constructor Create(ID: Byte);
+    destructor Destroy; override;
+    procedure LoadFromStream(stream: TCore_Stream); override;
+    procedure SaveToStream(stream: TCore_Stream); override;
+    function ComputeEncodeSize: Int64; override;
+    property Buffer: Int128 read FBuffer write FBuffer;
+  end;
+
+  TDF_UInt128 = class sealed(TDF_Base) { 128-bit unsigned integer }
+  protected
+    FBuffer: UInt128;
+  public
+    constructor Create(ID: Byte);
+    destructor Destroy; override;
+    procedure LoadFromStream(stream: TCore_Stream); override;
+    procedure SaveToStream(stream: TCore_Stream); override;
+    function ComputeEncodeSize: Int64; override;
+    property Buffer: UInt128 read FBuffer write FBuffer;
+  end;
+
+  {
+    TDFE_Reader is a sequential reader for a TDFE instance.
+    It maintains an internal index and provides methods to read each frame
+    in order, automatically advancing the index.
+  }
+  TDFE_Reader = class sealed(TCore_Object)
   private
     FOwner: TDFE;
     FIndex: Integer;
@@ -381,11 +385,16 @@ type
     destructor Destroy; override;
     property Index: Integer read FIndex write FIndex;
     property Owner: TDFE read FOwner;
+
+    { Checks if the reader has reached the end of the frame list }
     function IsEnd: Boolean;
     function NotEnd: Boolean;
-    procedure Next;
-    procedure GoNext;
 
+    { Advances the internal index to the next frame }
+    procedure Next;
+    procedure GoNext; { Alias }
+
+    { Read methods: each reads the current frame's data and then advances. }
     function ReadString: SystemString;
     function ReadInteger: Integer;
     function ReadCardinal: Cardinal;
@@ -395,29 +404,32 @@ type
     function ReadByte: Byte;
     function ReadSingle: Single;
     function ReadDouble: Double;
-    function ReadArrayInteger: TDFArrayInteger;
-    function ReadArrayShortInt: TDFArrayShortInt;
-    function ReadArrayByte: TDFArrayByte;
+    function ReadArrayInteger: TDF_ArrayInteger;
+    function ReadArrayShortInt: TDF_ArrayShortInt;
+    function ReadArrayByte: TDF_ArrayByte;
     function ReadMD5: TMD5;
-    function ReadArraySingle: TDFArraySingle;
-    function ReadArrayDouble: TDFArrayDouble;
-    function ReadArrayInt64: TDFArrayInt64;
+    function ReadArraySingle: TDF_ArraySingle;
+    function ReadArrayDouble: TDF_ArrayDouble;
+    function ReadArrayInt64: TDF_ArrayInt64;
     procedure ReadMem64(output: TMem64);
+    procedure ReadMem64_As_Mapping(output: TMem64);
+    procedure ReadMS64_As_Mapping(output: TMS64);
     procedure ReadStream(output: TCore_Stream);
     function ReadVariant: Variant;
     function ReadInt64: Int64;
     function ReadUInt64: UInt64;
+    function ReadArrayInt128: TDF_ArrayInt128;
+    function ReadInt128: Int128;
+    function ReadUInt128: UInt128;
     procedure ReadStrings(output: TCore_Strings);
     procedure ReadListStrings(output: TListString);
     procedure ReadPascalStrings(output: TPascalStringList); overload;
     procedure ReadPascalStrings(var output: U_StringArray); overload;
     procedure ReadDataFrame(output: TDFE);
-    procedure ReadDF(output: TDFE);
-    procedure ReadDFE(output: TDFE);
+    procedure ReadDF(output: TDFE); { Alias }
+    procedure ReadDFE(output: TDFE); { Alias }
     procedure ReadHashStringList(output: THashStringList);
     procedure ReadVariantList(output: THashVariantList);
-    procedure ReadSectionText(output: TSectionTextData);
-    procedure ReadTextSection(output: TSectionTextData);
     procedure ReadJson(output: TZ_JsonObject); overload;
 {$IFDEF DELPHI} procedure ReadJson(output: TJsonObject); overload; {$ENDIF DELPHI}
     function ReadRect: TRect;
@@ -437,67 +449,100 @@ type
     function ReadRectV2: TRectV2;
     function ReadPointer: UInt64;
     function ReadPtr: UInt64;
+    procedure Read(var Buf_; Count_: Int64); overload;
     procedure ReadNM(output: TNumberModule);
     procedure ReadNMPool(output: TNumberModulePool);
-    // auto read from stream data
-    procedure Read(var Buf_; Count_: Int64); overload;
-    // read as TDFBase
-    function Read: TDFBase; overload;
-    // return current TDFBase
-    function Current: TDFBase;
+    procedure ReadOpCode(output: TOpCode);
+    procedure ReadSectionText(output: THashTextEngine);
+    procedure ReadTextSection(output: THashTextEngine);
+    function Read: TDF_Base; overload; { Returns the current frame as TDF_Base }
+    function Current: TDF_Base; { Returns current frame without advancing }
   end;
 
-  TRunTimeDataType = (rdtString, rdtInteger, rdtLongWord, rdtWORD, rdtByte, rdtSingle, rdtDouble,
-    rdtArrayInteger, rdtArraySingle, rdtArrayDouble, rdtStream, rdtVariant, rdtInt64, rdtArrayShortInt, rdtCardinal, rdtUInt64, rdtArrayByte,
-    rdtArrayInt64);
+  { Runtime data type enumeration for frame IDs }
+  TRunTimeDataType = (
+    rdtString, rdtInteger, rdtLongWord, rdtWORD, rdtByte, rdtSingle, rdtDouble,
+    rdtArrayInteger, rdtArraySingle, rdtArrayDouble, rdtStream, rdtVariant,
+    rdtInt64, rdtArrayShortInt, rdtCardinal, rdtUInt64, rdtArrayByte,
+    rdtArrayInt64,
+    rdtArrayInt128, rdtInt128, rdtUInt128
+    );
 
-  TDFE_DataList_ = TGenericsList<TDFBase>;
+  { Internal list of TDF_Base frames }
+  TDFE_DataList_ = class(TGenericsList<TDF_Base>);
 
-  TDFE_DataList = class(TDFE_DataList_)
+  { Extended list with owner reference and helper methods }
+  TDFE_DataList = class sealed(TDFE_DataList_)
   public
     Owner: TDFE;
-    function Add_DFBase(Data_: TDFBase): TDFBase;
+    function Add_DFBase(Data_: TDF_Base): TDF_Base;
     procedure Clear;
   end;
 
-  TDFE = class(TCore_Object_Intermediate)
+  {
+    TDFE (Data Frame Engine) is the main container and manipulator.
+    It holds a list of data frames and provides methods to:
+    - Write/read individual frames (WriteString, ReadInteger, etc.)
+    - Encode/decode to/from binary streams (with compression/encryption)
+    - Convert to/from JSON
+    - Compute MD5, compare, clone, append, delete, etc.
+    - Load/save from/to files.
+  }
+  TDFE = class(TCore_Object)
   private
-    FBit_64_Condition: Int64;
-    FDataList: TDFE_DataList;
-    FReader: TDFEReader;
-    FCompressorDeflate: TCompressorDeflate;
-    FCompressorBRRC: TCompressorBRRC;
-    FIsChanged: Boolean;
+    FBit_64_Condition: Int64; { Threshold: if encoded size > this, use 64-bit header }
+    FDataList: TDFE_DataList; { The actual frame list }
+    FReader: TDFE_Reader; { Built-in reader for sequential access }
+    FCompressorDeflate: TCompressorDeflate; { Reusable Deflate compressor }
+    FCompressorBRRC: TCompressorBRRC; { Reusable BRRC compressor }
+    FIsChanged: Boolean; { Dirty flag for changes }
     function DataTypeToByte(v: TRunTimeDataType): Byte;
     function ByteToDataType(v: Byte): TRunTimeDataType;
   public
     constructor Create;
     destructor Destroy; override;
-    function DelayFree: TDFE;
+    function DelayFree: TDFE; { Schedules the instance for delayed destruction }
 
-    property Reader: TDFEReader read FReader;
-    property R: TDFEReader read FReader;
+    property Reader: TDFE_Reader read FReader;
+    property R: TDFE_Reader read FReader;
     property IsChanged: Boolean read FIsChanged write FIsChanged;
-    // Bit_64_Condition determines the data format based on conditions, whether it is 32-bit or 64-bit
+
+    { When encoding, if total size exceeds FBit_64_Condition, use 64-bit header }
     property Bit_64_Condition: Int64 read FBit_64_Condition write FBit_64_Condition;
+
+    { Efficiently swaps the entire contents with another TDFE instance }
     procedure SwapInstance(source: TDFE);
 
+    { Clears all frames }
     procedure Clear;
-    function AddData(v: TRunTimeDataType): TDFBase;
-    function GetData(index_: Integer): TDFBase;
-    function GetDataInfo(Obj_: TDFBase): SystemString;
+
+    { Adds a new empty frame of a given type; returns the frame }
+    function AddData(v: TRunTimeDataType): TDF_Base;
+
+    { Accesses a frame by index }
+    function GetData(index_: Integer): TDF_Base;
+    function GetDataInfo(Obj_: TDF_Base): SystemString;
     function Count: Integer;
     function Delete(index_: Integer): Boolean;
     function DeleteFirst: Boolean;
     function DeleteLast: Boolean; overload;
     function DeleteLastCount(num_: Integer): Boolean; overload;
     function DeleteCount(index_, Count_: Integer): Boolean;
-    function Append(source: TDFE): TDFE;
-    function Assign(source: TDFE): TDFE;
-    function Clone: TDFE;
 
+    { Appends all frames from source to self (deep copy) }
+    function Append(source: TDFE): TDFE;
+
+    { Copies all frames from source to self (replaces current content) }
+    function Assign(source: TDFE): TDFE;
+
+    { Creates a deep copy of this DFE }
+    function NewClone: TDFE;
+
+    { ---------- Write methods ---------- }
+    { Each method appends a new frame of the appropriate type and sets its value. }
     function WriteString(v: SystemString): TDFE; overload;
     function WriteString(v: TPascalString): TDFE; overload;
+    function WriteString(v: TUPascalString): TDFE; overload;
     function WriteString(const Fmt: SystemString; const Args: array of const): TDFE; overload;
     function WriteInteger(v: Integer): TDFE;
     function WriteCardinal(v: Cardinal): TDFE;
@@ -507,36 +552,37 @@ type
     function WriteByte(v: Byte): TDFE;
     function WriteSingle(v: Single): TDFE;
     function WriteDouble(v: Double): TDFE;
-    function WriteArrayInteger: TDFArrayInteger;
-    function WriteArrayShortInt: TDFArrayShortInt;
-    function WriteArrayByte: TDFArrayByte;
+    function WriteArrayInteger: TDF_ArrayInteger; { Returns frame; caller adds elements }
+    function WriteArrayShortInt: TDF_ArrayShortInt;
+    function WriteArrayByte: TDF_ArrayByte;
     function WriteMD5(md5: TMD5): TDFE;
-    function WriteArraySingle: TDFArraySingle;
-    function WriteArrayDouble: TDFArrayDouble;
-    function WriteArrayInt64: TDFArrayInt64;
+    function WriteArraySingle: TDF_ArraySingle;
+    function WriteArrayDouble: TDF_ArrayDouble;
+    function WriteArrayInt64: TDF_ArrayInt64;
     function WriteMem64(v: TMem64): TDFE;
     function WriteStream(v: TCore_Stream): TDFE; overload;
     function WriteStream(v: TMS64; bPos_, Size_: Int64): TDFE; overload;
     function WriteVariant(v: Variant): TDFE;
     function WriteInt64(v: Int64): TDFE;
     function WriteUInt64(v: UInt64): TDFE;
+    function WriteArrayInt128: TDF_ArrayInt128;
+    function WriteInt128(v: Int128): TDFE;
+    function WriteUInt128(v: UInt128): TDFE;
     function WriteStrings(v: TCore_Strings): TDFE;
     function WriteListStrings(v: TListString): TDFE;
     function WritePascalStrings(v: TPascalStringList): TDFE; overload;
     function WritePascalStrings(v: U_StringArray): TDFE; overload;
-    function WriteDataFrame(v: TDFE): TDFE;
-    function WriteDataFrameCompressed(v: TDFE): TDFE; // select compresssion
-    function WriteDataFrameZLib(v: TDFE): TDFE; // zlib compression
-    function WriteDF(v: TDFE): TDFE;
-    function WriteDFE(v: TDFE): TDFE;
+    function WriteDataFrame(v: TDFE): TDFE; { Nests another DFE as a binary stream }
+    function WriteDataFrameCompressed(v: TDFE): TDFE; { Nests compressed DFE }
+    function WriteDataFrameZLib(v: TDFE): TDFE; { Nests ZLib-compressed DFE }
+    function WriteDF(v: TDFE): TDFE; { Alias }
+    function WriteDFE(v: TDFE): TDFE; { Alias }
     function WriteHashStringList(v: THashStringList): TDFE;
     function WriteVariantList(v: THashVariantList): TDFE;
-    function WriteSectionText(v: TSectionTextData): TDFE;
-    function WriteTextSection(v: TSectionTextData): TDFE;
     function WriteJson(v: TZ_JsonObject): TDFE; overload;
     function WriteJson(v: TZ_JsonObject; Formated_: Boolean): TDFE; overload;
 {$IFDEF DELPHI} function WriteJson(v: TJsonObject): TDFE; overload; {$ENDIF DELPHI}
-    function WriteFile(fn: SystemString): TDFE;
+    function WriteFile(fn: SystemString): TDFE; { Reads file and writes its content as stream }
     function WriteRect(v: TRect): TDFE;
     function WriteRectf(v: TRectf): TDFE;
     function WritePoint(v: TPoint): TDFE;
@@ -556,11 +602,15 @@ type
     function WritePointer(v: UInt64): TDFE; overload;
     function WritePtr(v: Pointer): TDFE; overload;
     function WritePtr(v: UInt64): TDFE; overload;
+    function write(const Buf_; Count_: Int64): TDFE; { Writes raw binary data as stream }
     function WriteNM(NM: TNumberModule): TDFE;
     function WriteNMPool(NMPool: TNumberModulePool): TDFE;
-    // auto append new stream and write
-    function write(const Buf_; Count_: Int64): TDFE;
+    function WriteOpCode(v: TOpCode): TDFE;
+    function WriteSectionText(v: THashTextEngine): TDFE;
+    function WriteTextSection(v: THashTextEngine): TDFE;
 
+    { ---------- Read methods (indexed access) ---------- }
+    { These read a specific frame by index and return its value. }
     function ReadString(index_: Integer): SystemString;
     function ReadInteger(index_: Integer): Integer;
     function ReadCardinal(index_: Integer): Cardinal;
@@ -570,18 +620,23 @@ type
     function ReadByte(index_: Integer): Byte;
     function ReadSingle(index_: Integer): Single;
     function ReadDouble(index_: Integer): Double;
-    function ReadArrayInteger(index_: Integer): TDFArrayInteger;
-    function ReadArrayShortInt(index_: Integer): TDFArrayShortInt;
-    function ReadArrayByte(index_: Integer): TDFArrayByte;
+    function ReadArrayInteger(index_: Integer): TDF_ArrayInteger;
+    function ReadArrayShortInt(index_: Integer): TDF_ArrayShortInt;
+    function ReadArrayByte(index_: Integer): TDF_ArrayByte;
     function ReadMD5(index_: Integer): TMD5;
-    function ReadArraySingle(index_: Integer): TDFArraySingle;
-    function ReadArrayDouble(index_: Integer): TDFArrayDouble;
-    function ReadArrayInt64(index_: Integer): TDFArrayInt64;
+    function ReadArraySingle(index_: Integer): TDF_ArraySingle;
+    function ReadArrayDouble(index_: Integer): TDF_ArrayDouble;
+    function ReadArrayInt64(index_: Integer): TDF_ArrayInt64;
     procedure ReadMem64(index_: Integer; output: TMem64);
+    procedure ReadMem64_As_Mapping(index_: Integer; output: TMem64);
+    procedure ReadMS64_As_Mapping(index_: Integer; output: TMS64);
     procedure ReadStream(index_: Integer; output: TCore_Stream);
     function ReadVariant(index_: Integer): Variant;
     function ReadInt64(index_: Integer): Int64;
     function ReadUInt64(index_: Integer): UInt64;
+    function ReadArrayInt128(index_: Integer): TDF_ArrayInt128;
+    function ReadInt128(index_: Integer): Int128;
+    function ReadUInt128(index_: Integer): UInt128;
     procedure ReadStrings(index_: Integer; output: TCore_Strings);
     procedure ReadListStrings(index_: Integer; output: TListString);
     procedure ReadPascalStrings(index_: Integer; output: TPascalStringList); overload;
@@ -591,8 +646,6 @@ type
     procedure ReadDFE(index_: Integer; output: TDFE);
     procedure ReadHashStringList(index_: Integer; output: THashStringList);
     procedure ReadVariantList(index_: Integer; output: THashVariantList);
-    procedure ReadSectionText(index_: Integer; output: TSectionTextData);
-    procedure ReadTextSection(index_: Integer; output: TSectionTextData);
     procedure ReadJson(index_: Integer; output: TZ_JsonObject); overload;
 {$IFDEF DELPHI} procedure ReadJson(index_: Integer; output: TJsonObject); overload; {$ENDIF DELPHI}
     function ReadRect(index_: Integer): TRect;
@@ -612,52 +665,57 @@ type
     function ReadRectV2(index_: Integer): TRectV2;
     function ReadPointer(index_: Integer): UInt64;
     function ReadPtr(index_: Integer): UInt64;
+    procedure Read(index_: Integer; var Buf_; Count_: Int64); overload;
     procedure ReadNM(index_: Integer; output: TNumberModule);
     procedure ReadNMPool(index_: Integer; output: TNumberModulePool);
-    // read from stream data
-    procedure Read(index_: Integer; var Buf_; Count_: Int64); overload;
-    // read as TDFBase
-    function Read(index_: Integer): TDFBase; overload;
+    procedure ReadOpCode(index_: Integer; output: TOpCode);
+    procedure ReadSectionText(index_: Integer; output: THashTextEngine);
+    procedure ReadTextSection(index_: Integer; output: THashTextEngine);
+    function Read(index_: Integer): TDF_Base; overload; { Returns the frame as TDF_Base }
 
+    { ---------- Encoding / Decoding ---------- }
+    { Computes the total serialized size of all frames }
     function ComputeEncodeSize: Int64;
+
+    { Creates an empty DFE stream (header with zero frames) }
     class procedure BuildEmptyStream(output: TCore_Stream);
+
+    { Fast encoding: writes directly without MD5 checks; uses 32/64-bit header based on size }
     function FastEncode32To(output: TCore_Stream; SizeInfo32: Cardinal): Integer;
     function FastEncode64To(output: TCore_Stream; SizeInfo64: Int64): Integer;
     function FastEncodeTo(output: TCore_Stream): Integer;
+
+    { Full encoding with optional compression and MD5 }
     function EncodeTo(output: TCore_Stream; const FastMode, AutoCompressed: Boolean): Integer; overload;
     function EncodeTo(output: TCore_Stream; const FastMode: Boolean): Integer; overload;
     function EncodeTo(output: TCore_Stream): Integer; overload;
-    // data security support
-    // QuantumCryptographyPassword: used sha-3-512 cryptography as 512 bits password
+
+    { Encryption support (Quantum Cryptography) }
     procedure Encrypt(output: TCore_Stream; Compressed_: Boolean; SecurityLevel: Integer; Key: TCipherKeyBuffer);
     function Decrypt(input: TCore_Stream; Key: TCipherKeyBuffer): Boolean;
-    // json support
-    procedure EncodeAsPublicJson(var output: TPascalString); overload;
-    procedure EncodeAsPublicJson(output: TCore_Stream); overload;
-    procedure EncodeAsJson(output: TCore_Stream); overload;
-    procedure EncodeAsJson(Json: TZ_JsonObject); overload;
-    procedure DecodeFromJson(stream: TCore_Stream); overload;
-    procedure DecodeFromJson(const s: TPascalString); overload;
-    procedure DecodeFromJson(Json: TZ_JsonObject); overload;
-    // Parallel compressor
+
+    { Compression methods }
     function EncodeAsSelectCompressor(scm: TSelectCompressionMethod; output: TCore_Stream; const FastMode: Boolean): Integer; overload;
     function EncodeAsSelectCompressor(output: TCore_Stream; const FastMode: Boolean): Integer; overload;
     function EncodeAsSelectCompressor(output: TCore_Stream): Integer; overload;
-    // ZLib compressor
     function EncodeAsZLib(output: TCore_Stream; const FastMode, AutoCompressed: Boolean): Integer; overload;
     function EncodeAsZLib(output: TCore_Stream; const FastMode: Boolean): Integer; overload;
     function EncodeAsZLib(output: TCore_Stream): Integer; overload;
-    // Deflate compressor
     function EncodeAsDeflate(output: TCore_Stream; const FastMode, AutoCompressed: Boolean): Integer; overload;
     function EncodeAsDeflate(output: TCore_Stream; const FastMode: Boolean): Integer; overload;
     function EncodeAsDeflate(output: TCore_Stream): Integer; overload;
-    // BRRC compressor
     function EncodeAsBRRC(output: TCore_Stream; const FastMode, AutoCompressed: Boolean): Integer; overload;
     function EncodeAsBRRC(output: TCore_Stream; const FastMode: Boolean): Integer; overload;
     function EncodeAsBRRC(output: TCore_Stream): Integer; overload;
-    // state
+    function EncodeAsLZ4(output: TCore_Stream; const FastMode: Boolean): Integer; overload;
+    function EncodeAsLZ4(output: TCore_Stream): Integer; overload;
+    function EncodeAsSnappy(output: TCore_Stream; const FastMode: Boolean): Integer; overload;
+    function EncodeAsSnappy(output: TCore_Stream): Integer; overload;
+
+    { Checks if a stream contains compressed DFE data }
     function IsCompressed(source: TCore_Stream): Boolean;
-    // decoder
+
+    { Decoding from stream or memory }
     function DecodeFrom(source: TCore_Stream; const FastMode: Boolean; const Max_Limit_Decode: Integer): Integer; overload;
     function DecodeFrom(source: TCore_Stream; const FastMode: Boolean): Integer; overload;
     function DecodeFrom(source: TCore_Stream): Integer; overload;
@@ -665,93 +723,121 @@ type
     function DecodeFromMemory(memory_: Pointer; mSize: Int64): Integer; overload;
     function DecodeFromMemory(stream: TMS64; const FastMode: Boolean): Integer; overload;
     function DecodeFromMemory(stream: TMem64; const FastMode: Boolean): Integer; overload;
+
+    { Convert to/from raw bytes (with optional compression) }
     procedure EncodeToBytes(const Compressed, FastMode: Boolean; var output: TBytes);
     procedure DecodeFromBytes(var buff: TBytes); overload;
     procedure DecodeFromBytes(var buff: TBytes; const FastMode: Boolean); overload;
-    // md5
+
+    { base64 }
+    function EncodeToBase64(): TPascalString;
+    procedure DecodeFromBase64(var b64: TPascalString);
+
+    { MD5 calculation and comparison }
     function GetMD5(const FastMode: Boolean): TMD5;
-    function Compare(source: TDFE): Boolean;
-    // file
+    function Compare(source: TDFE): Boolean; { Deep compare all frames }
+
+    { File I/O }
     procedure LoadFromStream(stream: TCore_Stream);
     procedure SaveToStream(stream: TCore_Stream);
     procedure LoadFromFile(fileName_: U_String);
     procedure SaveToFile(fileName_: U_String);
-    // list
-    property Data[index_: Integer]: TDFBase read GetData; default;
+
+    { Indexed access to frames }
+    property Data[index_: Integer]: TDF_Base read GetData; default;
     property List: TDFE_DataList read FDataList;
-    // test
+
+    { Unit test procedure }
     class procedure Test();
   end;
 
-  TDataWriter = class(TCore_Object_Intermediate)
+  {
+    TDataWriter is a helper class that simplifies writing a DFE to a stream.
+    It internally builds a TDFE, then writes it to the target stream on destruction.
+    The stream format includes a version flag, compression flag, size, and the DFE data.
+  }
+  TDataWriter = class sealed(TCore_Object)
   private
     FEngine: TDFE;
     FStream: TCore_Stream;
   public
+    property Engine: TDFE read FEngine;
     constructor Create(Stream_: TCore_Stream);
     destructor Destroy; override;
 
     procedure Clear;
 
-    procedure WriteString(v: SystemString);
-    procedure WriteInteger(v: Integer);
-    procedure WriteCardinal(v: Cardinal);
-    procedure WriteWORD(v: Word);
-    procedure WriteBool(v: Boolean);
-    procedure WriteBoolean(v: Boolean);
-    procedure WriteByte(v: Byte);
-    procedure WriteSingle(v: Single);
-    procedure WriteDouble(v: Double);
-    procedure WriteArrayInteger(v: array of Integer);
-    procedure WriteArrayShortInt(v: array of ShortInt);
-    procedure WriteArrayByte(v: array of Byte);
-    procedure WriteArraySingle(v: array of Single);
-    procedure WriteArrayDouble(v: array of Double);
-    procedure WriteArrayInt64(v: array of Int64);
-    procedure WriteStream(v: TCore_Stream); overload;
-    procedure WriteStream(v: TMS64; bPos_, Size_: Int64); overload;
-    procedure WriteVariant(v: Variant);
-    procedure WriteInt64(v: Int64);
-    procedure WriteUInt64(v: UInt64);
-    procedure WriteStrings(v: TCore_Strings);
-    procedure WriteListStrings(v: TListString);
-    procedure WritePascalStrings(v: TPascalStringList); overload;
-    procedure WritePascalStrings(v: U_StringArray); overload;
-    procedure WriteDataFrame(v: TDFE);
-    procedure WriteDataFrameCompressed(v: TDFE);
-    procedure WriteHashStringList(v: THashStringList);
-    procedure WriteVariantList(v: THashVariantList);
-    procedure WriteSectionText(v: TSectionTextData);
-    procedure WriteJson(v: TZ_JsonObject); overload;
-{$IFDEF DELPHI} procedure WriteJson(v: TJsonObject); overload; {$ENDIF DELPHI}
-    procedure WriteRect(v: TRect);
-    procedure WriteRectf(v: TRectf);
-    procedure WritePoint(v: TPoint);
-    procedure WritePointf(v: TPointf);
-    procedure WriteVector(v: TVector);
-    procedure WriteAffineVector(v: TAffineVector);
-    procedure WriteVec4(v: TVec4);
-    procedure WriteVec3(v: TVec3);
-    procedure WriteVector4(v: TVector4);
-    procedure WriteVector3(v: TVector3);
-    procedure WriteMat4(v: TMat4);
-    procedure WriteMatrix4(v: TMatrix4);
-    procedure Write2DPoint(v: T2DPoint);
-    procedure WriteVec2(v: TVec2);
-    procedure WriteRectV2(v: TRectV2);
-    procedure WritePointer(v: Pointer);
-    procedure WriteNM(NM: TNumberModule);
-    procedure WriteNMPool(NMPool: TNumberModulePool);
-    procedure write(const Buf_; Count_: Int64);
+    { Write methods correspond to TDFE.WriteXXX, but they write to the internal engine }
+    function WriteString(v: SystemString): TDFE;
+    function WriteInteger(v: Integer): TDFE;
+    function WriteCardinal(v: Cardinal): TDFE;
+    function WriteWORD(v: Word): TDFE;
+    function WriteBool(v: Boolean): TDFE;
+    function WriteBoolean(v: Boolean): TDFE;
+    function WriteByte(v: Byte): TDFE;
+    function WriteSingle(v: Single): TDFE;
+    function WriteDouble(v: Double): TDFE;
+    function WriteArrayInteger(v: array of Integer): TDFE;
+    function WriteArrayShortInt(v: array of ShortInt): TDFE;
+    function WriteArrayByte(v: array of Byte): TDFE;
+    function WriteArraySingle(v: array of Single): TDFE;
+    function WriteArrayDouble(v: array of Double): TDFE;
+    function WriteArrayInt64(v: array of Int64): TDFE;
+    function WriteStream(v: TCore_Stream): TDFE; overload;
+    function WriteStream(v: TMS64; bPos_, Size_: Int64): TDFE; overload;
+    function WriteVariant(v: Variant): TDFE;
+    function WriteInt64(v: Int64): TDFE;
+    function WriteUInt64(v: UInt64): TDFE;
+    function WriteArrayInt128(v: array of Int128): TDFE;
+    function WriteInt128(v: Int128): TDFE;
+    function WriteUInt128(v: UInt128): TDFE;
+    function WriteStrings(v: TCore_Strings): TDFE;
+    function WriteListStrings(v: TListString): TDFE;
+    function WritePascalStrings(v: TPascalStringList): TDFE; overload;
+    function WritePascalStrings(v: U_StringArray): TDFE; overload;
+    function WriteDataFrame(v: TDFE): TDFE;
+    function WriteDataFrameCompressed(v: TDFE): TDFE;
+    function WriteHashStringList(v: THashStringList): TDFE;
+    function WriteVariantList(v: THashVariantList): TDFE;
+    function WriteJson(v: TZ_JsonObject): TDFE; overload;
+{$IFDEF DELPHI} function WriteJson(v: TJsonObject): TDFE; overload; {$ENDIF DELPHI}
+    function WriteRect(v: TRect): TDFE;
+    function WriteRectf(v: TRectf): TDFE;
+    function WritePoint(v: TPoint): TDFE;
+    function WritePointf(v: TPointf): TDFE;
+    function WriteVector(v: TVector): TDFE;
+    function WriteAffineVector(v: TAffineVector): TDFE;
+    function WriteVec4(v: TVec4): TDFE;
+    function WriteVec3(v: TVec3): TDFE;
+    function WriteVector4(v: TVector4): TDFE;
+    function WriteVector3(v: TVector3): TDFE;
+    function WriteMat4(v: TMat4): TDFE;
+    function WriteMatrix4(v: TMatrix4): TDFE;
+    function Write2DPoint(v: T2DPoint): TDFE;
+    function WriteVec2(v: TVec2): TDFE;
+    function WriteRectV2(v: TRectV2): TDFE;
+    function WritePointer(v: Pointer): TDFE;
+    function write(const Buf_; Count_: Int64): TDFE;
+    function WriteNM(NM: TNumberModule): TDFE;
+    function WriteNMPool(NMPool: TNumberModulePool): TDFE;
+    function WriteOpCode(v: TOpCode): TDFE;
+    function WriteSectionText(v: THashTextEngine): TDFE;
+    function WriteTextSection(v: THashTextEngine): TDFE;
   end;
 
-  TDataReader = class(TCore_Object_Intermediate)
+  {
+    TDataReader is a helper class that reads a DFE from a stream.
+    It decodes the stream header and provides read methods for the frames.
+  }
+  TDataReader = class sealed(TCore_Object)
   private
     FEngine: TDFE;
   public
+    property Engine: TDFE read FEngine;
     constructor Create(Stream_: TCore_Stream);
     destructor Destroy; override;
 
+    { Read methods mirror those of TDFE_Reader }
     function ReadString: SystemString;
     function ReadInteger: Integer;
     function ReadCardinal: Cardinal;
@@ -771,6 +857,9 @@ type
     function ReadVariant: Variant;
     function ReadInt64: Int64;
     function ReadUInt64: UInt64;
+    procedure ReadArrayInt128(var Data: array of Int128);
+    function ReadInt128: Int128;
+    function ReadUInt128: UInt128;
     procedure ReadStrings(output: TCore_Strings);
     procedure ReadListStrings(output: TListString);
     procedure ReadPascalStrings(output: TPascalStringList); overload;
@@ -778,7 +867,6 @@ type
     procedure ReadDataFrame(output: TDFE);
     procedure ReadHashStringList(output: THashStringList);
     procedure ReadVariantList(output: THashVariantList);
-    procedure ReadSectionText(output: TSectionTextData);
     procedure ReadJson(output: TZ_JsonObject); overload;
 {$IFDEF DELPHI} procedure ReadJson(output: TJsonObject); overload; {$ENDIF DELPHI}
     function ReadRect: TRect;
@@ -799,8 +887,37 @@ type
     function ReadPointer: UInt64;
     procedure ReadNM(output: TNumberModule);
     procedure ReadNMPool(output: TNumberModulePool);
+    procedure ReadOpCode(output: TOpCode);
+    procedure ReadSectionText(output: THashTextEngine);
+    procedure ReadTextSection(output: THashTextEngine);
     procedure Read(var Buf_; Count_: Int64);
   end;
+
+{$REGION 'compatible'}
+
+  { Legacy type aliases for backward compatibility }
+  TDFString = TDF_String;
+  TDFInteger = TDF_Integer;
+  TDFCardinal = TDF_Cardinal;
+  TDFWord = TDF_Word;
+  TDFByte = TDF_Byte;
+  TDFSingle = TDF_Single;
+  TDFDouble = TDF_Double;
+  TDFArrayInteger = TDF_ArrayInteger;
+  TDFArrayShortInt = TDF_ArrayShortInt;
+  TDFArrayByte = TDF_ArrayByte;
+  TDFArraySingle = TDF_ArraySingle;
+  TDFArrayDouble = TDF_ArrayDouble;
+  TDFArrayInt64 = TDF_ArrayInt64;
+  TDFArrayInt128 = TDF_ArrayInt128;
+  TDFStream = TDF_Stream;
+  TDFVariant = TDF_Variant;
+  TDFInt64 = TDF_Int64;
+  TDFUInt64 = TDF_UInt64;
+  TDFInt128 = TDF_Int128;
+  TDFUInt128 = TDF_UInt128;
+  TDFBase = TDF_Base;
+{$ENDREGION 'compatible'}
 
 implementation
 
@@ -819,31 +936,36 @@ const
   C_BRRC_64_Compress = 33;
   C_Parallel_32_Compress = 4;
   C_Parallel_64_Compress = 44;
+  C_SNAPPY_PAS_32_Compress = 5;
+  C_SNAPPY_PAS_64_Compress = 55;
+  C_LZ4_32_Compress = 6;
+  C_LZ4_64_Compress = 66;
 
-constructor TDFBase.Create(ID: Byte);
+constructor TDF_Base.Create(ID: Byte);
 begin
   inherited Create;
   FID := ID;
 end;
 
-destructor TDFBase.Destroy;
+destructor TDF_Base.Destroy;
 begin
   inherited Destroy;
 end;
 
-constructor TDFString.Create(ID: Byte);
+constructor TDF_String.Create(ID: Byte);
 begin
   inherited Create(ID);
+  Buffer := nil;
   SetLength(Buffer, 0);
 end;
 
-destructor TDFString.Destroy;
+destructor TDF_String.Destroy;
 begin
   SetLength(Buffer, 0);
   inherited Destroy;
 end;
 
-procedure TDFString.LoadFromStream(stream: TCore_Stream);
+procedure TDF_String.LoadFromStream(stream: TCore_Stream);
 var
   Size_: Integer;
 begin
@@ -853,7 +975,7 @@ begin
       stream.Read(Buffer[0], Size_);
 end;
 
-procedure TDFString.SaveToStream(stream: TCore_Stream);
+procedure TDF_String.SaveToStream(stream: TCore_Stream);
 var
   Size_: Integer;
 begin
@@ -863,267 +985,197 @@ begin
       stream.write(Buffer[0], Size_);
 end;
 
-procedure TDFString.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  Buffer := umlBytesOf(jarry.s[index_]);
-end;
-
-procedure TDFString.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  jarry.Add(umlStringOf(Buffer));
-end;
-
-function TDFString.ComputeEncodeSize: Int64;
+function TDF_String.ComputeEncodeSize: Int64;
 begin
   Result := C_Integer_Size + length(Buffer);
 end;
 
-constructor TDFInteger.Create(ID: Byte);
+constructor TDF_Integer.Create(ID: Byte);
 begin
   inherited Create(ID);
   Buffer := 0;
 end;
 
-destructor TDFInteger.Destroy;
+destructor TDF_Integer.Destroy;
 begin
   inherited Destroy;
 end;
 
-procedure TDFInteger.LoadFromStream(stream: TCore_Stream);
+procedure TDF_Integer.LoadFromStream(stream: TCore_Stream);
 begin
   stream.Read(FBuffer, C_Integer_Size);
 end;
 
-procedure TDFInteger.SaveToStream(stream: TCore_Stream);
+procedure TDF_Integer.SaveToStream(stream: TCore_Stream);
 begin
   stream.write(FBuffer, C_Integer_Size);
 end;
 
-procedure TDFInteger.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  FBuffer := jarry.i[index_];
-end;
-
-procedure TDFInteger.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  jarry.Add(FBuffer);
-end;
-
-function TDFInteger.ComputeEncodeSize: Int64;
+function TDF_Integer.ComputeEncodeSize: Int64;
 begin
   Result := C_Integer_Size;
 end;
 
-constructor TDFCardinal.Create(ID: Byte);
+constructor TDF_Cardinal.Create(ID: Byte);
 begin
   inherited Create(ID);
   Buffer := 0;
 end;
 
-destructor TDFCardinal.Destroy;
+destructor TDF_Cardinal.Destroy;
 begin
   inherited Destroy;
 end;
 
-procedure TDFCardinal.LoadFromStream(stream: TCore_Stream);
+procedure TDF_Cardinal.LoadFromStream(stream: TCore_Stream);
 begin
   stream.Read(FBuffer, C_Cardinal_Size);
 end;
 
-procedure TDFCardinal.SaveToStream(stream: TCore_Stream);
+procedure TDF_Cardinal.SaveToStream(stream: TCore_Stream);
 begin
   stream.write(FBuffer, C_Cardinal_Size);
 end;
 
-procedure TDFCardinal.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  FBuffer := jarry.i[index_];
-end;
-
-procedure TDFCardinal.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  jarry.Add(FBuffer);
-end;
-
-function TDFCardinal.ComputeEncodeSize: Int64;
+function TDF_Cardinal.ComputeEncodeSize: Int64;
 begin
   Result := C_Cardinal_Size;
 end;
 
-constructor TDFWord.Create(ID: Byte);
+constructor TDF_Word.Create(ID: Byte);
 begin
   inherited Create(ID);
   Buffer := 0;
 end;
 
-destructor TDFWord.Destroy;
+destructor TDF_Word.Destroy;
 begin
   inherited Destroy;
 end;
 
-procedure TDFWord.LoadFromStream(stream: TCore_Stream);
+procedure TDF_Word.LoadFromStream(stream: TCore_Stream);
 begin
   stream.Read(FBuffer, C_Word_Size);
 end;
 
-procedure TDFWord.SaveToStream(stream: TCore_Stream);
+procedure TDF_Word.SaveToStream(stream: TCore_Stream);
 begin
   stream.write(FBuffer, C_Word_Size);
 end;
 
-procedure TDFWord.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  FBuffer := jarry.i[index_];
-end;
-
-procedure TDFWord.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  jarry.Add(FBuffer);
-end;
-
-function TDFWord.ComputeEncodeSize: Int64;
+function TDF_Word.ComputeEncodeSize: Int64;
 begin
   Result := C_Word_Size;
 end;
 
-constructor TDFByte.Create(ID: Byte);
+constructor TDF_Byte.Create(ID: Byte);
 begin
   inherited Create(ID);
   Buffer := 0;
 end;
 
-destructor TDFByte.Destroy;
+destructor TDF_Byte.Destroy;
 begin
   inherited Destroy;
 end;
 
-procedure TDFByte.LoadFromStream(stream: TCore_Stream);
+procedure TDF_Byte.LoadFromStream(stream: TCore_Stream);
 begin
   stream.Read(FBuffer, C_Byte_Size);
 end;
 
-procedure TDFByte.SaveToStream(stream: TCore_Stream);
+procedure TDF_Byte.SaveToStream(stream: TCore_Stream);
 begin
   stream.write(FBuffer, C_Byte_Size);
 end;
 
-procedure TDFByte.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  FBuffer := jarry.i[index_];
-end;
-
-procedure TDFByte.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  jarry.Add(FBuffer);
-end;
-
-function TDFByte.ComputeEncodeSize: Int64;
+function TDF_Byte.ComputeEncodeSize: Int64;
 begin
   Result := C_Byte_Size;
 end;
 
-constructor TDFSingle.Create(ID: Byte);
+constructor TDF_Single.Create(ID: Byte);
 begin
   inherited Create(ID);
   Buffer := 0;
 end;
 
-destructor TDFSingle.Destroy;
+destructor TDF_Single.Destroy;
 begin
   inherited Destroy;
 end;
 
-procedure TDFSingle.LoadFromStream(stream: TCore_Stream);
+procedure TDF_Single.LoadFromStream(stream: TCore_Stream);
 begin
   stream.Read(FBuffer, C_Single_Size);
 end;
 
-procedure TDFSingle.SaveToStream(stream: TCore_Stream);
+procedure TDF_Single.SaveToStream(stream: TCore_Stream);
 begin
   stream.write(FBuffer, C_Single_Size);
 end;
 
-procedure TDFSingle.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  FBuffer := jarry.f[index_];
-end;
-
-procedure TDFSingle.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  jarry.AddF(FBuffer);
-end;
-
-function TDFSingle.ComputeEncodeSize: Int64;
+function TDF_Single.ComputeEncodeSize: Int64;
 begin
   Result := C_Single_Size;
 end;
 
-constructor TDFDouble.Create(ID: Byte);
+constructor TDF_Double.Create(ID: Byte);
 begin
   inherited Create(ID);
   Buffer := 0;
 end;
 
-destructor TDFDouble.Destroy;
+destructor TDF_Double.Destroy;
 begin
   inherited Destroy;
 end;
 
-procedure TDFDouble.LoadFromStream(stream: TCore_Stream);
+procedure TDF_Double.LoadFromStream(stream: TCore_Stream);
 begin
   stream.Read(FBuffer, C_Double_Size);
 end;
 
-procedure TDFDouble.SaveToStream(stream: TCore_Stream);
+procedure TDF_Double.SaveToStream(stream: TCore_Stream);
 begin
   stream.write(FBuffer, C_Double_Size);
 end;
 
-procedure TDFDouble.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  FBuffer := jarry.f[index_];
-end;
-
-procedure TDFDouble.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  jarry.AddF(FBuffer);
-end;
-
-function TDFDouble.ComputeEncodeSize: Int64;
+function TDF_Double.ComputeEncodeSize: Int64;
 begin
   Result := C_Double_Size;
 end;
 
-constructor TDFArrayInteger.Create(ID: Byte);
+constructor TDF_ArrayInteger.Create(ID: Byte);
 begin
   inherited Create(ID);
   FBuffer := TMS64.CustomCreate(128);
 end;
 
-destructor TDFArrayInteger.Destroy;
+destructor TDF_ArrayInteger.Destroy;
 begin
   Clear;
   DisposeObject(FBuffer);
   inherited Destroy;
 end;
 
-procedure TDFArrayInteger.Clear;
+procedure TDF_ArrayInteger.Clear;
 begin
   FBuffer.Clear;
 end;
 
-procedure TDFArrayInteger.Add(v: Integer);
+procedure TDF_ArrayInteger.Add(v: Integer);
 begin
   FBuffer.Position := FBuffer.Size;
   FBuffer.WriteInt32(v);
 end;
 
-function TDFArrayInteger.Count: Integer;
+function TDF_ArrayInteger.Count: Integer;
 begin
   Result := FBuffer.Size div C_Integer_Size;
 end;
 
-procedure TDFArrayInteger.WriteArray(const arry_: array of Integer);
+procedure TDF_ArrayInteger.WriteArray(const arry_: array of Integer);
 begin
   if length(arry_) > 0 then
     begin
@@ -1132,89 +1184,71 @@ begin
     end;
 end;
 
-procedure TDFArrayInteger.LoadFromStream(stream: TCore_Stream);
+procedure TDF_ArrayInteger.LoadFromStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   Clear;
   stream.Read(L, C_Integer_Size);
   FBuffer.CopyFrom(stream, L * C_Integer_Size);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArrayInteger.SaveToStream(stream: TCore_Stream);
+procedure TDF_ArrayInteger.SaveToStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   L := Count;
   stream.write(L, C_Integer_Size);
   stream.write(FBuffer.Memory^, L * C_Integer_Size);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArrayInteger.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.A[index_];
-  for i := 0 to ja.Count - 1 do
-      Add(ja.i[i]);
-end;
-
-procedure TDFArrayInteger.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.AddArray;
-  for i := 0 to Count - 1 do
-      ja.Add(Buffer[i]);
-end;
-
-function TDFArrayInteger.ComputeEncodeSize: Int64;
+function TDF_ArrayInteger.ComputeEncodeSize: Int64;
 begin
   Result := C_Integer_Size + C_Integer_Size * Count;
 end;
 
-function TDFArrayInteger.GetBuffer(index_: Integer): Integer;
+function TDF_ArrayInteger.GetBuffer(index_: Integer): Integer;
 begin
   Result := PInteger(FBuffer.PositionAsPtr(index_ * C_Integer_Size))^;
 end;
 
-procedure TDFArrayInteger.SetBuffer(index_: Integer; Value: Integer);
+procedure TDF_ArrayInteger.SetBuffer(index_: Integer; Value: Integer);
 begin
   PInteger(FBuffer.PositionAsPtr(index_ * C_Integer_Size))^ := Value;
 end;
 
-constructor TDFArrayShortInt.Create(ID: ShortInt);
+constructor TDF_ArrayShortInt.Create(ID: ShortInt);
 begin
   inherited Create(ID);
   FBuffer := TMS64.CustomCreate(128);
 end;
 
-destructor TDFArrayShortInt.Destroy;
+destructor TDF_ArrayShortInt.Destroy;
 begin
   Clear;
   DisposeObject(FBuffer);
   inherited Destroy;
 end;
 
-procedure TDFArrayShortInt.Clear;
+procedure TDF_ArrayShortInt.Clear;
 begin
   FBuffer.Clear;
 end;
 
-procedure TDFArrayShortInt.Add(v: ShortInt);
+procedure TDF_ArrayShortInt.Add(v: ShortInt);
 begin
   FBuffer.Position := FBuffer.Size;
   FBuffer.WriteInt8(v);
 end;
 
-function TDFArrayShortInt.Count: Integer;
+function TDF_ArrayShortInt.Count: Integer;
 begin
   Result := FBuffer.Size;
 end;
 
-procedure TDFArrayShortInt.WriteArray(const arry_: array of ShortInt);
+procedure TDF_ArrayShortInt.WriteArray(const arry_: array of ShortInt);
 begin
   if length(arry_) > 0 then
     begin
@@ -1223,221 +1257,185 @@ begin
     end;
 end;
 
-procedure TDFArrayShortInt.LoadFromStream(stream: TCore_Stream);
+procedure TDF_ArrayShortInt.LoadFromStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   Clear;
   stream.Read(L, C_Integer_Size);
   FBuffer.CopyFrom(stream, L);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArrayShortInt.SaveToStream(stream: TCore_Stream);
+procedure TDF_ArrayShortInt.SaveToStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   L := Count;
   stream.write(L, C_Integer_Size);
   stream.write(FBuffer.Memory^, L);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArrayShortInt.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.A[index_];
-  for i := 0 to ja.Count - 1 do
-      Add(ja.i[i]);
-end;
-
-procedure TDFArrayShortInt.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.AddArray;
-  for i := 0 to Count - 1 do
-      ja.Add(Buffer[i]);
-end;
-
-function TDFArrayShortInt.ComputeEncodeSize: Int64;
+function TDF_ArrayShortInt.ComputeEncodeSize: Int64;
 begin
   Result := C_Integer_Size + C_Short_Int_Size * Count;
 end;
 
-function TDFArrayShortInt.GetBuffer(index_: Integer): ShortInt;
+function TDF_ArrayShortInt.GetBuffer(index_: Integer): ShortInt;
 begin
   Result := PShortInt(FBuffer.PositionAsPtr(index_))^;
 end;
 
-procedure TDFArrayShortInt.SetBuffer(index_: Integer; Value: ShortInt);
+procedure TDF_ArrayShortInt.SetBuffer(index_: Integer; Value: ShortInt);
 begin
   PShortInt(FBuffer.PositionAsPtr(index_))^ := Value;
 end;
 
-constructor TDFArrayByte.Create(ID: Byte);
+constructor TDF_ArrayByte.Create(ID: Byte);
 begin
   inherited Create(ID);
   FBuffer := TMS64.CustomCreate(128);
 end;
 
-destructor TDFArrayByte.Destroy;
+destructor TDF_ArrayByte.Destroy;
 begin
   Clear;
   DisposeObject(FBuffer);
   inherited Destroy;
 end;
 
-procedure TDFArrayByte.Clear;
+procedure TDF_ArrayByte.Clear;
 begin
   FBuffer.Clear;
 end;
 
-procedure TDFArrayByte.Add(v: Byte);
+procedure TDF_ArrayByte.Add(v: Byte);
 begin
   FBuffer.Position := FBuffer.Size;
   FBuffer.WriteUInt8(v);
 end;
 
-procedure TDFArrayByte.AddPtrBuff(p: PByte; Size_: Integer);
+procedure TDF_ArrayByte.AddPtrBuff(p: PByte; Size_: Integer);
 begin
   FBuffer.Position := FBuffer.Size;
   FBuffer.WritePtr(p, Size_);
 end;
 
-procedure TDFArrayByte.AddI64(v: Int64);
+procedure TDF_ArrayByte.AddI64(v: Int64);
 begin
   AddPtrBuff(@v, C_Int64_Size);
 end;
 
-procedure TDFArrayByte.AddU64(v: UInt64);
+procedure TDF_ArrayByte.AddU64(v: UInt64);
 begin
   AddPtrBuff(@v, C_UInt64_Size);
 end;
 
-procedure TDFArrayByte.Addi(v: Integer);
+procedure TDF_ArrayByte.Addi(v: Integer);
 begin
   AddPtrBuff(@v, C_Integer_Size);
 end;
 
-procedure TDFArrayByte.AddWord(v: Word);
+procedure TDF_ArrayByte.AddWord(v: Word);
 begin
   AddPtrBuff(@v, C_Word_Size);
 end;
 
-function TDFArrayByte.Count: Int64;
+function TDF_ArrayByte.Count: Int64;
 begin
   Result := FBuffer.Size;
 end;
 
-procedure TDFArrayByte.WriteArray(const arry_: array of Byte);
+procedure TDF_ArrayByte.WriteArray(const arry_: array of Byte);
 begin
   if length(arry_) > 0 then
       AddPtrBuff(@arry_[0], length(arry_));
 end;
 
-procedure TDFArrayByte.SetArray(const arry_: array of Byte);
+procedure TDF_ArrayByte.SetArray(const arry_: array of Byte);
 begin
   Clear;
   if length(arry_) > 0 then
       AddPtrBuff(@arry_[0], length(arry_));
 end;
 
-procedure TDFArrayByte.SetBuff(p: PByte; Size_: Integer);
+procedure TDF_ArrayByte.SetBuff(p: PByte; Size_: Integer);
 begin
   Clear;
   AddPtrBuff(p, Size_);
 end;
 
-procedure TDFArrayByte.GetBuff(p: PByte);
+procedure TDF_ArrayByte.GetBuff(p: PByte);
 begin
   CopyPtr(FBuffer.Memory, p, FBuffer.Size);
 end;
 
-procedure TDFArrayByte.LoadFromStream(stream: TCore_Stream);
+procedure TDF_ArrayByte.LoadFromStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   Clear;
   stream.Read(L, C_Integer_Size);
   FBuffer.CopyFrom(stream, L);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArrayByte.SaveToStream(stream: TCore_Stream);
+procedure TDF_ArrayByte.SaveToStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   L := Count;
   stream.write(L, C_Integer_Size);
   stream.write(FBuffer.Memory^, L);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArrayByte.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.A[index_];
-  for i := 0 to ja.Count - 1 do
-      Add(ja.i[i]);
-end;
-
-procedure TDFArrayByte.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.AddArray;
-  for i := 0 to Count - 1 do
-      ja.Add(Buffer[i]);
-end;
-
-function TDFArrayByte.ComputeEncodeSize: Int64;
+function TDF_ArrayByte.ComputeEncodeSize: Int64;
 begin
   Result := C_Integer_Size + C_Byte_Size * Count;
 end;
 
-function TDFArrayByte.GetBuffer(index_: Integer): Byte;
+function TDF_ArrayByte.GetBuffer(index_: Integer): Byte;
 begin
   Result := PByte(FBuffer.PositionAsPtr(index_))^;
 end;
 
-procedure TDFArrayByte.SetBuffer(index_: Integer; Value: Byte);
+procedure TDF_ArrayByte.SetBuffer(index_: Integer; Value: Byte);
 begin
   PByte(FBuffer.PositionAsPtr(index_))^ := Value;
 end;
 
-constructor TDFArraySingle.Create(ID: Byte);
+constructor TDF_ArraySingle.Create(ID: Byte);
 begin
   inherited Create(ID);
   FBuffer := TMS64.CustomCreate(128);
 end;
 
-destructor TDFArraySingle.Destroy;
+destructor TDF_ArraySingle.Destroy;
 begin
   Clear;
   DisposeObject(FBuffer);
   inherited Destroy;
 end;
 
-procedure TDFArraySingle.Clear;
+procedure TDF_ArraySingle.Clear;
 begin
   FBuffer.Clear;
 end;
 
-procedure TDFArraySingle.Add(v: Single);
+procedure TDF_ArraySingle.Add(v: Single);
 begin
   FBuffer.Position := FBuffer.Size;
   FBuffer.WriteSingle(v);
 end;
 
-function TDFArraySingle.Count: Integer;
+function TDF_ArraySingle.Count: Integer;
 begin
   Result := FBuffer.Size div C_Single_Size;
 end;
 
-procedure TDFArraySingle.WriteArray(const arry_: array of Single);
+procedure TDF_ArraySingle.WriteArray(const arry_: array of Single);
 begin
   if length(arry_) > 0 then
     begin
@@ -1446,89 +1444,71 @@ begin
     end;
 end;
 
-procedure TDFArraySingle.LoadFromStream(stream: TCore_Stream);
+procedure TDF_ArraySingle.LoadFromStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   Clear;
   stream.Read(L, C_Integer_Size);
   FBuffer.CopyFrom(stream, L * C_Single_Size);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArraySingle.SaveToStream(stream: TCore_Stream);
+procedure TDF_ArraySingle.SaveToStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   L := Count;
   stream.write(L, C_Integer_Size);
   stream.write(FBuffer.Memory^, L * C_Single_Size);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArraySingle.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.A[index_];
-  for i := 0 to ja.Count - 1 do
-      Add(ja.f[i]);
-end;
-
-procedure TDFArraySingle.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.AddArray;
-  for i := 0 to Count - 1 do
-      ja.AddF(Buffer[i]);
-end;
-
-function TDFArraySingle.ComputeEncodeSize: Int64;
+function TDF_ArraySingle.ComputeEncodeSize: Int64;
 begin
   Result := C_Integer_Size + C_Single_Size * Count;
 end;
 
-function TDFArraySingle.GetBuffer(index_: Integer): Single;
+function TDF_ArraySingle.GetBuffer(index_: Integer): Single;
 begin
   Result := PSingle(FBuffer.PositionAsPtr(index_ * C_Single_Size))^;
 end;
 
-procedure TDFArraySingle.SetBuffer(index_: Integer; Value: Single);
+procedure TDF_ArraySingle.SetBuffer(index_: Integer; Value: Single);
 begin
   PSingle(FBuffer.PositionAsPtr(index_ * C_Single_Size))^ := Value;
 end;
 
-constructor TDFArrayDouble.Create(ID: Byte);
+constructor TDF_ArrayDouble.Create(ID: Byte);
 begin
   inherited Create(ID);
   FBuffer := TMS64.CustomCreate($FF);
 end;
 
-destructor TDFArrayDouble.Destroy;
+destructor TDF_ArrayDouble.Destroy;
 begin
   Clear;
   DisposeObject(FBuffer);
   inherited Destroy;
 end;
 
-procedure TDFArrayDouble.Clear;
+procedure TDF_ArrayDouble.Clear;
 begin
   FBuffer.Clear;
 end;
 
-procedure TDFArrayDouble.Add(v: Double);
+procedure TDF_ArrayDouble.Add(v: Double);
 begin
   FBuffer.Position := FBuffer.Size;
   FBuffer.WriteDouble(v);
 end;
 
-function TDFArrayDouble.Count: Integer;
+function TDF_ArrayDouble.Count: Integer;
 begin
   Result := FBuffer.Size div C_Double_Size;
 end;
 
-procedure TDFArrayDouble.WriteArray(const arry_: array of Double);
+procedure TDF_ArrayDouble.WriteArray(const arry_: array of Double);
 begin
   if length(arry_) > 0 then
     begin
@@ -1537,89 +1517,71 @@ begin
     end;
 end;
 
-procedure TDFArrayDouble.LoadFromStream(stream: TCore_Stream);
+procedure TDF_ArrayDouble.LoadFromStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   Clear;
   stream.Read(L, C_Integer_Size);
   FBuffer.CopyFrom(stream, L * C_Double_Size);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArrayDouble.SaveToStream(stream: TCore_Stream);
+procedure TDF_ArrayDouble.SaveToStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   L := Count;
   stream.write(L, C_Integer_Size);
   stream.write(FBuffer.Memory^, L * C_Double_Size);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArrayDouble.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.A[index_];
-  for i := 0 to ja.Count - 1 do
-      Add(ja.f[i]);
-end;
-
-procedure TDFArrayDouble.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.AddArray;
-  for i := 0 to Count - 1 do
-      ja.AddF(Buffer[i]);
-end;
-
-function TDFArrayDouble.ComputeEncodeSize: Int64;
+function TDF_ArrayDouble.ComputeEncodeSize: Int64;
 begin
   Result := C_Integer_Size + C_Double_Size * Count;
 end;
 
-function TDFArrayDouble.GetBuffer(index_: Integer): Double;
+function TDF_ArrayDouble.GetBuffer(index_: Integer): Double;
 begin
   Result := PDouble(FBuffer.PositionAsPtr(index_ * C_Double_Size))^;
 end;
 
-procedure TDFArrayDouble.SetBuffer(index_: Integer; Value: Double);
+procedure TDF_ArrayDouble.SetBuffer(index_: Integer; Value: Double);
 begin
   PDouble(FBuffer.PositionAsPtr(index_ * C_Double_Size))^ := Value;
 end;
 
-constructor TDFArrayInt64.Create(ID: Byte);
+constructor TDF_ArrayInt64.Create(ID: Byte);
 begin
   inherited Create(ID);
   FBuffer := TMS64.CustomCreate($FF);
 end;
 
-destructor TDFArrayInt64.Destroy;
+destructor TDF_ArrayInt64.Destroy;
 begin
   Clear;
   DisposeObject(FBuffer);
   inherited Destroy;
 end;
 
-procedure TDFArrayInt64.Clear;
+procedure TDF_ArrayInt64.Clear;
 begin
   FBuffer.Clear;
 end;
 
-procedure TDFArrayInt64.Add(v: Int64);
+procedure TDF_ArrayInt64.Add(v: Int64);
 begin
   FBuffer.Position := FBuffer.Size;
   FBuffer.WriteInt64(v);
 end;
 
-function TDFArrayInt64.Count: Integer;
+function TDF_ArrayInt64.Count: Integer;
 begin
   Result := FBuffer.Size div C_Int64_Size;
 end;
 
-procedure TDFArrayInt64.WriteArray(const arry_: array of Int64);
+procedure TDF_ArrayInt64.WriteArray(const arry_: array of Int64);
 begin
   if length(arry_) > 0 then
     begin
@@ -1628,77 +1590,135 @@ begin
     end;
 end;
 
-procedure TDFArrayInt64.LoadFromStream(stream: TCore_Stream);
+procedure TDF_ArrayInt64.LoadFromStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   Clear;
   stream.Read(L, C_Integer_Size);
   FBuffer.CopyFrom(stream, L * C_Int64_Size);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArrayInt64.SaveToStream(stream: TCore_Stream);
+procedure TDF_ArrayInt64.SaveToStream(stream: TCore_Stream);
 var
   L: Integer;
 begin
   L := Count;
   stream.write(L, C_Integer_Size);
   stream.write(FBuffer.Memory^, L * C_Int64_Size);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFArrayInt64.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.A[index_];
-  for i := 0 to ja.Count - 1 do
-      Add(ja.L[i]);
-end;
-
-procedure TDFArrayInt64.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  ja: TZ_JsonArray;
-  i: Integer;
-begin
-  ja := jarry.AddArray;
-  for i := 0 to Count - 1 do
-      ja.Add(Buffer[i]);
-end;
-
-function TDFArrayInt64.ComputeEncodeSize: Int64;
+function TDF_ArrayInt64.ComputeEncodeSize: Int64;
 begin
   Result := C_Integer_Size + C_Int64_Size * Count;
 end;
 
-function TDFArrayInt64.GetBuffer(index_: Integer): Int64;
+function TDF_ArrayInt64.GetBuffer(index_: Integer): Int64;
 begin
   Result := PInt64(FBuffer.PositionAsPtr(index_ * C_Int64_Size))^;
 end;
 
-procedure TDFArrayInt64.SetBuffer(index_: Integer; Value: Int64);
+procedure TDF_ArrayInt64.SetBuffer(index_: Integer; Value: Int64);
 begin
   PInt64(FBuffer.PositionAsPtr(index_ * C_Int64_Size))^ := Value;
 end;
 
-constructor TDFStream.Create(ID: Byte);
+constructor TDF_ArrayInt128.Create(ID: Byte);
+begin
+  inherited Create(ID);
+  FBuffer := TMS64.CustomCreate($FF);
+end;
+
+destructor TDF_ArrayInt128.Destroy;
+begin
+  Clear;
+  DisposeObject(FBuffer);
+  inherited Destroy;
+end;
+
+procedure TDF_ArrayInt128.Clear;
+begin
+  FBuffer.Clear;
+end;
+
+procedure TDF_ArrayInt128.Add(v: Int128);
+begin
+  FBuffer.Position := FBuffer.Size;
+  FBuffer.WriteInt128(v);
+end;
+
+function TDF_ArrayInt128.Count: Integer;
+begin
+  Result := FBuffer.Size div C_Int128_Size;
+end;
+
+procedure TDF_ArrayInt128.WriteArray(const arry_: array of Int128);
+var
+  i: Integer;
+begin
+  if length(arry_) > 0 then
+    begin
+      FBuffer.Position := FBuffer.Size;
+      for i := 0 to length(arry_) - 1 do
+          FBuffer.WriteInt128(arry_[i]);
+    end;
+end;
+
+procedure TDF_ArrayInt128.LoadFromStream(stream: TCore_Stream);
+var
+  L: Integer;
+begin
+  Clear;
+  stream.Read(L, C_Integer_Size);
+  FBuffer.CopyFrom(stream, L * C_Int128_Size);
+  FBuffer.Position := 0;
+end;
+
+procedure TDF_ArrayInt128.SaveToStream(stream: TCore_Stream);
+var
+  L: Integer;
+begin
+  L := Count;
+  stream.write(L, C_Integer_Size);
+  stream.write(FBuffer.Memory^, L * C_Int128_Size);
+  FBuffer.Position := 0;
+end;
+
+function TDF_ArrayInt128.ComputeEncodeSize: Int64;
+begin
+  Result := C_Integer_Size + C_Int128_Size * Count;
+end;
+
+function TDF_ArrayInt128.GetBuffer(index_: Integer): Int128;
+begin
+  Result.b := PInt128_Buffer(FBuffer.PositionAsPtr(index_ * C_Int128_Size))^;
+end;
+
+procedure TDF_ArrayInt128.SetBuffer(index_: Integer; Value: Int128);
+begin
+  PInt128_Buffer(FBuffer.PositionAsPtr(index_ * C_Int128_Size))^ := Value.b;
+end;
+
+constructor TDF_Stream.Create(ID: Byte);
 begin
   inherited Create(ID);
   FBuffer := TMS64.Create;
 end;
 
-destructor TDFStream.Destroy;
+destructor TDF_Stream.Destroy;
 begin
   DisposeObject(FBuffer);
   inherited Destroy;
 end;
 
-procedure TDFStream.Clear;
+procedure TDF_Stream.Clear;
 begin
   FBuffer.Clear;
 end;
 
-procedure TDFStream.LoadFromStream(stream: TCore_Stream);
+procedure TDF_Stream.LoadFromStream(stream: TCore_Stream);
 var
   Size_: Integer;
 begin
@@ -1706,9 +1726,10 @@ begin
   stream.Read(Size_, C_Integer_Size);
   if (Size_ > 0) then
       FBuffer.CopyFrom(stream, Size_);
+  FBuffer.Position := 0;
 end;
 
-procedure TDFStream.SaveToStream(stream: TCore_Stream);
+procedure TDF_Stream.SaveToStream(stream: TCore_Stream);
 var
   Size_: Integer;
 begin
@@ -1719,62 +1740,39 @@ begin
       FBuffer.Position := 0;
       stream.CopyFrom(FBuffer, Size_);
     end;
+  FBuffer.Position := 0;
 end;
 
-procedure TDFStream.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  b64: TPascalString;
-begin
-  FBuffer.Clear;
-  b64.Text := jarry.s[index_];
-  umlDecodeStreamBASE64(b64, FBuffer);
-end;
-
-procedure TDFStream.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-var
-  b64: TPascalString;
-begin
-  umlEncodeStreamBASE64(FBuffer, b64);
-  jarry.Add(b64.Text);
-end;
-
-function TDFStream.ComputeEncodeSize: Int64;
+function TDF_Stream.ComputeEncodeSize: Int64;
 begin
   Result := C_Integer_Size + FBuffer.Size;
 end;
 
-function TDFStream.GetBuffer: TCore_Stream;
+function TDF_Stream.GetBuffer: TCore_Stream;
 begin
   Result := FBuffer;
 end;
 
-procedure TDFStream.SetBuffer(Value_: TCore_Stream);
+procedure TDF_Stream.SetBuffer(Value_: TCore_Stream);
 var
   p_: Int64;
 begin
-  FBuffer.Clear;
   p_ := Value_.Position;
-  Value_.Position := 0;
-  if Value_.Size > 0 then
-    begin
-      FBuffer.Size := Value_.Size;
-      FBuffer.Position := 0;
-      FBuffer.CopyFrom(Value_, Value_.Size);
-    end;
+  FBuffer.LoadFromStream(Value_);
   Value_.Position := p_;
 end;
 
-constructor TDFVariant.Create(ID: Byte);
+constructor TDF_Variant.Create(ID: Byte);
 begin
   inherited Create(ID);
 end;
 
-destructor TDFVariant.Destroy;
+destructor TDF_Variant.Destroy;
 begin
   inherited Destroy;
 end;
 
-procedure TDFVariant.LoadFromStream(stream: TCore_Stream);
+procedure TDF_Variant.LoadFromStream(stream: TCore_Stream);
 var
   vt: TVarType;
 begin
@@ -1798,7 +1796,7 @@ begin
   end;
 end;
 
-procedure TDFVariant.SaveToStream(stream: TCore_Stream);
+procedure TDF_Variant.SaveToStream(stream: TCore_Stream);
 var
   vt: TVarType;
 begin
@@ -1820,21 +1818,11 @@ begin
     varUInt64: StreamWriteUInt64(stream, FBuffer);
     varOleStr, varString, varUString: StreamWriteString(stream, SystemString(FBuffer));
     else
-      RaiseInfo('error variant type');
+        RaiseInfo('error variant type');
   end;
 end;
 
-procedure TDFVariant.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  FBuffer := umlStrToVar(jarry.s[index_]);
-end;
-
-procedure TDFVariant.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  jarry.Add(umlVarToStr(FBuffer, True).Text);
-end;
-
-function TDFVariant.ComputeEncodeSize: Int64;
+function TDF_Variant.ComputeEncodeSize: Int64;
 begin
   case TVarData(FBuffer).VType of
     varEmpty, varNull: Result := 2 + 0;
@@ -1852,453 +1840,522 @@ begin
     varUInt64: Result := 2 + 8;
     varOleStr, varString, varUString: Result := 2 + ComputeStreamWriteStringSize(SystemString(FBuffer));
     else
-      RaiseInfo('error variant type');
+        RaiseInfo('error variant type');
   end;
 end;
 
-constructor TDFInt64.Create(ID: Byte);
+constructor TDF_Int64.Create(ID: Byte);
 begin
   inherited Create(ID);
   Buffer := 0;
 end;
 
-destructor TDFInt64.Destroy;
+destructor TDF_Int64.Destroy;
 begin
   inherited Destroy;
 end;
 
-procedure TDFInt64.LoadFromStream(stream: TCore_Stream);
+procedure TDF_Int64.LoadFromStream(stream: TCore_Stream);
 begin
   stream.Read(FBuffer, C_Int64_Size);
 end;
 
-procedure TDFInt64.SaveToStream(stream: TCore_Stream);
+procedure TDF_Int64.SaveToStream(stream: TCore_Stream);
 begin
   stream.write(FBuffer, C_Int64_Size);
 end;
 
-procedure TDFInt64.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  FBuffer := jarry.L[index_];
-end;
-
-procedure TDFInt64.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  jarry.Add(FBuffer);
-end;
-
-function TDFInt64.ComputeEncodeSize: Int64;
+function TDF_Int64.ComputeEncodeSize: Int64;
 begin
   Result := C_Int64_Size;
 end;
 
-constructor TDFUInt64.Create(ID: Byte);
+constructor TDF_UInt64.Create(ID: Byte);
 begin
   inherited Create(ID);
   Buffer := 0;
 end;
 
-destructor TDFUInt64.Destroy;
+destructor TDF_UInt64.Destroy;
 begin
   inherited Destroy;
 end;
 
-procedure TDFUInt64.LoadFromStream(stream: TCore_Stream);
+procedure TDF_UInt64.LoadFromStream(stream: TCore_Stream);
 begin
   stream.Read(FBuffer, C_UInt64_Size);
 end;
 
-procedure TDFUInt64.SaveToStream(stream: TCore_Stream);
+procedure TDF_UInt64.SaveToStream(stream: TCore_Stream);
 begin
   stream.write(FBuffer, C_UInt64_Size);
 end;
 
-procedure TDFUInt64.LoadFromJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  FBuffer := jarry.u[index_];
-end;
-
-procedure TDFUInt64.SaveToJson(jarry: TZ_JsonArray; index_: Integer);
-begin
-  jarry.Add(FBuffer);
-end;
-
-function TDFUInt64.ComputeEncodeSize: Int64;
+function TDF_UInt64.ComputeEncodeSize: Int64;
 begin
   Result := C_UInt64_Size;
 end;
 
-constructor TDFEReader.Create(Owner_: TDFE);
+constructor TDF_Int128.Create(ID: Byte);
+begin
+  inherited Create(ID);
+  Buffer := 0;
+end;
+
+destructor TDF_Int128.Destroy;
+begin
+  inherited Destroy;
+end;
+
+procedure TDF_Int128.LoadFromStream(stream: TCore_Stream);
+begin
+  stream.Read(FBuffer, C_Int128_Size);
+end;
+
+procedure TDF_Int128.SaveToStream(stream: TCore_Stream);
+begin
+  stream.write(FBuffer, C_Int128_Size);
+end;
+
+function TDF_Int128.ComputeEncodeSize: Int64;
+begin
+  Result := C_Int128_Size;
+end;
+
+constructor TDF_UInt128.Create(ID: Byte);
+begin
+  inherited Create(ID);
+  Buffer := 0;
+end;
+
+destructor TDF_UInt128.Destroy;
+begin
+  inherited Destroy;
+end;
+
+procedure TDF_UInt128.LoadFromStream(stream: TCore_Stream);
+begin
+  stream.Read(FBuffer, C_UInt128_Size);
+end;
+
+procedure TDF_UInt128.SaveToStream(stream: TCore_Stream);
+begin
+  stream.write(FBuffer, C_UInt128_Size);
+end;
+
+function TDF_UInt128.ComputeEncodeSize: Int64;
+begin
+  Result := C_UInt128_Size;
+end;
+
+constructor TDFE_Reader.Create(Owner_: TDFE);
 begin
   inherited Create;
   FOwner := Owner_;
   FIndex := 0;
 end;
 
-destructor TDFEReader.Destroy;
+destructor TDFE_Reader.Destroy;
 begin
   inherited Destroy;
 end;
 
-function TDFEReader.IsEnd: Boolean;
+function TDFE_Reader.IsEnd: Boolean;
 begin
   Result := FIndex >= FOwner.Count;
 end;
 
-function TDFEReader.NotEnd: Boolean;
+function TDFE_Reader.NotEnd: Boolean;
 begin
   Result := FIndex < FOwner.Count;
 end;
 
-procedure TDFEReader.Next;
+procedure TDFE_Reader.Next;
 begin
   inc(FIndex);
 end;
 
-procedure TDFEReader.GoNext;
+procedure TDFE_Reader.GoNext;
 begin
-  inc(FIndex);
+  Next;
 end;
 
-function TDFEReader.ReadString: SystemString;
+function TDFE_Reader.ReadString: SystemString;
 begin
-  Result := FOwner.ReadString(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadString(Index);
+  Next;
 end;
 
-function TDFEReader.ReadInteger: Integer;
+function TDFE_Reader.ReadInteger: Integer;
 begin
-  Result := FOwner.ReadInteger(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadInteger(Index);
+  Next;
 end;
 
-function TDFEReader.ReadCardinal: Cardinal;
+function TDFE_Reader.ReadCardinal: Cardinal;
 begin
-  Result := FOwner.ReadCardinal(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadCardinal(Index);
+  Next;
 end;
 
-function TDFEReader.ReadWord: Word;
+function TDFE_Reader.ReadWord: Word;
 begin
-  Result := FOwner.ReadWord(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadWord(Index);
+  Next;
 end;
 
-function TDFEReader.ReadBool: Boolean;
+function TDFE_Reader.ReadBool: Boolean;
 begin
-  Result := FOwner.ReadBool(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadBool(Index);
+  Next;
 end;
 
-function TDFEReader.ReadBoolean: Boolean;
+function TDFE_Reader.ReadBoolean: Boolean;
 begin
   Result := ReadBool;
 end;
 
-function TDFEReader.ReadByte: Byte;
+function TDFE_Reader.ReadByte: Byte;
 begin
-  Result := FOwner.ReadByte(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadByte(Index);
+  Next;
 end;
 
-function TDFEReader.ReadSingle: Single;
+function TDFE_Reader.ReadSingle: Single;
 begin
-  Result := FOwner.ReadSingle(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadSingle(Index);
+  Next;
 end;
 
-function TDFEReader.ReadDouble: Double;
+function TDFE_Reader.ReadDouble: Double;
 begin
-  Result := FOwner.ReadDouble(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadDouble(Index);
+  Next;
 end;
 
-function TDFEReader.ReadArrayInteger: TDFArrayInteger;
+function TDFE_Reader.ReadArrayInteger: TDF_ArrayInteger;
 begin
-  Result := FOwner.ReadArrayInteger(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadArrayInteger(Index);
+  Next;
 end;
 
-function TDFEReader.ReadArrayShortInt: TDFArrayShortInt;
+function TDFE_Reader.ReadArrayShortInt: TDF_ArrayShortInt;
 begin
-  Result := FOwner.ReadArrayShortInt(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadArrayShortInt(Index);
+  Next;
 end;
 
-function TDFEReader.ReadArrayByte: TDFArrayByte;
+function TDFE_Reader.ReadArrayByte: TDF_ArrayByte;
 begin
-  Result := FOwner.ReadArrayByte(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadArrayByte(Index);
+  Next;
 end;
 
-function TDFEReader.ReadMD5: TMD5;
+function TDFE_Reader.ReadMD5: TMD5;
 begin
-  Result := FOwner.ReadMD5(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadMD5(Index);
+  Next;
 end;
 
-function TDFEReader.ReadArraySingle: TDFArraySingle;
+function TDFE_Reader.ReadArraySingle: TDF_ArraySingle;
 begin
-  Result := FOwner.ReadArraySingle(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadArraySingle(Index);
+  Next;
 end;
 
-function TDFEReader.ReadArrayDouble: TDFArrayDouble;
+function TDFE_Reader.ReadArrayDouble: TDF_ArrayDouble;
 begin
-  Result := FOwner.ReadArrayDouble(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadArrayDouble(Index);
+  Next;
 end;
 
-function TDFEReader.ReadArrayInt64: TDFArrayInt64;
+function TDFE_Reader.ReadArrayInt64: TDF_ArrayInt64;
 begin
-  Result := FOwner.ReadArrayInt64(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadArrayInt64(Index);
+  Next;
 end;
 
-procedure TDFEReader.ReadMem64(output: TMem64);
+procedure TDFE_Reader.ReadMem64(output: TMem64);
 begin
-  FOwner.ReadMem64(FIndex, output);
-  inc(FIndex);
+  Owner.ReadMem64(Index, output);
+  Next;
 end;
 
-procedure TDFEReader.ReadStream(output: TCore_Stream);
+procedure TDFE_Reader.ReadMem64_As_Mapping(output: TMem64);
 begin
-  FOwner.ReadStream(FIndex, output);
-  inc(FIndex);
+  Owner.ReadMem64_As_Mapping(Index, output);
+  Next;
 end;
 
-function TDFEReader.ReadVariant: Variant;
+procedure TDFE_Reader.ReadMS64_As_Mapping(output: TMS64);
 begin
-  Result := FOwner.ReadVariant(FIndex);
-  inc(FIndex);
+  Owner.ReadMS64_As_Mapping(Index, output);
+  Next;
 end;
 
-function TDFEReader.ReadInt64: Int64;
+procedure TDFE_Reader.ReadStream(output: TCore_Stream);
 begin
-  Result := FOwner.ReadInt64(FIndex);
-  inc(FIndex);
+  Owner.ReadStream(Index, output);
+  Next;
 end;
 
-function TDFEReader.ReadUInt64: UInt64;
+function TDFE_Reader.ReadVariant: Variant;
 begin
-  Result := FOwner.ReadUInt64(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadVariant(Index);
+  Next;
 end;
 
-procedure TDFEReader.ReadStrings(output: TCore_Strings);
+function TDFE_Reader.ReadInt64: Int64;
 begin
-  FOwner.ReadStrings(FIndex, output);
-  inc(FIndex);
+  Result := Owner.ReadInt64(Index);
+  Next;
 end;
 
-procedure TDFEReader.ReadListStrings(output: TListString);
+function TDFE_Reader.ReadUInt64: UInt64;
 begin
-  FOwner.ReadListStrings(FIndex, output);
-  inc(FIndex);
+  Result := Owner.ReadUInt64(Index);
+  Next;
 end;
 
-procedure TDFEReader.ReadPascalStrings(output: TPascalStringList);
+function TDFE_Reader.ReadArrayInt128: TDF_ArrayInt128;
 begin
-  FOwner.ReadPascalStrings(FIndex, output);
-  inc(FIndex);
+  Result := Owner.ReadArrayInt128(Index);
+  Next;
 end;
 
-procedure TDFEReader.ReadPascalStrings(var output: U_StringArray);
+function TDFE_Reader.ReadInt128: Int128;
 begin
-  FOwner.ReadPascalStrings(FIndex, output);
-  inc(FIndex);
+  Result := Owner.ReadInt128(Index);
+  Next;
 end;
 
-procedure TDFEReader.ReadDataFrame(output: TDFE);
+function TDFE_Reader.ReadUInt128: UInt128;
 begin
-  FOwner.ReadDataFrame(FIndex, output);
-  inc(FIndex);
+  Result := Owner.ReadUInt128(Index);
+  Next;
 end;
 
-procedure TDFEReader.ReadDF(output: TDFE);
+procedure TDFE_Reader.ReadStrings(output: TCore_Strings);
 begin
-  FOwner.ReadDF(FIndex, output);
-  inc(FIndex);
+  Owner.ReadStrings(Index, output);
+  Next;
 end;
 
-procedure TDFEReader.ReadDFE(output: TDFE);
+procedure TDFE_Reader.ReadListStrings(output: TListString);
 begin
-  FOwner.ReadDFE(FIndex, output);
-  inc(FIndex);
+  Owner.ReadListStrings(Index, output);
+  Next;
 end;
 
-procedure TDFEReader.ReadHashStringList(output: THashStringList);
+procedure TDFE_Reader.ReadPascalStrings(output: TPascalStringList);
 begin
-  FOwner.ReadHashStringList(FIndex, output);
-  inc(FIndex);
+  Owner.ReadPascalStrings(Index, output);
+  Next;
 end;
 
-procedure TDFEReader.ReadVariantList(output: THashVariantList);
+procedure TDFE_Reader.ReadPascalStrings(var output: U_StringArray);
 begin
-  FOwner.ReadVariantList(FIndex, output);
-  inc(FIndex);
+  Owner.ReadPascalStrings(Index, output);
+  Next;
 end;
 
-procedure TDFEReader.ReadSectionText(output: TSectionTextData);
+procedure TDFE_Reader.ReadDataFrame(output: TDFE);
 begin
-  FOwner.ReadSectionText(FIndex, output);
-  inc(FIndex);
+  Owner.ReadDataFrame(Index, output);
+  Next;
 end;
 
-procedure TDFEReader.ReadTextSection(output: TSectionTextData);
+procedure TDFE_Reader.ReadDF(output: TDFE);
 begin
-  ReadSectionText(output);
+  Owner.ReadDF(Index, output);
+  Next;
 end;
 
-procedure TDFEReader.ReadJson(output: TZ_JsonObject);
+procedure TDFE_Reader.ReadDFE(output: TDFE);
 begin
-  FOwner.ReadJson(FIndex, output);
-  inc(FIndex);
+  Owner.ReadDFE(Index, output);
+  Next;
+end;
+
+procedure TDFE_Reader.ReadHashStringList(output: THashStringList);
+begin
+  Owner.ReadHashStringList(Index, output);
+  Next;
+end;
+
+procedure TDFE_Reader.ReadVariantList(output: THashVariantList);
+begin
+  Owner.ReadVariantList(Index, output);
+  Next;
+end;
+
+procedure TDFE_Reader.ReadJson(output: TZ_JsonObject);
+begin
+  Owner.ReadJson(Index, output);
+  Next;
 end;
 
 {$IFDEF DELPHI}
 
 
-procedure TDFEReader.ReadJson(output: TJsonObject);
+procedure TDFE_Reader.ReadJson(output: TJsonObject);
 begin
-  FOwner.ReadJson(FIndex, output);
-  inc(FIndex);
+  Owner.ReadJson(Index, output);
+  Next;
 end;
 {$ENDIF DELPHI}
 
 
-function TDFEReader.ReadRect: TRect;
+function TDFE_Reader.ReadRect: TRect;
 begin
-  Result := FOwner.ReadRect(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadRect(Index);
+  Next;
 end;
 
-function TDFEReader.ReadRectf: TRectf;
+function TDFE_Reader.ReadRectf: TRectf;
 begin
-  Result := FOwner.ReadRectf(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadRectf(Index);
+  Next;
 end;
 
-function TDFEReader.ReadPoint: TPoint;
+function TDFE_Reader.ReadPoint: TPoint;
 begin
-  Result := FOwner.ReadPoint(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadPoint(Index);
+  Next;
 end;
 
-function TDFEReader.ReadPointf: TPointf;
+function TDFE_Reader.ReadPointf: TPointf;
 begin
-  Result := FOwner.ReadPointf(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadPointf(Index);
+  Next;
 end;
 
-function TDFEReader.ReadVector: TVector;
+function TDFE_Reader.ReadVector: TVector;
 begin
-  Result := FOwner.ReadVector(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadVector(Index);
+  Next;
 end;
 
-function TDFEReader.ReadAffineVector: TAffineVector;
+function TDFE_Reader.ReadAffineVector: TAffineVector;
 begin
-  Result := FOwner.ReadAffineVector(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadAffineVector(Index);
+  Next;
 end;
 
-function TDFEReader.ReadVec3: TVec3;
+function TDFE_Reader.ReadVec3: TVec3;
 begin
-  Result := FOwner.ReadVec3(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadVec3(Index);
+  Next;
 end;
 
-function TDFEReader.ReadVec4: TVec4;
+function TDFE_Reader.ReadVec4: TVec4;
 begin
-  Result := FOwner.ReadVec4(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadVec4(Index);
+  Next;
 end;
 
-function TDFEReader.ReadVector3: TVector3;
+function TDFE_Reader.ReadVector3: TVector3;
 begin
-  Result := FOwner.ReadVector3(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadVector3(Index);
+  Next;
 end;
 
-function TDFEReader.ReadVector4: TVector4;
+function TDFE_Reader.ReadVector4: TVector4;
 begin
-  Result := FOwner.ReadVector4(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadVector4(Index);
+  Next;
 end;
 
-function TDFEReader.ReadMat4: TMat4;
+function TDFE_Reader.ReadMat4: TMat4;
 begin
-  Result := FOwner.ReadMat4(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadMat4(Index);
+  Next;
 end;
 
-function TDFEReader.ReadMatrix4: TMatrix4;
+function TDFE_Reader.ReadMatrix4: TMatrix4;
 begin
-  Result := FOwner.ReadMatrix4(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadMatrix4(Index);
+  Next;
 end;
 
-function TDFEReader.Read2DPoint: T2DPoint;
+function TDFE_Reader.Read2DPoint: T2DPoint;
 begin
-  Result := FOwner.Read2DPoint(FIndex);
-  inc(FIndex);
+  Result := Owner.Read2DPoint(Index);
+  Next;
 end;
 
-function TDFEReader.ReadVec2: TVec2;
+function TDFE_Reader.ReadVec2: TVec2;
 begin
-  Result := FOwner.ReadVec2(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadVec2(Index);
+  Next;
 end;
 
-function TDFEReader.ReadRectV2: TRectV2;
+function TDFE_Reader.ReadRectV2: TRectV2;
 begin
-  Result := FOwner.ReadRectV2(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadRectV2(Index);
+  Next;
 end;
 
-function TDFEReader.ReadPointer: UInt64;
+function TDFE_Reader.ReadPointer: UInt64;
 begin
-  Result := FOwner.ReadPointer(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadPointer(Index);
+  Next;
 end;
 
-function TDFEReader.ReadPtr: UInt64;
+function TDFE_Reader.ReadPtr: UInt64;
 begin
-  Result := FOwner.ReadPointer(FIndex);
-  inc(FIndex);
+  Result := Owner.ReadPointer(Index);
+  Next;
 end;
 
-procedure TDFEReader.ReadNM(output: TNumberModule);
+procedure TDFE_Reader.Read(var Buf_; Count_: Int64);
 begin
-  FOwner.ReadNM(FIndex, output);
-  inc(FIndex);
+  Owner.Read(Index, Buf_, Count_);
+  Next;
 end;
 
-procedure TDFEReader.ReadNMPool(output: TNumberModulePool);
+procedure TDFE_Reader.ReadNM(output: TNumberModule);
 begin
-  FOwner.ReadNMPool(FIndex, output);
-  inc(FIndex);
+  Owner.ReadNM(Index, output);
+  Next;
 end;
 
-procedure TDFEReader.Read(var Buf_; Count_: Int64);
+procedure TDFE_Reader.ReadNMPool(output: TNumberModulePool);
 begin
-  FOwner.Read(FIndex, Buf_, Count_);
-  inc(FIndex);
+  Owner.ReadNMPool(Index, output);
+  Next;
 end;
 
-function TDFEReader.Read: TDFBase;
+procedure TDFE_Reader.ReadOpCode(output: TOpCode);
 begin
-  Result := FOwner.Read(FIndex);
-  inc(FIndex);
+  Owner.ReadOpCode(Index, output);
+  Next;
 end;
 
-function TDFEReader.Current: TDFBase;
+procedure TDFE_Reader.ReadSectionText(output: THashTextEngine);
 begin
-  Result := FOwner.Read(FIndex);
+  Owner.ReadSectionText(Index, output);
+  Next;
 end;
 
-function TDFE_DataList.Add_DFBase(Data_: TDFBase): TDFBase;
+procedure TDFE_Reader.ReadTextSection(output: THashTextEngine);
+begin
+  Owner.ReadTextSection(Index, output);
+  Next;
+end;
+
+function TDFE_Reader.Read: TDF_Base;
+begin
+  Result := Owner.Read(Index);
+  Next;
+end;
+
+function TDFE_Reader.Current: TDF_Base;
+begin
+  Result := Owner.Read(Index);
+end;
+
+function TDFE_DataList.Add_DFBase(Data_: TDF_Base): TDF_Base;
 begin
   inherited Add(Data_);
   Result := Data_;
@@ -2327,7 +2384,7 @@ begin
   FBit_64_Condition := C_Max_UInt32;
   FDataList := TDFE_DataList.Create;
   FDataList.Owner := Self;
-  FReader := TDFEReader.Create(Self);
+  FReader := TDFE_Reader.Create(Self);
   FCompressorDeflate := nil;
   FCompressorBRRC := nil;
   FIsChanged := False;
@@ -2354,7 +2411,7 @@ end;
 procedure TDFE.SwapInstance(source: TDFE);
 var
   tmp_DataList: TDFE_DataList;
-  tmp_Reader: TDFEReader;
+  tmp_Reader: TDFE_Reader;
 begin
   if Self = source then
       exit;
@@ -2396,43 +2453,46 @@ begin
   FReader.index := 0;
 end;
 
-function TDFE.AddData(v: TRunTimeDataType): TDFBase;
+function TDFE.AddData(v: TRunTimeDataType): TDF_Base;
 begin
   case v of
-    rdtString: Result := TDFString.Create(DataTypeToByte(v));
-    rdtInteger: Result := TDFInteger.Create(DataTypeToByte(v));
-    rdtCardinal: Result := TDFCardinal.Create(DataTypeToByte(v));
-    rdtWORD: Result := TDFWord.Create(DataTypeToByte(v));
-    rdtByte: Result := TDFByte.Create(DataTypeToByte(v));
-    rdtSingle: Result := TDFSingle.Create(DataTypeToByte(v));
-    rdtDouble: Result := TDFDouble.Create(DataTypeToByte(v));
-    rdtArrayInteger: Result := TDFArrayInteger.Create(DataTypeToByte(v));
-    rdtArrayShortInt: Result := TDFArrayShortInt.Create(DataTypeToByte(v));
-    rdtArrayByte: Result := TDFArrayByte.Create(DataTypeToByte(v));
-    rdtArraySingle: Result := TDFArraySingle.Create(DataTypeToByte(v));
-    rdtArrayDouble: Result := TDFArrayDouble.Create(DataTypeToByte(v));
-    rdtArrayInt64: Result := TDFArrayInt64.Create(DataTypeToByte(v));
-    rdtStream: Result := TDFStream.Create(DataTypeToByte(v));
-    rdtVariant: Result := TDFVariant.Create(DataTypeToByte(v));
-    rdtInt64: Result := TDFInt64.Create(DataTypeToByte(v));
-    rdtUInt64: Result := TDFUInt64.Create(DataTypeToByte(v));
+    rdtString: Result := TDF_String.Create(DataTypeToByte(v));
+    rdtInteger: Result := TDF_Integer.Create(DataTypeToByte(v));
+    rdtCardinal: Result := TDF_Cardinal.Create(DataTypeToByte(v));
+    rdtWORD: Result := TDF_Word.Create(DataTypeToByte(v));
+    rdtByte: Result := TDF_Byte.Create(DataTypeToByte(v));
+    rdtSingle: Result := TDF_Single.Create(DataTypeToByte(v));
+    rdtDouble: Result := TDF_Double.Create(DataTypeToByte(v));
+    rdtArrayInteger: Result := TDF_ArrayInteger.Create(DataTypeToByte(v));
+    rdtArrayShortInt: Result := TDF_ArrayShortInt.Create(DataTypeToByte(v));
+    rdtArrayByte: Result := TDF_ArrayByte.Create(DataTypeToByte(v));
+    rdtArraySingle: Result := TDF_ArraySingle.Create(DataTypeToByte(v));
+    rdtArrayDouble: Result := TDF_ArrayDouble.Create(DataTypeToByte(v));
+    rdtArrayInt64: Result := TDF_ArrayInt64.Create(DataTypeToByte(v));
+    rdtStream: Result := TDF_Stream.Create(DataTypeToByte(v));
+    rdtVariant: Result := TDF_Variant.Create(DataTypeToByte(v));
+    rdtInt64: Result := TDF_Int64.Create(DataTypeToByte(v));
+    rdtUInt64: Result := TDF_UInt64.Create(DataTypeToByte(v));
+    rdtArrayInt128: Result := TDF_ArrayInt128.Create(DataTypeToByte(v));
+    rdtInt128: Result := TDF_Int128.Create(DataTypeToByte(v));
+    rdtUInt128: Result := TDF_UInt128.Create(DataTypeToByte(v));
     else
-      Result := nil;
+        Result := nil;
   end;
   if Result <> nil then
       FDataList.Add_DFBase(Result);
   FIsChanged := True;
 end;
 
-function TDFE.GetData(index_: Integer): TDFBase;
+function TDFE.GetData(index_: Integer): TDF_Base;
 begin
   if (index_ >= 0) and (index_ < FDataList.Count) then
-      Result := TDFBase(FDataList[index_])
+      Result := TDF_Base(FDataList[index_])
   else
       Result := nil;
 end;
 
-function TDFE.GetDataInfo(Obj_: TDFBase): SystemString;
+function TDFE.GetDataInfo(Obj_: TDF_Base): SystemString;
 begin
   case ByteToDataType(Obj_.FID) of
     rdtString: Result := 'SystemString';
@@ -2453,7 +2513,7 @@ begin
     rdtInt64: Result := 'Int64';
     rdtUInt64: Result := 'UInt64';
     else
-      Result := '';
+        Result := '';
   end;
 end;
 
@@ -2507,7 +2567,7 @@ function TDFE.Append(source: TDFE): TDFE;
 var
   m64: TMS64;
   i: Integer;
-  DataFrame_: TDFBase;
+  DataFrame_: TDF_Base;
 begin
   Result := Self;
   if Self = source then
@@ -2528,7 +2588,7 @@ function TDFE.Assign(source: TDFE): TDFE;
 var
   m64: TMS64;
   i: Integer;
-  DataFrame_: TDFBase;
+  DataFrame_: TDF_Base;
 begin
   Result := Self;
   if Self = source then
@@ -2547,7 +2607,7 @@ begin
   FBit_64_Condition := source.FBit_64_Condition;
 end;
 
-function TDFE.Clone: TDFE;
+function TDFE.NewClone: TDFE;
 begin
   Result := TDFE.Create;
   Result.Assign(Self);
@@ -2555,9 +2615,9 @@ end;
 
 function TDFE.WriteString(v: SystemString): TDFE;
 var
-  Obj_: TDFString;
+  Obj_: TDF_String;
 begin
-  Obj_ := TDFString.Create(DataTypeToByte(rdtString));
+  Obj_ := TDF_String.Create(DataTypeToByte(rdtString));
   Obj_.Buffer := umlBytesOf(v);
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2565,9 +2625,19 @@ end;
 
 function TDFE.WriteString(v: TPascalString): TDFE;
 var
-  Obj_: TDFString;
+  Obj_: TDF_String;
 begin
-  Obj_ := TDFString.Create(DataTypeToByte(rdtString));
+  Obj_ := TDF_String.Create(DataTypeToByte(rdtString));
+  Obj_.Buffer := v.Bytes;
+  FDataList.Add_DFBase(Obj_);
+  Result := Self;
+end;
+
+function TDFE.WriteString(v: TUPascalString): TDFE;
+var
+  Obj_: TDF_String;
+begin
+  Obj_ := TDF_String.Create(DataTypeToByte(rdtString));
   Obj_.Buffer := v.Bytes;
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2580,9 +2650,9 @@ end;
 
 function TDFE.WriteInteger(v: Integer): TDFE;
 var
-  Obj_: TDFInteger;
+  Obj_: TDF_Integer;
 begin
-  Obj_ := TDFInteger.Create(DataTypeToByte(rdtInteger));
+  Obj_ := TDF_Integer.Create(DataTypeToByte(rdtInteger));
   Obj_.Buffer := v;
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2590,9 +2660,9 @@ end;
 
 function TDFE.WriteCardinal(v: Cardinal): TDFE;
 var
-  Obj_: TDFCardinal;
+  Obj_: TDF_Cardinal;
 begin
-  Obj_ := TDFCardinal.Create(DataTypeToByte(rdtCardinal));
+  Obj_ := TDF_Cardinal.Create(DataTypeToByte(rdtCardinal));
   Obj_.Buffer := v;
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2600,9 +2670,9 @@ end;
 
 function TDFE.WriteWORD(v: Word): TDFE;
 var
-  Obj_: TDFWord;
+  Obj_: TDF_Word;
 begin
-  Obj_ := TDFWord.Create(DataTypeToByte(rdtWORD));
+  Obj_ := TDF_Word.Create(DataTypeToByte(rdtWORD));
   Obj_.Buffer := v;
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2624,9 +2694,9 @@ end;
 
 function TDFE.WriteByte(v: Byte): TDFE;
 var
-  Obj_: TDFByte;
+  Obj_: TDF_Byte;
 begin
-  Obj_ := TDFByte.Create(DataTypeToByte(rdtByte));
+  Obj_ := TDF_Byte.Create(DataTypeToByte(rdtByte));
   Obj_.Buffer := v;
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2634,9 +2704,9 @@ end;
 
 function TDFE.WriteSingle(v: Single): TDFE;
 var
-  Obj_: TDFSingle;
+  Obj_: TDF_Single;
 begin
-  Obj_ := TDFSingle.Create(DataTypeToByte(rdtSingle));
+  Obj_ := TDF_Single.Create(DataTypeToByte(rdtSingle));
   Obj_.Buffer := v;
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2644,29 +2714,29 @@ end;
 
 function TDFE.WriteDouble(v: Double): TDFE;
 var
-  Obj_: TDFDouble;
+  Obj_: TDF_Double;
 begin
-  Obj_ := TDFDouble.Create(DataTypeToByte(rdtDouble));
+  Obj_ := TDF_Double.Create(DataTypeToByte(rdtDouble));
   Obj_.Buffer := v;
   FDataList.Add_DFBase(Obj_);
   Result := Self;
 end;
 
-function TDFE.WriteArrayInteger: TDFArrayInteger;
+function TDFE.WriteArrayInteger: TDF_ArrayInteger;
 begin
-  Result := TDFArrayInteger.Create(DataTypeToByte(rdtArrayInteger));
+  Result := TDF_ArrayInteger.Create(DataTypeToByte(rdtArrayInteger));
   FDataList.Add_DFBase(Result);
 end;
 
-function TDFE.WriteArrayShortInt: TDFArrayShortInt;
+function TDFE.WriteArrayShortInt: TDF_ArrayShortInt;
 begin
-  Result := TDFArrayShortInt.Create(DataTypeToByte(rdtArrayShortInt));
+  Result := TDF_ArrayShortInt.Create(DataTypeToByte(rdtArrayShortInt));
   FDataList.Add_DFBase(Result);
 end;
 
-function TDFE.WriteArrayByte: TDFArrayByte;
+function TDFE.WriteArrayByte: TDF_ArrayByte;
 begin
-  Result := TDFArrayByte.Create(DataTypeToByte(rdtArrayByte));
+  Result := TDF_ArrayByte.Create(DataTypeToByte(rdtArrayByte));
   FDataList.Add_DFBase(Result);
 end;
 
@@ -2676,29 +2746,29 @@ begin
   Result := Self;
 end;
 
-function TDFE.WriteArraySingle: TDFArraySingle;
+function TDFE.WriteArraySingle: TDF_ArraySingle;
 begin
-  Result := TDFArraySingle.Create(DataTypeToByte(rdtArraySingle));
+  Result := TDF_ArraySingle.Create(DataTypeToByte(rdtArraySingle));
   FDataList.Add_DFBase(Result);
 end;
 
-function TDFE.WriteArrayDouble: TDFArrayDouble;
+function TDFE.WriteArrayDouble: TDF_ArrayDouble;
 begin
-  Result := TDFArrayDouble.Create(DataTypeToByte(rdtArrayDouble));
+  Result := TDF_ArrayDouble.Create(DataTypeToByte(rdtArrayDouble));
   FDataList.Add_DFBase(Result);
 end;
 
-function TDFE.WriteArrayInt64: TDFArrayInt64;
+function TDFE.WriteArrayInt64: TDF_ArrayInt64;
 begin
-  Result := TDFArrayInt64.Create(DataTypeToByte(rdtArrayInt64));
+  Result := TDF_ArrayInt64.Create(DataTypeToByte(rdtArrayInt64));
   FDataList.Add_DFBase(Result);
 end;
 
 function TDFE.WriteMem64(v: TMem64): TDFE;
 var
-  Obj_: TDFStream;
+  Obj_: TDF_Stream;
 begin
-  Obj_ := TDFStream.Create(DataTypeToByte(rdtStream));
+  Obj_ := TDF_Stream.Create(DataTypeToByte(rdtStream));
   v.Position := 0;
   Obj_.Buffer64.CopyMem64(v, v.Size);
   FDataList.Add_DFBase(Obj_);
@@ -2707,9 +2777,9 @@ end;
 
 function TDFE.WriteStream(v: TCore_Stream): TDFE;
 var
-  Obj_: TDFStream;
+  Obj_: TDF_Stream;
 begin
-  Obj_ := TDFStream.Create(DataTypeToByte(rdtStream));
+  Obj_ := TDF_Stream.Create(DataTypeToByte(rdtStream));
   Obj_.Buffer := v;
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2717,9 +2787,9 @@ end;
 
 function TDFE.WriteStream(v: TMS64; bPos_, Size_: Int64): TDFE;
 var
-  Obj_: TDFStream;
+  Obj_: TDF_Stream;
 begin
-  Obj_ := TDFStream.Create(DataTypeToByte(rdtStream));
+  Obj_ := TDF_Stream.Create(DataTypeToByte(rdtStream));
   Obj_.Buffer64.Clear;
   Obj_.Buffer64.WritePtr(v.PosAsPtr(bPos_), Size_);
   FDataList.Add_DFBase(Obj_);
@@ -2728,9 +2798,9 @@ end;
 
 function TDFE.WriteVariant(v: Variant): TDFE;
 var
-  Obj_: TDFVariant;
+  Obj_: TDF_Variant;
 begin
-  Obj_ := TDFVariant.Create(DataTypeToByte(rdtVariant));
+  Obj_ := TDF_Variant.Create(DataTypeToByte(rdtVariant));
   Obj_.Buffer := v;
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2738,9 +2808,9 @@ end;
 
 function TDFE.WriteInt64(v: Int64): TDFE;
 var
-  Obj_: TDFInt64;
+  Obj_: TDF_Int64;
 begin
-  Obj_ := TDFInt64.Create(DataTypeToByte(rdtInt64));
+  Obj_ := TDF_Int64.Create(DataTypeToByte(rdtInt64));
   Obj_.Buffer := v;
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2748,9 +2818,35 @@ end;
 
 function TDFE.WriteUInt64(v: UInt64): TDFE;
 var
-  Obj_: TDFUInt64;
+  Obj_: TDF_UInt64;
 begin
-  Obj_ := TDFUInt64.Create(DataTypeToByte(rdtUInt64));
+  Obj_ := TDF_UInt64.Create(DataTypeToByte(rdtUInt64));
+  Obj_.Buffer := v;
+  FDataList.Add_DFBase(Obj_);
+  Result := Self;
+end;
+
+function TDFE.WriteArrayInt128: TDF_ArrayInt128;
+begin
+  Result := TDF_ArrayInt128.Create(DataTypeToByte(rdtArrayInt128));
+  FDataList.Add_DFBase(Result);
+end;
+
+function TDFE.WriteInt128(v: Int128): TDFE;
+var
+  Obj_: TDF_Int128;
+begin
+  Obj_ := TDF_Int128.Create(DataTypeToByte(rdtInt128));
+  Obj_.Buffer := v;
+  FDataList.Add_DFBase(Obj_);
+  Result := Self;
+end;
+
+function TDFE.WriteUInt128(v: UInt128): TDFE;
+var
+  Obj_: TDF_UInt128;
+begin
+  Obj_ := TDF_UInt128.Create(DataTypeToByte(rdtUInt128));
   Obj_.Buffer := v;
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2803,13 +2899,14 @@ begin
       L.Add(v[i]);
   WritePascalStrings(L);
   DisposeObject(L);
+  Result := Self;
 end;
 
 function TDFE.WriteDataFrame(v: TDFE): TDFE;
 var
-  Obj_: TDFStream;
+  Obj_: TDF_Stream;
 begin
-  Obj_ := TDFStream.Create(DataTypeToByte(rdtStream));
+  Obj_ := TDF_Stream.Create(DataTypeToByte(rdtStream));
   v.FastEncodeTo(Obj_.Buffer);
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2817,9 +2914,9 @@ end;
 
 function TDFE.WriteDataFrameCompressed(v: TDFE): TDFE;
 var
-  Obj_: TDFStream;
+  Obj_: TDF_Stream;
 begin
-  Obj_ := TDFStream.Create(DataTypeToByte(rdtStream));
+  Obj_ := TDF_Stream.Create(DataTypeToByte(rdtStream));
   v.EncodeAsSelectCompressor(Obj_.Buffer, True);
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2827,9 +2924,9 @@ end;
 
 function TDFE.WriteDataFrameZLib(v: TDFE): TDFE;
 var
-  Obj_: TDFStream;
+  Obj_: TDF_Stream;
 begin
-  Obj_ := TDFStream.Create(DataTypeToByte(rdtStream));
+  Obj_ := TDF_Stream.Create(DataTypeToByte(rdtStream));
   v.EncodeAsZLib(Obj_.Buffer, True);
   FDataList.Add_DFBase(Obj_);
   Result := Self;
@@ -2871,22 +2968,6 @@ begin
   m64.Position := 0;
   Result := WriteStream(m64);
   DisposeObject(m64);
-end;
-
-function TDFE.WriteSectionText(v: TSectionTextData): TDFE;
-var
-  m64: TMS64;
-begin
-  m64 := TMS64.Create;
-  v.SaveToStream(m64);
-  m64.Position := 0;
-  Result := WriteStream(m64);
-  DisposeObject(m64);
-end;
-
-function TDFE.WriteTextSection(v: TSectionTextData): TDFE;
-begin
-  Result := WriteSectionText(v);
 end;
 
 function TDFE.WriteJson(v: TZ_JsonObject): TDFE;
@@ -3075,6 +3156,17 @@ begin
   Result := WriteUInt64(v);
 end;
 
+// append new stream and write
+function TDFE.write(const Buf_; Count_: Int64): TDFE;
+var
+  s: TMS64;
+begin
+  s := TMS64.Create;
+  s.Write64(Buf_, Count_);
+  Result := WriteStream(s);
+  DisposeObject(s);
+end;
+
 function TDFE.WriteNM(NM: TNumberModule): TDFE;
 var
   D_: TDFE;
@@ -3088,7 +3180,6 @@ begin
 end;
 
 function TDFE.WriteNMPool(NMPool: TNumberModulePool): TDFE;
-
 var
   D_: TDFE;
 {$IFDEF FPC}
@@ -3128,41 +3219,57 @@ begin
   DisposeObject(D_);
 end;
 
-// append new stream and write
-function TDFE.write(const Buf_; Count_: Int64): TDFE;
+function TDFE.WriteOpCode(v: TOpCode): TDFE;
 var
-  s: TMS64;
+  m64: TMS64;
 begin
-  s := TMS64.Create;
-  s.Write64(Buf_, Count_);
-  Result := WriteStream(s);
-  DisposeObject(s);
+  m64 := TMS64.Create;
+  v.SaveToStream(m64);
+  m64.Position := 0;
+  Result := WriteStream(m64);
+  DisposeObject(m64);
+end;
+
+function TDFE.WriteSectionText(v: THashTextEngine): TDFE;
+var
+  m64: TMS64;
+begin
+  m64 := TMS64.Create;
+  v.SaveToStream(m64);
+  m64.Position := 0;
+  Result := WriteStream(m64);
+  DisposeObject(m64);
+end;
+
+function TDFE.WriteTextSection(v: THashTextEngine): TDFE;
+begin
+  Result := WriteSectionText(v);
 end;
 
 function TDFE.ReadString(index_: Integer): SystemString;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
   i: Integer;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFString then
-      Result := umlStringOf(TDFString(Obj_).Buffer).Text
-  else if Obj_ is TDFInteger then
-      Result := IntToStr(TDFInteger(Obj_).Buffer)
-  else if Obj_ is TDFCardinal then
-      Result := IntToStr(TDFCardinal(Obj_).Buffer)
-  else if Obj_ is TDFWord then
-      Result := IntToStr(TDFWord(Obj_).Buffer)
-  else if Obj_ is TDFByte then
-      Result := IntToStr(TDFByte(Obj_).Buffer)
-  else if Obj_ is TDFSingle then
-      Result := FloatToStr(TDFSingle(Obj_).Buffer)
-  else if Obj_ is TDFDouble then
-      Result := FloatToStr(TDFDouble(Obj_).Buffer)
-  else if Obj_ is TDFArrayInteger then
+  if Obj_ is TDF_String then
+      Result := umlStringOf(TDF_String(Obj_).Buffer).Text
+  else if Obj_ is TDF_Integer then
+      Result := IntToStr(TDF_Integer(Obj_).Buffer)
+  else if Obj_ is TDF_Cardinal then
+      Result := IntToStr(TDF_Cardinal(Obj_).Buffer)
+  else if Obj_ is TDF_Word then
+      Result := IntToStr(TDF_Word(Obj_).Buffer)
+  else if Obj_ is TDF_Byte then
+      Result := IntToStr(TDF_Byte(Obj_).Buffer)
+  else if Obj_ is TDF_Single then
+      Result := FloatToStr(TDF_Single(Obj_).Buffer)
+  else if Obj_ is TDF_Double then
+      Result := FloatToStr(TDF_Double(Obj_).Buffer)
+  else if Obj_ is TDF_ArrayInteger then
     begin
       Result := '(';
-      with TDFArrayInteger(Obj_) do
+      with TDF_ArrayInteger(Obj_) do
         begin
           for i := 0 to Count - 1 do
             if Result <> '(' then
@@ -3172,10 +3279,10 @@ begin
         end;
       Result := Result + ')';
     end
-  else if Obj_ is TDFArrayShortInt then
+  else if Obj_ is TDF_ArrayShortInt then
     begin
       Result := '(';
-      with TDFArrayShortInt(Obj_) do
+      with TDF_ArrayShortInt(Obj_) do
         begin
           for i := 0 to Count - 1 do
             if Result <> '(' then
@@ -3185,10 +3292,10 @@ begin
         end;
       Result := Result + ')';
     end
-  else if Obj_ is TDFArrayByte then
+  else if Obj_ is TDF_ArrayByte then
     begin
       Result := '(';
-      with TDFArrayByte(Obj_) do
+      with TDF_ArrayByte(Obj_) do
         begin
           for i := 0 to Count - 1 do
             if Result <> '(' then
@@ -3198,10 +3305,10 @@ begin
         end;
       Result := Result + ')';
     end
-  else if Obj_ is TDFArraySingle then
+  else if Obj_ is TDF_ArraySingle then
     begin
       Result := '(';
-      with TDFArraySingle(Obj_) do
+      with TDF_ArraySingle(Obj_) do
         begin
           for i := 0 to Count - 1 do
             if Result <> '(' then
@@ -3211,10 +3318,10 @@ begin
         end;
       Result := Result + ')';
     end
-  else if Obj_ is TDFArrayDouble then
+  else if Obj_ is TDF_ArrayDouble then
     begin
       Result := '(';
-      with TDFArrayDouble(Obj_) do
+      with TDF_ArrayDouble(Obj_) do
         begin
           for i := 0 to Count - 1 do
             if Result <> '(' then
@@ -3224,10 +3331,10 @@ begin
         end;
       Result := Result + ')';
     end
-  else if Obj_ is TDFArrayInt64 then
+  else if Obj_ is TDF_ArrayInt64 then
     begin
       Result := '(';
-      with TDFArrayInt64(Obj_) do
+      with TDF_ArrayInt64(Obj_) do
         begin
           for i := 0 to Count - 1 do
             if Result <> '(' then
@@ -3237,103 +3344,119 @@ begin
         end;
       Result := Result + ')';
     end
-  else if Obj_ is TDFVariant then
-      Result := umlVarToStr(TDFVariant(Obj_).Buffer)
-  else if Obj_ is TDFInt64 then
-      Result := IntToStr(TDFInt64(Obj_).Buffer)
-  else if Obj_ is TDFUInt64 then
+  else if Obj_ is TDF_Variant then
+      Result := umlVarToStr(TDF_Variant(Obj_).Buffer)
+  else if Obj_ is TDF_Int64 then
+      Result := IntToStr(TDF_Int64(Obj_).Buffer)
+  else if Obj_ is TDF_UInt64 then
 {$IFDEF FPC}
-    Result := IntToStr(TDFUInt64(Obj_).Buffer)
+    Result := IntToStr(TDF_UInt64(Obj_).Buffer)
 {$ELSE}
-    Result := UIntToStr(TDFUInt64(Obj_).Buffer)
+    Result := UIntToStr(TDF_UInt64(Obj_).Buffer)
 {$ENDIF}
+  else if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer.ToString.Text
+  else if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer.ToString.Text
   else
       Result := '';
 end;
 
 function TDFE.ReadInteger(index_: Integer): Integer;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFInteger then
-      Result := TDFInteger(Obj_).Buffer
-  else if Obj_ is TDFString then
-      Result := umlStrToInt(umlStringOf(TDFString(Obj_).Buffer), 0)
-  else if Obj_ is TDFCardinal then
-      Result := TDFCardinal(Obj_).Buffer
-  else if Obj_ is TDFWord then
-      Result := TDFWord(Obj_).Buffer
-  else if Obj_ is TDFByte then
-      Result := TDFByte(Obj_).Buffer
-  else if Obj_ is TDFSingle then
-      Result := Trunc(TDFSingle(Obj_).Buffer)
-  else if Obj_ is TDFDouble then
-      Result := Trunc(TDFDouble(Obj_).Buffer)
-  else if Obj_ is TDFVariant then
-      Result := (TDFVariant(Obj_).Buffer)
-  else if Obj_ is TDFInt64 then
-      Result := (TDFInt64(Obj_).Buffer)
-  else if Obj_ is TDFUInt64 then
-      Result := (TDFUInt64(Obj_).Buffer)
+  if Obj_ is TDF_Integer then
+      Result := TDF_Integer(Obj_).Buffer
+  else if Obj_ is TDF_String then
+      Result := umlStrToInt(umlStringOf(TDF_String(Obj_).Buffer), 0)
+  else if Obj_ is TDF_Cardinal then
+      Result := TDF_Cardinal(Obj_).Buffer
+  else if Obj_ is TDF_Word then
+      Result := TDF_Word(Obj_).Buffer
+  else if Obj_ is TDF_Byte then
+      Result := TDF_Byte(Obj_).Buffer
+  else if Obj_ is TDF_Single then
+      Result := Trunc(TDF_Single(Obj_).Buffer)
+  else if Obj_ is TDF_Double then
+      Result := Trunc(TDF_Double(Obj_).Buffer)
+  else if Obj_ is TDF_Variant then
+      Result := (TDF_Variant(Obj_).Buffer)
+  else if Obj_ is TDF_Int64 then
+      Result := (TDF_Int64(Obj_).Buffer)
+  else if Obj_ is TDF_UInt64 then
+      Result := (TDF_UInt64(Obj_).Buffer)
+  else if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer.ToInt32
+  else if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer.ToInt32
   else
       Result := 0;
 end;
 
 function TDFE.ReadCardinal(index_: Integer): Cardinal;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFCardinal then
-      Result := TDFCardinal(Obj_).Buffer
-  else if Obj_ is TDFString then
-      Result := umlStrToInt(umlStringOf(TDFString(Obj_).Buffer), 0)
-  else if Obj_ is TDFInteger then
-      Result := TDFInteger(Obj_).Buffer
-  else if Obj_ is TDFWord then
-      Result := TDFWord(Obj_).Buffer
-  else if Obj_ is TDFByte then
-      Result := TDFByte(Obj_).Buffer
-  else if Obj_ is TDFSingle then
-      Result := Trunc(TDFSingle(Obj_).Buffer)
-  else if Obj_ is TDFDouble then
-      Result := Trunc(TDFDouble(Obj_).Buffer)
-  else if Obj_ is TDFVariant then
-      Result := (TDFVariant(Obj_).Buffer)
-  else if Obj_ is TDFInt64 then
-      Result := (TDFInt64(Obj_).Buffer)
-  else if Obj_ is TDFUInt64 then
-      Result := (TDFUInt64(Obj_).Buffer)
+  if Obj_ is TDF_Cardinal then
+      Result := TDF_Cardinal(Obj_).Buffer
+  else if Obj_ is TDF_String then
+      Result := umlStrToInt(umlStringOf(TDF_String(Obj_).Buffer), 0)
+  else if Obj_ is TDF_Integer then
+      Result := TDF_Integer(Obj_).Buffer
+  else if Obj_ is TDF_Word then
+      Result := TDF_Word(Obj_).Buffer
+  else if Obj_ is TDF_Byte then
+      Result := TDF_Byte(Obj_).Buffer
+  else if Obj_ is TDF_Single then
+      Result := Trunc(TDF_Single(Obj_).Buffer)
+  else if Obj_ is TDF_Double then
+      Result := Trunc(TDF_Double(Obj_).Buffer)
+  else if Obj_ is TDF_Variant then
+      Result := (TDF_Variant(Obj_).Buffer)
+  else if Obj_ is TDF_Int64 then
+      Result := (TDF_Int64(Obj_).Buffer)
+  else if Obj_ is TDF_UInt64 then
+      Result := (TDF_UInt64(Obj_).Buffer)
+  else if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer.ToUInt32
+  else if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer.ToUInt32
   else
       Result := 0;
 end;
 
 function TDFE.ReadWord(index_: Integer): Word;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFWord then
-      Result := TDFWord(Obj_).Buffer
-  else if Obj_ is TDFString then
-      Result := umlStrToInt(umlStringOf(TDFString(Obj_).Buffer), 0)
-  else if Obj_ is TDFInteger then
-      Result := TDFInteger(Obj_).Buffer
-  else if Obj_ is TDFCardinal then
-      Result := TDFCardinal(Obj_).Buffer
-  else if Obj_ is TDFByte then
-      Result := TDFByte(Obj_).Buffer
-  else if Obj_ is TDFSingle then
-      Result := Trunc(TDFSingle(Obj_).Buffer)
-  else if Obj_ is TDFDouble then
-      Result := Trunc(TDFDouble(Obj_).Buffer)
-  else if Obj_ is TDFVariant then
-      Result := (TDFVariant(Obj_).Buffer)
-  else if Obj_ is TDFInt64 then
-      Result := (TDFInt64(Obj_).Buffer)
-  else if Obj_ is TDFUInt64 then
-      Result := (TDFUInt64(Obj_).Buffer)
+  if Obj_ is TDF_Word then
+      Result := TDF_Word(Obj_).Buffer
+  else if Obj_ is TDF_String then
+      Result := umlStrToInt(umlStringOf(TDF_String(Obj_).Buffer), 0)
+  else if Obj_ is TDF_Integer then
+      Result := TDF_Integer(Obj_).Buffer
+  else if Obj_ is TDF_Cardinal then
+      Result := TDF_Cardinal(Obj_).Buffer
+  else if Obj_ is TDF_Byte then
+      Result := TDF_Byte(Obj_).Buffer
+  else if Obj_ is TDF_Single then
+      Result := Trunc(TDF_Single(Obj_).Buffer)
+  else if Obj_ is TDF_Double then
+      Result := Trunc(TDF_Double(Obj_).Buffer)
+  else if Obj_ is TDF_Variant then
+      Result := (TDF_Variant(Obj_).Buffer)
+  else if Obj_ is TDF_Int64 then
+      Result := (TDF_Int64(Obj_).Buffer)
+  else if Obj_ is TDF_UInt64 then
+      Result := (TDF_UInt64(Obj_).Buffer)
+  else if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer.ToUInt16
+  else if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer.ToUInt16
   else
       Result := 0;
 end;
@@ -3350,120 +3473,141 @@ end;
 
 function TDFE.ReadByte(index_: Integer): Byte;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFByte then
-      Result := TDFByte(Obj_).Buffer
-  else if Obj_ is TDFString then
-      Result := umlStrToInt(umlStringOf(TDFString(Obj_).Buffer), 0)
-  else if Obj_ is TDFInteger then
-      Result := TDFInteger(Obj_).Buffer
-  else if Obj_ is TDFCardinal then
-      Result := TDFCardinal(Obj_).Buffer
-  else if Obj_ is TDFWord then
-      Result := TDFWord(Obj_).Buffer
-  else if Obj_ is TDFSingle then
-      Result := Trunc(TDFSingle(Obj_).Buffer)
-  else if Obj_ is TDFDouble then
-      Result := Trunc(TDFDouble(Obj_).Buffer)
-  else if Obj_ is TDFVariant then
-      Result := (TDFVariant(Obj_).Buffer)
-  else if Obj_ is TDFInt64 then
-      Result := (TDFInt64(Obj_).Buffer)
-  else if Obj_ is TDFUInt64 then
-      Result := (TDFUInt64(Obj_).Buffer)
+  if Obj_ is TDF_Byte then
+      Result := TDF_Byte(Obj_).Buffer
+  else if Obj_ is TDF_String then
+      Result := umlStrToInt(umlStringOf(TDF_String(Obj_).Buffer), 0)
+  else if Obj_ is TDF_Integer then
+      Result := TDF_Integer(Obj_).Buffer
+  else if Obj_ is TDF_Cardinal then
+      Result := TDF_Cardinal(Obj_).Buffer
+  else if Obj_ is TDF_Word then
+      Result := TDF_Word(Obj_).Buffer
+  else if Obj_ is TDF_Single then
+      Result := Trunc(TDF_Single(Obj_).Buffer)
+  else if Obj_ is TDF_Double then
+      Result := Trunc(TDF_Double(Obj_).Buffer)
+  else if Obj_ is TDF_Variant then
+      Result := (TDF_Variant(Obj_).Buffer)
+  else if Obj_ is TDF_Int64 then
+      Result := (TDF_Int64(Obj_).Buffer)
+  else if Obj_ is TDF_UInt64 then
+      Result := (TDF_UInt64(Obj_).Buffer)
+  else if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer.ToUInt8
+  else if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer.ToUInt8
   else
       Result := 0;
 end;
 
 function TDFE.ReadSingle(index_: Integer): Single;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFSingle then
-      Result := TDFSingle(Obj_).Buffer
-  else if Obj_ is TDFString then
-      Result := umlStrToFloat(umlStringOf(TDFString(Obj_).Buffer), 0)
-  else if Obj_ is TDFInteger then
-      Result := TDFInteger(Obj_).Buffer
-  else if Obj_ is TDFCardinal then
-      Result := TDFCardinal(Obj_).Buffer
-  else if Obj_ is TDFWord then
-      Result := TDFWord(Obj_).Buffer
-  else if Obj_ is TDFByte then
-      Result := TDFByte(Obj_).Buffer
-  else if Obj_ is TDFDouble then
-      Result := TDFDouble(Obj_).Buffer
-  else if Obj_ is TDFVariant then
-      Result := (TDFVariant(Obj_).Buffer)
-  else if Obj_ is TDFInt64 then
-      Result := (TDFInt64(Obj_).Buffer)
-  else if Obj_ is TDFUInt64 then
-      Result := (TDFUInt64(Obj_).Buffer)
+  if Obj_ is TDF_Single then
+      Result := TDF_Single(Obj_).Buffer
+  else if Obj_ is TDF_String then
+      Result := umlStrToFloat(umlStringOf(TDF_String(Obj_).Buffer), 0)
+  else if Obj_ is TDF_Integer then
+      Result := TDF_Integer(Obj_).Buffer
+  else if Obj_ is TDF_Cardinal then
+      Result := TDF_Cardinal(Obj_).Buffer
+  else if Obj_ is TDF_Word then
+      Result := TDF_Word(Obj_).Buffer
+  else if Obj_ is TDF_Byte then
+      Result := TDF_Byte(Obj_).Buffer
+  else if Obj_ is TDF_Double then
+      Result := TDF_Double(Obj_).Buffer
+  else if Obj_ is TDF_Variant then
+      Result := (TDF_Variant(Obj_).Buffer)
+  else if Obj_ is TDF_Int64 then
+      Result := (TDF_Int64(Obj_).Buffer)
+  else if Obj_ is TDF_UInt64 then
+      Result := (TDF_UInt64(Obj_).Buffer)
+  else if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer.ToInt32
+  else if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer.ToInt32
   else
       Result := 0;
 end;
 
 function TDFE.ReadDouble(index_: Integer): Double;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFDouble then
-      Result := TDFDouble(Obj_).Buffer
-  else if Obj_ is TDFString then
-      Result := umlStrToFloat(umlStringOf(TDFString(Obj_).Buffer), 0)
-  else if Obj_ is TDFInteger then
-      Result := TDFInteger(Obj_).Buffer
-  else if Obj_ is TDFCardinal then
-      Result := TDFCardinal(Obj_).Buffer
-  else if Obj_ is TDFWord then
-      Result := TDFWord(Obj_).Buffer
-  else if Obj_ is TDFByte then
-      Result := TDFByte(Obj_).Buffer
-  else if Obj_ is TDFSingle then
-      Result := TDFSingle(Obj_).Buffer
-  else if Obj_ is TDFVariant then
-      Result := (TDFVariant(Obj_).Buffer)
-  else if Obj_ is TDFInt64 then
-      Result := (TDFInt64(Obj_).Buffer)
-  else if Obj_ is TDFUInt64 then
-      Result := (TDFUInt64(Obj_).Buffer)
+  if Obj_ is TDF_Double then
+      Result := TDF_Double(Obj_).Buffer
+  else if Obj_ is TDF_String then
+      Result := umlStrToFloat(umlStringOf(TDF_String(Obj_).Buffer), 0)
+  else if Obj_ is TDF_Integer then
+      Result := TDF_Integer(Obj_).Buffer
+  else if Obj_ is TDF_Cardinal then
+      Result := TDF_Cardinal(Obj_).Buffer
+  else if Obj_ is TDF_Word then
+      Result := TDF_Word(Obj_).Buffer
+  else if Obj_ is TDF_Byte then
+      Result := TDF_Byte(Obj_).Buffer
+  else if Obj_ is TDF_Single then
+      Result := TDF_Single(Obj_).Buffer
+  else if Obj_ is TDF_Variant then
+      Result := (TDF_Variant(Obj_).Buffer)
+  else if Obj_ is TDF_Int64 then
+      Result := (TDF_Int64(Obj_).Buffer)
+  else if Obj_ is TDF_UInt64 then
+      Result := (TDF_UInt64(Obj_).Buffer)
+  else if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer.ToInt64
+  else if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer.ToInt64
   else
       Result := 0;
 end;
 
-function TDFE.ReadArrayInteger(index_: Integer): TDFArrayInteger;
+function TDFE.ReadArrayInteger(index_: Integer): TDF_ArrayInteger;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFArrayInteger then
-      Result := TDFArrayInteger(Obj_)
+  if Obj_ is TDF_ArrayInteger then
+    begin
+      Result := Obj_ as TDF_ArrayInteger;
+      Result.Buffer__.Position := 0;
+    end
   else
       Result := nil;
 end;
 
-function TDFE.ReadArrayShortInt(index_: Integer): TDFArrayShortInt;
+function TDFE.ReadArrayShortInt(index_: Integer): TDF_ArrayShortInt;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFArrayShortInt then
-      Result := TDFArrayShortInt(Obj_)
+  if Obj_ is TDF_ArrayShortInt then
+    begin
+      Result := Obj_ as TDF_ArrayShortInt;
+      Result.Buffer__.Position := 0;
+    end
   else
       Result := nil;
 end;
 
-function TDFE.ReadArrayByte(index_: Integer): TDFArrayByte;
+function TDFE.ReadArrayByte(index_: Integer): TDF_ArrayByte;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFArrayByte then
-      Result := TDFArrayByte(Obj_)
+  if Obj_ is TDF_ArrayByte then
+    begin
+      Result := Obj_ as TDF_ArrayByte;
+      Result.Buffer__.Position := 0;
+    end
   else
       Result := nil;
 end;
@@ -3474,49 +3618,58 @@ begin
       GetBuff(@Result[0]);
 end;
 
-function TDFE.ReadArraySingle(index_: Integer): TDFArraySingle;
+function TDFE.ReadArraySingle(index_: Integer): TDF_ArraySingle;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFArraySingle then
-      Result := TDFArraySingle(Obj_)
+  if Obj_ is TDF_ArraySingle then
+    begin
+      Result := Obj_ as TDF_ArraySingle;
+      Result.Buffer__.Position := 0;
+    end
   else
       Result := nil;
 end;
 
-function TDFE.ReadArrayDouble(index_: Integer): TDFArrayDouble;
+function TDFE.ReadArrayDouble(index_: Integer): TDF_ArrayDouble;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFArrayDouble then
-      Result := TDFArrayDouble(Obj_)
+  if Obj_ is TDF_ArrayDouble then
+    begin
+      Result := Obj_ as TDF_ArrayDouble;
+      Result.Buffer__.Position := 0;
+    end
   else
       Result := nil;
 end;
 
-function TDFE.ReadArrayInt64(index_: Integer): TDFArrayInt64;
+function TDFE.ReadArrayInt64(index_: Integer): TDF_ArrayInt64;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFArrayInt64 then
-      Result := TDFArrayInt64(Obj_)
+  if Obj_ is TDF_ArrayInt64 then
+    begin
+      Result := Obj_ as TDF_ArrayInt64;
+      Result.Buffer__.Position := 0;
+    end
   else
       Result := nil;
 end;
 
 procedure TDFE.ReadMem64(index_: Integer; output: TMem64);
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
   LNeedResetPos: Boolean;
 begin
   Obj_ := Data[index_];
   LNeedResetPos := output.Size = 0;
-  if Obj_ is TDFStream then
+  if Obj_ is TDF_Stream then
     begin
-      with TDFStream(Obj_) do
+      with TDF_Stream(Obj_) do
         begin
           Buffer64.Position := 0;
           output.CopyFrom(Buffer64, Buffer64.Size);
@@ -3529,16 +3682,48 @@ begin
       output.Position := 0;
 end;
 
+procedure TDFE.ReadMem64_As_Mapping(index_: Integer; output: TMem64);
+var
+  Obj_: TDF_Base;
+begin
+  Obj_ := Data[index_];
+  if Obj_ is TDF_Stream then
+    begin
+      with TDF_Stream(Obj_) do
+        begin
+          output.Mapping(Buffer64.Memory, Buffer64.Size);
+        end;
+    end
+  else
+      RaiseInfo('no support');
+end;
+
+procedure TDFE.ReadMS64_As_Mapping(index_: Integer; output: TMS64);
+var
+  Obj_: TDF_Base;
+begin
+  Obj_ := Data[index_];
+  if Obj_ is TDF_Stream then
+    begin
+      with TDF_Stream(Obj_) do
+        begin
+          output.Mapping(Buffer64.Memory, Buffer64.Size);
+        end;
+    end
+  else
+      RaiseInfo('no support');
+end;
+
 procedure TDFE.ReadStream(index_: Integer; output: TCore_Stream);
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
   LNeedResetPos: Boolean;
 begin
   Obj_ := Data[index_];
   LNeedResetPos := output.Size = 0;
-  if Obj_ is TDFStream then
+  if Obj_ is TDF_Stream then
     begin
-      with TDFStream(Obj_) do
+      with TDF_Stream(Obj_) do
         begin
           if (output is TMS64) and (output.Size = 0) then
             begin
@@ -3560,81 +3745,173 @@ end;
 
 function TDFE.ReadVariant(index_: Integer): Variant;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFVariant then
-      Result := TDFVariant(Obj_).Buffer
-  else if Obj_ is TDFString then
-      Result := TDFString(Obj_).Buffer
-  else if Obj_ is TDFInteger then
-      Result := TDFInteger(Obj_).Buffer
-  else if Obj_ is TDFCardinal then
-      Result := TDFCardinal(Obj_).Buffer
-  else if Obj_ is TDFWord then
-      Result := TDFWord(Obj_).Buffer
-  else if Obj_ is TDFByte then
-      Result := TDFByte(Obj_).Buffer
-  else if Obj_ is TDFSingle then
-      Result := TDFSingle(Obj_).Buffer
-  else if Obj_ is TDFDouble then
-      Result := TDFDouble(Obj_).Buffer
-  else if Obj_ is TDFInt64 then
-      Result := (TDFInt64(Obj_).Buffer)
+  if Obj_ is TDF_Variant then
+      Result := TDF_Variant(Obj_).Buffer
+  else if Obj_ is TDF_String then
+      Result := TDF_String(Obj_).Buffer
+  else if Obj_ is TDF_Integer then
+      Result := TDF_Integer(Obj_).Buffer
+  else if Obj_ is TDF_Cardinal then
+      Result := TDF_Cardinal(Obj_).Buffer
+  else if Obj_ is TDF_Word then
+      Result := TDF_Word(Obj_).Buffer
+  else if Obj_ is TDF_Byte then
+      Result := TDF_Byte(Obj_).Buffer
+  else if Obj_ is TDF_Single then
+      Result := TDF_Single(Obj_).Buffer
+  else if Obj_ is TDF_Double then
+      Result := TDF_Double(Obj_).Buffer
+  else if Obj_ is TDF_Int64 then
+      Result := (TDF_Int64(Obj_).Buffer)
+  else if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer.ToString.Text
+  else if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer.ToString.Text
   else
       Result := 0;
 end;
 
 function TDFE.ReadInt64(index_: Integer): Int64;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFInt64 then
-      Result := TDFInt64(Obj_).Buffer
-  else if Obj_ is TDFUInt64 then
-      Result := TDFUInt64(Obj_).Buffer
-  else if Obj_ is TDFInteger then
-      Result := TDFInteger(Obj_).Buffer
-  else if Obj_ is TDFCardinal then
-      Result := TDFCardinal(Obj_).Buffer
-  else if Obj_ is TDFWord then
-      Result := TDFWord(Obj_).Buffer
-  else if Obj_ is TDFByte then
-      Result := TDFByte(Obj_).Buffer
-  else if Obj_ is TDFSingle then
-      Result := Trunc(TDFSingle(Obj_).Buffer)
-  else if Obj_ is TDFDouble then
-      Result := Trunc(TDFDouble(Obj_).Buffer)
-  else if Obj_ is TDFVariant then
-      Result := TDFVariant(Obj_).Buffer
+  if Obj_ is TDF_Int64 then
+      Result := TDF_Int64(Obj_).Buffer
+  else if Obj_ is TDF_UInt64 then
+      Result := TDF_UInt64(Obj_).Buffer
+  else if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer.ToInt64
+  else if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer.ToInt64
+  else if Obj_ is TDF_Integer then
+      Result := TDF_Integer(Obj_).Buffer
+  else if Obj_ is TDF_Cardinal then
+      Result := TDF_Cardinal(Obj_).Buffer
+  else if Obj_ is TDF_Word then
+      Result := TDF_Word(Obj_).Buffer
+  else if Obj_ is TDF_Byte then
+      Result := TDF_Byte(Obj_).Buffer
+  else if Obj_ is TDF_Single then
+      Result := Trunc(TDF_Single(Obj_).Buffer)
+  else if Obj_ is TDF_Double then
+      Result := Trunc(TDF_Double(Obj_).Buffer)
+  else if Obj_ is TDF_Variant then
+      Result := TDF_Variant(Obj_).Buffer
   else
       Result := 0;
 end;
 
 function TDFE.ReadUInt64(index_: Integer): UInt64;
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFUInt64 then
-      Result := TDFUInt64(Obj_).Buffer
-  else if Obj_ is TDFInt64 then
-      Result := TDFInt64(Obj_).Buffer
-  else if Obj_ is TDFInteger then
-      Result := TDFInteger(Obj_).Buffer
-  else if Obj_ is TDFCardinal then
-      Result := TDFCardinal(Obj_).Buffer
-  else if Obj_ is TDFWord then
-      Result := TDFWord(Obj_).Buffer
-  else if Obj_ is TDFByte then
-      Result := TDFByte(Obj_).Buffer
-  else if Obj_ is TDFSingle then
-      Result := Trunc(TDFSingle(Obj_).Buffer)
-  else if Obj_ is TDFDouble then
-      Result := Trunc(TDFDouble(Obj_).Buffer)
-  else if Obj_ is TDFVariant then
-      Result := TDFVariant(Obj_).Buffer
+  if Obj_ is TDF_UInt64 then
+      Result := TDF_UInt64(Obj_).Buffer
+  else if Obj_ is TDF_Int64 then
+      Result := TDF_Int64(Obj_).Buffer
+  else if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer.ToUInt64
+  else if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer.ToUInt64
+  else if Obj_ is TDF_Integer then
+      Result := TDF_Integer(Obj_).Buffer
+  else if Obj_ is TDF_Cardinal then
+      Result := TDF_Cardinal(Obj_).Buffer
+  else if Obj_ is TDF_Word then
+      Result := TDF_Word(Obj_).Buffer
+  else if Obj_ is TDF_Byte then
+      Result := TDF_Byte(Obj_).Buffer
+  else if Obj_ is TDF_Single then
+      Result := Trunc(TDF_Single(Obj_).Buffer)
+  else if Obj_ is TDF_Double then
+      Result := Trunc(TDF_Double(Obj_).Buffer)
+  else if Obj_ is TDF_Variant then
+      Result := TDF_Variant(Obj_).Buffer
+  else
+      Result := 0;
+end;
+
+function TDFE.ReadArrayInt128(index_: Integer): TDF_ArrayInt128;
+var
+  Obj_: TDF_Base;
+begin
+  Obj_ := Data[index_];
+  if Obj_ is TDF_ArrayInt128 then
+    begin
+      Result := Obj_ as TDF_ArrayInt128;
+      Result.Buffer__.Position := 0;
+    end
+  else
+      Result := nil;
+end;
+
+function TDFE.ReadInt128(index_: Integer): Int128;
+var
+  Obj_: TDF_Base;
+begin
+  Obj_ := Data[index_];
+  if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer
+  else if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer
+  else if Obj_ is TDF_String then
+      Result := umlStringOf(TDF_String(Obj_).Buffer).Text
+  else if Obj_ is TDF_Int64 then
+      Result := TDF_Int64(Obj_).Buffer
+  else if Obj_ is TDF_UInt64 then
+      Result := TDF_UInt64(Obj_).Buffer
+  else if Obj_ is TDF_Integer then
+      Result := TDF_Integer(Obj_).Buffer
+  else if Obj_ is TDF_Cardinal then
+      Result := TDF_Cardinal(Obj_).Buffer
+  else if Obj_ is TDF_Word then
+      Result := TDF_Word(Obj_).Buffer
+  else if Obj_ is TDF_Byte then
+      Result := TDF_Byte(Obj_).Buffer
+  else if Obj_ is TDF_Single then
+      Result := Trunc(TDF_Single(Obj_).Buffer)
+  else if Obj_ is TDF_Double then
+      Result := Trunc(TDF_Double(Obj_).Buffer)
+  else if Obj_ is TDF_Variant then
+      Result := VarToStr(TDF_Variant(Obj_).Buffer)
+  else
+      Result := 0;
+end;
+
+function TDFE.ReadUInt128(index_: Integer): UInt128;
+var
+  Obj_: TDF_Base;
+begin
+  Obj_ := Data[index_];
+  if Obj_ is TDF_UInt128 then
+      Result := TDF_UInt128(Obj_).Buffer
+  else if Obj_ is TDF_Int128 then
+      Result := TDF_Int128(Obj_).Buffer
+  else if Obj_ is TDF_String then
+      Result := umlStringOf(TDF_String(Obj_).Buffer).Text
+  else if Obj_ is TDF_Int64 then
+      Result := TDF_Int64(Obj_).Buffer
+  else if Obj_ is TDF_UInt64 then
+      Result := TDF_UInt64(Obj_).Buffer
+  else if Obj_ is TDF_Integer then
+      Result := TDF_Integer(Obj_).Buffer
+  else if Obj_ is TDF_Cardinal then
+      Result := TDF_Cardinal(Obj_).Buffer
+  else if Obj_ is TDF_Word then
+      Result := TDF_Word(Obj_).Buffer
+  else if Obj_ is TDF_Byte then
+      Result := TDF_Byte(Obj_).Buffer
+  else if Obj_ is TDF_Single then
+      Result := Trunc(TDF_Single(Obj_).Buffer)
+  else if Obj_ is TDF_Double then
+      Result := Trunc(TDF_Double(Obj_).Buffer)
+  else if Obj_ is TDF_Variant then
+      Result := VarToStr(TDF_Variant(Obj_).Buffer)
   else
       Result := 0;
 end;
@@ -3644,7 +3921,7 @@ var
   m64: TMS64;
 begin
   m64 := TMS64.Create;
-  ReadStream(index_, m64);
+  ReadMS64_As_Mapping(index_, m64);
   m64.Position := 0;
 
 {$IFDEF FPC}
@@ -3660,7 +3937,7 @@ var
   m64: TMS64;
 begin
   m64 := TMS64.Create;
-  ReadStream(index_, m64);
+  ReadMS64_As_Mapping(index_, m64);
   m64.Position := 0;
 
   output.LoadFromStream(m64);
@@ -3672,7 +3949,7 @@ var
   m64: TMS64;
 begin
   m64 := TMS64.Create;
-  ReadStream(index_, m64);
+  ReadMS64_As_Mapping(index_, m64);
   m64.Position := 0;
 
   output.LoadFromStream(m64);
@@ -3694,15 +3971,15 @@ end;
 
 procedure TDFE.ReadDataFrame(index_: Integer; output: TDFE);
 var
-  Obj_: TDFBase;
+  Obj_: TDF_Base;
   m64: TMS64;
 begin
   Obj_ := Data[index_];
-  if Obj_ is TDFStream then
+  if Obj_ is TDF_Stream then
     begin
-      TDFStream(Obj_).Buffer.Position := 0;
-      output.DecodeFrom(TDFStream(Obj_).Buffer, True);
-      TDFStream(Obj_).Buffer.Position := 0;
+      TDF_Stream(Obj_).Buffer.Position := 0;
+      output.DecodeFrom(TDF_Stream(Obj_).Buffer, True);
+      TDF_Stream(Obj_).Buffer.Position := 0;
     end
   else
     begin
@@ -3730,7 +4007,7 @@ var
   hash_: THashStringTextStream;
 begin
   m64 := TMS64.Create;
-  ReadStream(index_, m64);
+  ReadMS64_As_Mapping(index_, m64);
   m64.Position := 0;
   hash_ := THashStringTextStream.Create(output);
   hash_.LoadFromStream(m64);
@@ -3744,7 +4021,7 @@ var
   hash_: THashVariantTextStream;
 begin
   m64 := TMS64.Create;
-  ReadStream(index_, m64);
+  ReadMS64_As_Mapping(index_, m64);
   m64.Position := 0;
   hash_ := THashVariantTextStream.Create(output);
   hash_.LoadFromStream(m64);
@@ -3752,28 +4029,12 @@ begin
   DisposeObject(m64);
 end;
 
-procedure TDFE.ReadSectionText(index_: Integer; output: TSectionTextData);
-var
-  m64: TMS64;
-begin
-  m64 := TMS64.Create;
-  ReadStream(index_, m64);
-  m64.Position := 0;
-  output.LoadFromStream(m64);
-  DisposeObject(m64);
-end;
-
-procedure TDFE.ReadTextSection(index_: Integer; output: TSectionTextData);
-begin
-  ReadSectionText(index_, output);
-end;
-
 procedure TDFE.ReadJson(index_: Integer; output: TZ_JsonObject);
 var
   m64: TMS64;
 begin
   m64 := TMS64.Create;
-  ReadStream(index_, m64);
+  ReadMS64_As_Mapping(index_, m64);
   m64.Position := 0;
   output.Clear;
   output.LoadFromStream(m64);
@@ -3788,7 +4049,7 @@ var
   m64: TMS64;
 begin
   m64 := TMS64.Create;
-  ReadStream(index_, m64);
+  ReadMS64_As_Mapping(index_, m64);
   m64.Position := 0;
   output.Clear;
   output.LoadFromStream(m64, TEncoding.UTF8, True);
@@ -3940,6 +4201,16 @@ begin
   Result := ReadUInt64(index_);
 end;
 
+procedure TDFE.Read(index_: Integer; var Buf_; Count_: Int64);
+var
+  s: TMS64;
+begin
+  s := TMS64.Create;
+  ReadStream(index_, s);
+  s.Read64(Buf_, Count_);
+  DisposeObject(s);
+end;
+
 procedure TDFE.ReadNM(index_: Integer; output: TNumberModule);
 var
   D_: TDFE;
@@ -3984,17 +4255,34 @@ begin
   DisposeObject(L_);
 end;
 
-procedure TDFE.Read(index_: Integer; var Buf_; Count_: Int64);
+procedure TDFE.ReadOpCode(index_: Integer; output: TOpCode);
 var
-  s: TMS64;
+  m64: TMS64;
 begin
-  s := TMS64.Create;
-  ReadStream(index_, s);
-  s.Read64(Buf_, Count_);
-  DisposeObject(s);
+  m64 := TMS64.Create;
+  ReadMS64_As_Mapping(index_, m64);
+  m64.Position := 0;
+  TOpCode.LoadFromStream(m64, output);
+  DisposeObject(m64);
 end;
 
-function TDFE.Read(index_: Integer): TDFBase;
+procedure TDFE.ReadSectionText(index_: Integer; output: THashTextEngine);
+var
+  m64: TMS64;
+begin
+  m64 := TMS64.Create;
+  ReadMS64_As_Mapping(index_, m64);
+  m64.Position := 0;
+  output.LoadFromStream(m64);
+  DisposeObject(m64);
+end;
+
+procedure TDFE.ReadTextSection(index_: Integer; output: THashTextEngine);
+begin
+  ReadSectionText(index_, output);
+end;
+
+function TDFE.Read(index_: Integer): TDF_Base;
 begin
   Result := Data[index_];
 end;
@@ -4040,7 +4328,7 @@ type
 var
   head_: THead32_;
   i: Integer;
-  DataFrame_: TDFBase;
+  DataFrame_: TDF_Base;
   ID: Byte;
 begin
   Result := Count;
@@ -4082,7 +4370,7 @@ type
 var
   head_: THead64_;
   i: Integer;
-  DataFrame_: TDFBase;
+  DataFrame_: TDF_Base;
   ID: Byte;
 begin
   Result := Count;
@@ -4129,7 +4417,7 @@ end;
 function TDFE.EncodeTo(output: TCore_Stream; const FastMode, AutoCompressed: Boolean): Integer;
 var
   i: Integer;
-  DataFrame_: TDFBase;
+  DataFrame_: TDF_Base;
   StoreStream, nStream: TMS64;
   ID: Byte;
 
@@ -4257,138 +4545,10 @@ begin
   DisposeObject(m64);
 end;
 
-procedure TDFE.EncodeAsPublicJson(var output: TPascalString);
-var
-  m64: TMS64;
-  buff: TBytes;
-begin
-  m64 := TMS64.Create;
-  EncodeAsPublicJson(m64);
-  SetLength(buff, m64.Size);
-  CopyPtr(m64.Memory, @buff[0], m64.Size);
-  DisposeObject(m64);
-  output.Bytes := buff;
-  SetLength(buff, 0);
-end;
-
-procedure TDFE.EncodeAsPublicJson(output: TCore_Stream);
-var
-  j: TZ_JsonObject;
-  i: Integer;
-begin
-  j := TZ_JsonObject.Create;
-  j.s['help'] := 'This JSON with TDFE encode';
-
-  for i := 0 to Count - 1 do
-    begin
-      j.A['Ref'].Add(TDFBase(FDataList[i]).FID);
-      TDFBase(FDataList[i]).SaveToJson(j.A['Data'], i);
-    end;
-
-  j.SaveToStream(output, True);
-
-  DisposeObject(j);
-end;
-
-procedure TDFE.EncodeAsJson(output: TCore_Stream);
-var
-  j: TZ_JsonObject;
-  i: Integer;
-  DataFrame_: TDFBase;
-begin
-  j := TZ_JsonObject.Create;
-
-  for i := 0 to Count - 1 do
-    begin
-      DataFrame_ := TDFBase(FDataList[i]);
-      DataFrame_.SaveToJson(j.A['Data'], i);
-      j.A['Ref'].Add(DataFrame_.FID);
-    end;
-
-  j.SaveToStream(output, False);
-
-  DisposeObject(j);
-end;
-
-procedure TDFE.EncodeAsJson(Json: TZ_JsonObject);
-var
-  i: Integer;
-  DataFrame_: TDFBase;
-begin
-  Json.Clear;
-  for i := 0 to Count - 1 do
-    begin
-      DataFrame_ := TDFBase(FDataList[i]);
-      DataFrame_.SaveToJson(Json.A['Data'], i);
-      Json.A['Ref'].Add(DataFrame_.FID);
-    end;
-end;
-
-procedure TDFE.DecodeFromJson(stream: TCore_Stream);
-var
-  j: TZ_JsonObject;
-  t: Byte;
-  i: Integer;
-  DataFrame_: TDFBase;
-begin
-  Clear;
-  j := TZ_JsonObject.Create;
-  try
-      j.LoadFromStream(stream);
-  except
-    DisposeObject(j);
-    exit;
-  end;
-
-  try
-    for i := 0 to j.A['Ref'].Count - 1 do
-      begin
-        t := j.A['Ref'].i[i];
-        DataFrame_ := AddData(ByteToDataType(t));
-        DataFrame_.LoadFromJson(j.A['Data'], i);
-      end;
-  except
-    DisposeObject(j);
-    exit;
-  end;
-
-  DisposeObject(j);
-end;
-
-procedure TDFE.DecodeFromJson(const s: TPascalString);
-var
-  buff: TBytes;
-  m64: TMS64;
-begin
-  buff := s.Bytes;
-  m64 := TMS64.Create;
-  m64.SetPointerWithProtectedMode(@buff[0], length(buff));
-  m64.Position := 0;
-  DecodeFromJson(m64);
-  DisposeObject(m64);
-  SetLength(buff, 0);
-end;
-
-procedure TDFE.DecodeFromJson(Json: TZ_JsonObject);
-var
-  t: Byte;
-  i: Integer;
-  DataFrame_: TDFBase;
-begin
-  Clear;
-
-  for i := 0 to Json.A['Ref'].Count - 1 do
-    begin
-      t := Json.A['Ref'].i[i];
-      DataFrame_ := AddData(ByteToDataType(t));
-      DataFrame_.LoadFromJson(Json.A['Data'], i);
-    end;
-end;
-
 function TDFE.EncodeAsSelectCompressor(scm: TSelectCompressionMethod; output: TCore_Stream; const FastMode: Boolean): Integer;
 var
   i: Integer;
-  DataFrame_: TDFBase;
+  DataFrame_: TDF_Base;
   StoreStream, nStream, compStream: TMS64;
   ID: Byte;
 
@@ -4500,7 +4660,7 @@ end;
 function TDFE.EncodeAsZLib(output: TCore_Stream; const FastMode, AutoCompressed: Boolean): Integer;
 var
   i: Integer;
-  DataFrame_: TDFBase;
+  DataFrame_: TDF_Base;
   StoreStream, nStream, compStream: TMS64;
   ZCompStream: TCompressionStream;
   ID: Byte;
@@ -4612,7 +4772,7 @@ end;
 function TDFE.EncodeAsDeflate(output: TCore_Stream; const FastMode, AutoCompressed: Boolean): Integer;
 var
   i: Integer;
-  DataFrame_: TDFBase;
+  DataFrame_: TDF_Base;
   StoreStream, nStream, compStream: TMS64;
   ID: Byte;
 
@@ -4725,7 +4885,7 @@ end;
 function TDFE.EncodeAsBRRC(output: TCore_Stream; const FastMode, AutoCompressed: Boolean): Integer;
 var
   i: Integer;
-  DataFrame_: TDFBase;
+  DataFrame_: TDF_Base;
   StoreStream, nStream, compStream: TMS64;
   ID: Byte;
   EditionToken: Byte;
@@ -4834,10 +4994,201 @@ begin
   Result := EncodeAsBRRC(output, False);
 end;
 
+function TDFE.EncodeAsLZ4(output: TCore_Stream; const FastMode: Boolean): Integer;
+var
+  i: Integer;
+  DataFrame_: TDF_Base;
+  StoreStream, nStream, compStream: TMS64;
+  ID: Byte;
+
+  EditionToken: Byte;
+  SizeInfo32: Cardinal;
+  SizeInfo64: Int64;
+  compToken: Byte;
+  CompSizeInfo32: Cardinal;
+  CompSizeInfo64: Int64;
+  md5: TMD5;
+begin
+  Result := Count;
+
+  if Result = 0 then
+    begin
+      BuildEmptyStream(output);
+      exit;
+    end;
+
+  StoreStream := TMS64.CustomCreate(8192);
+
+  // make body
+  StoreStream.Write64(Result, C_Integer_Size);
+
+  nStream := TMS64.Create;
+  for i := 0 to Count - 1 do
+    begin
+      DataFrame_ := GetData(i);
+      ID := DataFrame_.FID;
+      DataFrame_.SaveToStream(nStream);
+
+      StoreStream.Write64(ID, C_Byte_Size);
+      nStream.Position := 0;
+      StoreStream.CopyFrom(nStream, nStream.Size);
+      nStream.Clear;
+    end;
+
+  // compress body and make header
+  CompSizeInfo32 := Cardinal(StoreStream.Size);
+  CompSizeInfo64 := StoreStream.Size;
+  StoreStream.Position := 0;
+  if FastMode then
+      md5 := NullMD5
+  else
+      md5 := umlMD5(StoreStream.Memory, StoreStream.Size);
+
+  compStream := StoreStream.LZ4;
+  DisposeObject(StoreStream);
+
+  // make header
+  SizeInfo32 := compStream.Size;
+  SizeInfo64 := compStream.Size;
+  if SizeInfo64 > FBit_64_Condition then
+      EditionToken := C_Bit_64
+  else
+      EditionToken := C_Bit_32;
+
+  if CompSizeInfo64 > FBit_64_Condition then
+      compToken := C_LZ4_64_Compress
+  else
+      compToken := C_LZ4_32_Compress;
+
+  // prepare write header
+  nStream.Clear;
+  nStream.write(EditionToken, C_Byte_Size);
+  if SizeInfo64 > FBit_64_Condition then
+      nStream.write(SizeInfo64, C_Int64_Size)
+  else
+      nStream.write(SizeInfo32, C_Cardinal_Size);
+  nStream.write(compToken, C_Byte_Size);
+  if CompSizeInfo64 > FBit_64_Condition then
+      nStream.write(CompSizeInfo64, C_Int64_Size)
+  else
+      nStream.write(CompSizeInfo32, C_Cardinal_Size);
+  nStream.write(md5[0], C_MD5_Size);
+
+  // write header
+  nStream.Position := 0;
+  output.CopyFrom(nStream, nStream.Size);
+  DisposeObject(nStream);
+
+  // write body
+  compStream.Position := 0;
+  output.CopyFrom(compStream, compStream.Size);
+  DisposeObject(compStream);
+end;
+
+function TDFE.EncodeAsLZ4(output: TCore_Stream): Integer;
+begin
+  Result := EncodeAsLZ4(output, False);
+end;
+
+function TDFE.EncodeAsSnappy(output: TCore_Stream; const FastMode: Boolean): Integer;
+var
+  i: Integer;
+  DataFrame_: TDF_Base;
+  StoreStream, nStream, compStream: TMS64;
+  ID: Byte;
+
+  EditionToken: Byte;
+  SizeInfo32: Cardinal;
+  SizeInfo64: Int64;
+  compToken: Byte;
+  CompSizeInfo32: Cardinal;
+  CompSizeInfo64: Int64;
+  md5: TMD5;
+begin
+  Result := Count;
+
+  if Result = 0 then
+    begin
+      BuildEmptyStream(output);
+      exit;
+    end;
+
+  StoreStream := TMS64.CustomCreate(8192);
+
+  // make body
+  StoreStream.Write64(Result, C_Integer_Size);
+
+  nStream := TMS64.Create;
+  for i := 0 to Count - 1 do
+    begin
+      DataFrame_ := GetData(i);
+      ID := DataFrame_.FID;
+      DataFrame_.SaveToStream(nStream);
+
+      StoreStream.Write64(ID, C_Byte_Size);
+      nStream.Position := 0;
+      StoreStream.CopyFrom(nStream, nStream.Size);
+      nStream.Clear;
+    end;
+
+  // compress body and make header
+  CompSizeInfo32 := Cardinal(StoreStream.Size);
+  CompSizeInfo64 := StoreStream.Size;
+  StoreStream.Position := 0;
+  if FastMode then
+      md5 := NullMD5
+  else
+      md5 := umlMD5(StoreStream.Memory, StoreStream.Size);
+
+  compStream := StoreStream.Snappy_Pas;
+  DisposeObject(StoreStream);
+
+  // make header
+  SizeInfo32 := compStream.Size;
+  SizeInfo64 := compStream.Size;
+  if SizeInfo64 > FBit_64_Condition then
+      EditionToken := C_Bit_64
+  else
+      EditionToken := C_Bit_32;
+
+  if CompSizeInfo64 > FBit_64_Condition then
+      compToken := C_SNAPPY_PAS_64_Compress
+  else
+      compToken := C_SNAPPY_PAS_32_Compress;
+
+  // prepare write header
+  nStream.Clear;
+  nStream.write(EditionToken, C_Byte_Size);
+  if SizeInfo64 > FBit_64_Condition then
+      nStream.write(SizeInfo64, C_Int64_Size)
+  else
+      nStream.write(SizeInfo32, C_Cardinal_Size);
+  nStream.write(compToken, C_Byte_Size);
+  if CompSizeInfo64 > FBit_64_Condition then
+      nStream.write(CompSizeInfo64, C_Int64_Size)
+  else
+      nStream.write(CompSizeInfo32, C_Cardinal_Size);
+  nStream.write(md5[0], C_MD5_Size);
+
+  // write header
+  nStream.Position := 0;
+  output.CopyFrom(nStream, nStream.Size);
+  DisposeObject(nStream);
+
+  // write body
+  compStream.Position := 0;
+  output.CopyFrom(compStream, compStream.Size);
+  DisposeObject(compStream);
+end;
+
+function TDFE.EncodeAsSnappy(output: TCore_Stream): Integer;
+begin
+  Result := EncodeAsSnappy(output, False);
+end;
+
 function TDFE.IsCompressed(source: TCore_Stream): Boolean;
 var
   bakPos: Int64;
-
   EditionToken: Byte;
   SizeInfo32: Cardinal;
   SizeInfo64, sizeInfo: Int64;
@@ -4862,7 +5213,14 @@ begin
 
       source.Read(compToken, C_Byte_Size);
 
-      Result := compToken in [1, 11, 2, 22, 3, 33, 4, 44];
+      Result := compToken in [
+        C_ZLIB_32_Compress, C_ZLIB_64_Compress,
+        C_Deflate_32_Compress, C_Deflate_64_Compress,
+        C_BRRC_32_Compress, C_BRRC_64_Compress,
+        C_Parallel_32_Compress, C_Parallel_64_Compress,
+        C_LZ4_32_Compress, C_LZ4_64_Compress,
+        C_SNAPPY_PAS_32_Compress, C_SNAPPY_PAS_64_Compress
+        ]
     end;
 
   source.Position := bakPos;
@@ -4873,8 +5231,9 @@ var
   i, num_: Integer;
   ID: Byte;
   StoreStream: TMS64;
+  tmpStream: TMS64;
   ZDecompStream: TDecompressionStream;
-  DataFrame_: TDFBase;
+  DataFrame_: TDF_Base;
 
   EditionToken: Byte;
   SizeInfo32: Cardinal;
@@ -5100,6 +5459,102 @@ begin
                 DisposeObject(StoreStream);
                 exit;
               end;
+        end
+      else if compToken in [C_LZ4_32_Compress, C_LZ4_64_Compress] then
+        begin
+          if compToken = C_LZ4_32_Compress then
+            begin
+              if source.Read(CompSizeInfo32, C_Cardinal_Size) <> C_Cardinal_Size then
+                begin
+                  DisposeObject(StoreStream);
+                  exit;
+                end;
+              compsizeInfo := CompSizeInfo32;
+            end
+          else
+            begin
+              if source.Read(CompSizeInfo64, C_Int64_Size) <> C_Int64_Size then
+                begin
+                  DisposeObject(StoreStream);
+                  exit;
+                end;
+              compsizeInfo := CompSizeInfo64;
+            end;
+
+          if source.Read(MD5_[0], 16) <> 16 then
+            begin
+              DisposeObject(StoreStream);
+              exit;
+            end;
+
+          tmpStream := TMS64.Create;
+          if (source is TMS64) then
+              tmpStream.Mapping(TMS64(source).PosAsPtr, TMS64(source).Size - TMS64(source).Position)
+          else
+              tmpStream.CopyFrom(source, source.Size - source.Position);
+          with tmpStream.UnLZ4 do
+            begin
+              SwapInstance(StoreStream);
+              Free;
+            end;
+          DisposeObject(tmpStream);
+
+          StoreStream.Position := 0;
+          if (not FastMode) and (not umlIsNullMD5(MD5_)) then
+            if not umlMD5Compare(umlMD5(StoreStream.Memory, StoreStream.Size), MD5_) then
+              begin
+                DoStatus('lz4 compression MD5 error!');
+                DisposeObject(StoreStream);
+                exit;
+              end;
+        end
+      else if compToken in [C_SNAPPY_PAS_32_Compress, C_SNAPPY_PAS_64_Compress] then
+        begin
+          if compToken = C_SNAPPY_PAS_32_Compress then
+            begin
+              if source.Read(CompSizeInfo32, C_Cardinal_Size) <> C_Cardinal_Size then
+                begin
+                  DisposeObject(StoreStream);
+                  exit;
+                end;
+              compsizeInfo := CompSizeInfo32;
+            end
+          else
+            begin
+              if source.Read(CompSizeInfo64, C_Int64_Size) <> C_Int64_Size then
+                begin
+                  DisposeObject(StoreStream);
+                  exit;
+                end;
+              compsizeInfo := CompSizeInfo64;
+            end;
+
+          if source.Read(MD5_[0], 16) <> 16 then
+            begin
+              DisposeObject(StoreStream);
+              exit;
+            end;
+
+          tmpStream := TMS64.Create;
+          if (source is TMS64) then
+              tmpStream.Mapping(TMS64(source).PosAsPtr, TMS64(source).Size - TMS64(source).Position)
+          else
+              tmpStream.CopyFrom(source, source.Size - source.Position);
+          with tmpStream.UnSnappy_Pas do
+            begin
+              SwapInstance(StoreStream);
+              Free;
+            end;
+          DisposeObject(tmpStream);
+
+          StoreStream.Position := 0;
+          if (not FastMode) and (not umlIsNullMD5(MD5_)) then
+            if not umlMD5Compare(umlMD5(StoreStream.Memory, StoreStream.Size), MD5_) then
+              begin
+                DoStatus('snappy compression MD5 error!');
+                DisposeObject(StoreStream);
+                exit;
+              end;
         end;
 
       StoreStream.Position := 0;
@@ -5206,6 +5661,27 @@ begin
   DisposeObject(enStream);
 end;
 
+function TDFE.EncodeToBase64(): TPascalString;
+var
+  m64: TMS64;
+begin
+  m64 := TMS64.CustomCreate(1024 * 1024);
+  FastEncodeTo(m64);
+  umlEncodeStreamBASE64(m64, Result);
+  DisposeObject(m64);
+end;
+
+procedure TDFE.DecodeFromBase64(var b64: TPascalString);
+var
+  m64: TMS64;
+begin
+  m64 := TMS64.CustomCreate(1024 * 1024);
+  umlDecodeStreamBASE64(b64, m64);
+  m64.Position := 0;
+  DecodeFrom(m64, True);
+  DisposeObject(m64);
+end;
+
 function TDFE.GetMD5(const FastMode: Boolean): TMD5;
 var
   enStream: TMS64;
@@ -5234,15 +5710,15 @@ begin
       begin
         if FDataList[i].ClassType <> source[i].ClassType then
             exit;
-        if TDFBase(FDataList[i]).FID <> TDFBase(source[i]).FID then
+        if TDF_Base(FDataList[i]).FID <> TDF_Base(source[i]).FID then
             exit;
-        if TDFBase(FDataList[i]).ComputeEncodeSize <> TDFBase(source[i]).ComputeEncodeSize then
+        if TDF_Base(FDataList[i]).ComputeEncodeSize <> TDF_Base(source[i]).ComputeEncodeSize then
             exit;
 
         s1.Clear;
         s2.Clear;
-        TDFBase(FDataList[i]).SaveToStream(s1);
-        TDFBase(source[i]).SaveToStream(s2);
+        TDF_Base(FDataList[i]).SaveToStream(s1);
+        TDF_Base(source[i]).SaveToStream(s2);
         if s1.Size <> s2.Size then
             exit;
         if not CompareMemory(s1.Memory, s2.Memory, s1.Size) then
@@ -5303,7 +5779,7 @@ class procedure TDFE.Test();
     inst: TDFE;
     m64: TMS64;
   begin
-    inst := d.Clone;
+    inst := d.NewClone;
     m64 := TMS64.Create;
     m64.Size := 64 * 1024;
     inst.EncodeTo(m64, True, True);
@@ -5321,7 +5797,7 @@ class procedure TDFE.Test();
     inst: TDFE;
     m64: TMS64;
   begin
-    inst := d.Clone;
+    inst := d.NewClone;
     m64 := TMS64.Create;
     m64.Size := 64 * 1024;
     inst.EncodeTo(m64, False, True);
@@ -5339,7 +5815,7 @@ class procedure TDFE.Test();
     inst: TDFE;
     m64: TMS64;
   begin
-    inst := d.Clone;
+    inst := d.NewClone;
     m64 := TMS64.Create;
     m64.Size := 64 * 1024;
     inst.EncodeTo(m64, False, False);
@@ -5357,7 +5833,7 @@ class procedure TDFE.Test();
     inst: TDFE;
     m64: TMS64;
   begin
-    inst := d.Clone;
+    inst := d.NewClone;
     m64 := TMS64.Create;
     m64.Size := 64 * 1024;
     inst.FastEncode32To(m64, inst.ComputeEncodeSize);
@@ -5375,7 +5851,7 @@ class procedure TDFE.Test();
     inst: TDFE;
     m64: TMS64;
   begin
-    inst := d.Clone;
+    inst := d.NewClone;
     m64 := TMS64.Create;
     m64.Size := 64 * 1024;
     inst.FastEncode64To(m64, inst.ComputeEncodeSize);
@@ -5393,7 +5869,7 @@ class procedure TDFE.Test();
     inst: TDFE;
     m64: TMS64;
   begin
-    inst := d.Clone;
+    inst := d.NewClone;
     m64 := TMS64.Create;
     m64.Size := 64 * 1024;
     inst.EncodeAsSelectCompressor(m64, True);
@@ -5411,7 +5887,7 @@ class procedure TDFE.Test();
     inst: TDFE;
     m64: TMS64;
   begin
-    inst := d.Clone;
+    inst := d.NewClone;
     m64 := TMS64.Create;
     m64.Size := 64 * 1024;
     inst.EncodeAsZLib(m64, True, False);
@@ -5429,7 +5905,7 @@ class procedure TDFE.Test();
     inst: TDFE;
     m64: TMS64;
   begin
-    inst := d.Clone;
+    inst := d.NewClone;
     m64 := TMS64.Create;
     m64.Size := 64 * 1024;
     inst.EncodeAsBRRC(m64, True, False);
@@ -5447,10 +5923,46 @@ class procedure TDFE.Test();
     inst: TDFE;
     m64: TMS64;
   begin
-    inst := d.Clone;
+    inst := d.NewClone;
     m64 := TMS64.Create;
     m64.Size := 64 * 1024;
     inst.EncodeAsDeflate(m64, True, False);
+    inst.Clear;
+    m64.Position := 0;
+    inst.DecodeFrom(m64);
+    if not umlMD5Compare(m5, inst.GetMD5(True)) then
+        DoStatus('encode error.');
+    DisposeObject(m64);
+    DisposeObject(inst);
+  end;
+
+  procedure Test_LZ4_Encode(d: TDFE; m5: TMD5);
+  var
+    inst: TDFE;
+    m64: TMS64;
+  begin
+    inst := d.NewClone;
+    m64 := TMS64.Create;
+    m64.Size := 64 * 1024;
+    inst.EncodeAsLZ4(m64, False);
+    inst.Clear;
+    m64.Position := 0;
+    inst.DecodeFrom(m64);
+    if not umlMD5Compare(m5, inst.GetMD5(True)) then
+        DoStatus('encode error.');
+    DisposeObject(m64);
+    DisposeObject(inst);
+  end;
+
+  procedure Test_Snappy_Encode(d: TDFE; m5: TMD5);
+  var
+    inst: TDFE;
+    m64: TMS64;
+  begin
+    inst := d.NewClone;
+    m64 := TMS64.Create;
+    m64.Size := 64 * 1024;
+    inst.EncodeAsSnappy(m64, False);
     inst.Clear;
     m64.Position := 0;
     inst.DecodeFrom(m64);
@@ -5480,8 +5992,14 @@ begin
   inst.WriteArraySingle.WriteArray([1, 2, 3, 4, 5]);
   inst.WriteArrayDouble.WriteArray([1, 2, 3, 4, 5]);
   inst.WriteArrayInt64.WriteArray([1, 2, 3, 4, 5]);
+  inst.WriteArrayInt128.WriteArray([1, 2, 3, 4, 5]);
+  inst.WriteInt64(8);
+  inst.WriteUInt64(9);
+  inst.WriteInt128(10);
+  inst.WriteUInt128(11);
   m64 := TMS64.Create;
   m64.Size := 1024 * 32;
+  TMT19937.Rand32($FFFF, m64.Memory, m64.Size div 4);
   inst.WriteStream(m64);
   DisposeObject(m64);
   m5 := inst.GetMD5(True);
@@ -5497,6 +6015,8 @@ begin
   Test_ZLIB_Encode(inst, m5);
   Test_BRRC_Encode(inst, m5);
   Test_Deflate_Encode(inst, m5);
+  Test_LZ4_Encode(inst, m5);
+  Test_Snappy_Encode(inst, m5);
 
   // simulate test 64 Bit
   inst.FBit_64_Condition := 1024;
@@ -5510,8 +6030,12 @@ begin
   Test_ZLIB_Encode(inst, m5);
   Test_BRRC_Encode(inst, m5);
   Test_Deflate_Encode(inst, m5);
+  Test_LZ4_Encode(inst, m5);
+  Test_Snappy_Encode(inst, m5);
 
   DisposeObject(inst);
+
+  DoStatus('DFE test done.');
 end;
 
 constructor TDataWriter.Create(Stream_: TCore_Stream);
@@ -5524,7 +6048,7 @@ end;
 destructor TDataWriter.Destroy;
 var
   FlagCompressed: Boolean;
-  verflag: TBytes;
+  VerFlag: array [0..3] of AnsiChar;
   siz: Int64;
   M: TMS64;
 begin
@@ -5535,8 +6059,14 @@ begin
       siz := M.Size;
 
       // write version flag
-      verflag := umlBytesOf('0001');
-      FStream.write(verflag, 4);
+      // A fixed array avoids the compiler dependent behaviour of passing a
+      // dynamic array to an untyped TStream buffer parameter.  FPC would
+      // otherwise write the array pointer instead of the four characters.
+      VerFlag[0] := '0';
+      VerFlag[1] := '0';
+      VerFlag[2] := '0';
+      VerFlag[3] := '1';
+      FStream.WriteBuffer(VerFlag, 4);
 
       // write compressed flag
       FlagCompressed := False;
@@ -5560,264 +6090,296 @@ begin
   FEngine.Clear;
 end;
 
-procedure TDataWriter.WriteString(v: SystemString);
+function TDataWriter.WriteString(v: SystemString): TDFE;
 begin
-  FEngine.WriteString(v);
+  Result := FEngine.WriteString(v);
 end;
 
-procedure TDataWriter.WriteInteger(v: Integer);
+function TDataWriter.WriteInteger(v: Integer): TDFE;
 begin
-  FEngine.WriteInteger(v);
+  Result := FEngine.WriteInteger(v);
 end;
 
-procedure TDataWriter.WriteCardinal(v: Cardinal);
+function TDataWriter.WriteCardinal(v: Cardinal): TDFE;
 begin
-  FEngine.WriteCardinal(v);
+  Result := FEngine.WriteCardinal(v);
 end;
 
-procedure TDataWriter.WriteWORD(v: Word);
+function TDataWriter.WriteWORD(v: Word): TDFE;
 begin
-  FEngine.WriteWORD(v);
+  Result := FEngine.WriteWORD(v);
 end;
 
-procedure TDataWriter.WriteBool(v: Boolean);
+function TDataWriter.WriteBool(v: Boolean): TDFE;
 begin
-  FEngine.WriteBool(v);
+  Result := FEngine.WriteBool(v);
 end;
 
-procedure TDataWriter.WriteBoolean(v: Boolean);
+function TDataWriter.WriteBoolean(v: Boolean): TDFE;
 begin
-  FEngine.WriteBoolean(v);
+  Result := FEngine.WriteBoolean(v);
 end;
 
-procedure TDataWriter.WriteByte(v: Byte);
+function TDataWriter.WriteByte(v: Byte): TDFE;
 begin
-  FEngine.WriteByte(v);
+  Result := FEngine.WriteByte(v);
 end;
 
-procedure TDataWriter.WriteSingle(v: Single);
+function TDataWriter.WriteSingle(v: Single): TDFE;
 begin
-  FEngine.WriteSingle(v);
+  Result := FEngine.WriteSingle(v);
 end;
 
-procedure TDataWriter.WriteDouble(v: Double);
+function TDataWriter.WriteDouble(v: Double): TDFE;
 begin
-  FEngine.WriteDouble(v);
+  Result := FEngine.WriteDouble(v);
 end;
 
-procedure TDataWriter.WriteArrayInteger(v: array of Integer);
+function TDataWriter.WriteArrayInteger(v: array of Integer): TDFE;
 begin
   FEngine.WriteArrayInteger.WriteArray(v);
+  Result := FEngine;
 end;
 
-procedure TDataWriter.WriteArrayShortInt(v: array of ShortInt);
+function TDataWriter.WriteArrayShortInt(v: array of ShortInt): TDFE;
 begin
   FEngine.WriteArrayShortInt.WriteArray(v);
+  Result := FEngine;
 end;
 
-procedure TDataWriter.WriteArrayByte(v: array of Byte);
+function TDataWriter.WriteArrayByte(v: array of Byte): TDFE;
 begin
   FEngine.WriteArrayByte.WriteArray(v);
+  Result := FEngine;
 end;
 
-procedure TDataWriter.WriteArraySingle(v: array of Single);
+function TDataWriter.WriteArraySingle(v: array of Single): TDFE;
 begin
   FEngine.WriteArraySingle.WriteArray(v);
+  Result := FEngine;
 end;
 
-procedure TDataWriter.WriteArrayDouble(v: array of Double);
+function TDataWriter.WriteArrayDouble(v: array of Double): TDFE;
 begin
   FEngine.WriteArrayDouble.WriteArray(v);
+  Result := FEngine;
 end;
 
-procedure TDataWriter.WriteArrayInt64(v: array of Int64);
+function TDataWriter.WriteArrayInt64(v: array of Int64): TDFE;
 begin
   FEngine.WriteArrayInt64.WriteArray(v);
+  Result := FEngine;
 end;
 
-procedure TDataWriter.WriteStream(v: TCore_Stream);
+function TDataWriter.WriteStream(v: TCore_Stream): TDFE;
 begin
-  FEngine.WriteStream(v);
+  Result := FEngine.WriteStream(v);
 end;
 
-procedure TDataWriter.WriteStream(v: TMS64; bPos_, Size_: Int64);
+function TDataWriter.WriteStream(v: TMS64; bPos_, Size_: Int64): TDFE;
 begin
-  FEngine.WriteStream(v, bPos_, Size_);
+  Result := FEngine.WriteStream(v, bPos_, Size_);
 end;
 
-procedure TDataWriter.WriteVariant(v: Variant);
+function TDataWriter.WriteVariant(v: Variant): TDFE;
 begin
-  FEngine.WriteVariant(v);
+  Result := FEngine.WriteVariant(v);
 end;
 
-procedure TDataWriter.WriteInt64(v: Int64);
+function TDataWriter.WriteInt64(v: Int64): TDFE;
 begin
-  FEngine.WriteInt64(v);
+  Result := FEngine.WriteInt64(v);
 end;
 
-procedure TDataWriter.WriteUInt64(v: UInt64);
+function TDataWriter.WriteUInt64(v: UInt64): TDFE;
 begin
-  FEngine.WriteUInt64(v);
+  Result := FEngine.WriteUInt64(v);
 end;
 
-procedure TDataWriter.WriteStrings(v: TCore_Strings);
+function TDataWriter.WriteArrayInt128(v: array of Int128): TDFE;
 begin
-  FEngine.WriteStrings(v);
+  FEngine.WriteArrayInt128.WriteArray(v);
+  Result := FEngine;
 end;
 
-procedure TDataWriter.WriteListStrings(v: TListString);
+function TDataWriter.WriteInt128(v: Int128): TDFE;
 begin
-  FEngine.WriteListStrings(v);
+  Result := FEngine.WriteInt128(v);
 end;
 
-procedure TDataWriter.WritePascalStrings(v: TPascalStringList);
+function TDataWriter.WriteUInt128(v: UInt128): TDFE;
 begin
-  FEngine.WritePascalStrings(v);
+  Result := FEngine.WriteUInt128(v);
 end;
 
-procedure TDataWriter.WritePascalStrings(v: U_StringArray);
+function TDataWriter.WriteStrings(v: TCore_Strings): TDFE;
 begin
-  FEngine.WritePascalStrings(v);
+  Result := FEngine.WriteStrings(v);
 end;
 
-procedure TDataWriter.WriteDataFrame(v: TDFE);
+function TDataWriter.WriteListStrings(v: TListString): TDFE;
 begin
-  FEngine.WriteDataFrame(v);
+  Result := FEngine.WriteListStrings(v);
 end;
 
-procedure TDataWriter.WriteDataFrameCompressed(v: TDFE);
+function TDataWriter.WritePascalStrings(v: TPascalStringList): TDFE;
 begin
-  FEngine.WriteDataFrameCompressed(v);
+  Result := FEngine.WritePascalStrings(v);
 end;
 
-procedure TDataWriter.WriteHashStringList(v: THashStringList);
+function TDataWriter.WritePascalStrings(v: U_StringArray): TDFE;
 begin
-  FEngine.WriteHashStringList(v);
+  Result := FEngine.WritePascalStrings(v);
 end;
 
-procedure TDataWriter.WriteVariantList(v: THashVariantList);
+function TDataWriter.WriteDataFrame(v: TDFE): TDFE;
 begin
-  FEngine.WriteVariantList(v);
+  Result := FEngine.WriteDataFrame(v);
 end;
 
-procedure TDataWriter.WriteSectionText(v: TSectionTextData);
+function TDataWriter.WriteDataFrameCompressed(v: TDFE): TDFE;
 begin
-  FEngine.WriteSectionText(v);
+  Result := FEngine.WriteDataFrameCompressed(v);
 end;
 
-procedure TDataWriter.WriteJson(v: TZ_JsonObject);
+function TDataWriter.WriteHashStringList(v: THashStringList): TDFE;
 begin
-  FEngine.WriteJson(v);
+  Result := FEngine.WriteHashStringList(v);
+end;
+
+function TDataWriter.WriteVariantList(v: THashVariantList): TDFE;
+begin
+  Result := FEngine.WriteVariantList(v);
+end;
+
+function TDataWriter.WriteJson(v: TZ_JsonObject): TDFE;
+begin
+  Result := FEngine.WriteJson(v);
 end;
 
 {$IFDEF DELPHI}
 
 
-procedure TDataWriter.WriteJson(v: TJsonObject);
+function TDataWriter.WriteJson(v: TJsonObject): TDFE;
 begin
-  FEngine.WriteJson(v);
+  Result := FEngine.WriteJson(v);
 end;
 {$ENDIF DELPHI}
 
 
-procedure TDataWriter.WriteRect(v: TRect);
+function TDataWriter.WriteRect(v: TRect): TDFE;
 begin
-  FEngine.WriteRect(v);
+  Result := FEngine.WriteRect(v);
 end;
 
-procedure TDataWriter.WriteRectf(v: TRectf);
+function TDataWriter.WriteRectf(v: TRectf): TDFE;
 begin
-  FEngine.WriteRectf(v);
+  Result := FEngine.WriteRectf(v);
 end;
 
-procedure TDataWriter.WritePoint(v: TPoint);
+function TDataWriter.WritePoint(v: TPoint): TDFE;
 begin
-  FEngine.WritePoint(v);
+  Result := FEngine.WritePoint(v);
 end;
 
-procedure TDataWriter.WritePointf(v: TPointf);
+function TDataWriter.WritePointf(v: TPointf): TDFE;
 begin
-  FEngine.WritePointf(v);
+  Result := FEngine.WritePointf(v);
 end;
 
-procedure TDataWriter.WriteVector(v: TVector);
+function TDataWriter.WriteVector(v: TVector): TDFE;
 begin
-  FEngine.WriteVector(v);
+  Result := FEngine.WriteVector(v);
 end;
 
-procedure TDataWriter.WriteAffineVector(v: TAffineVector);
+function TDataWriter.WriteAffineVector(v: TAffineVector): TDFE;
 begin
-  FEngine.WriteAffineVector(v);
+  Result := FEngine.WriteAffineVector(v);
 end;
 
-procedure TDataWriter.WriteVec4(v: TVec4);
+function TDataWriter.WriteVec4(v: TVec4): TDFE;
 begin
-  FEngine.WriteVec4(v);
+  Result := FEngine.WriteVec4(v);
 end;
 
-procedure TDataWriter.WriteVec3(v: TVec3);
+function TDataWriter.WriteVec3(v: TVec3): TDFE;
 begin
-  FEngine.WriteVec3(v);
+  Result := FEngine.WriteVec3(v);
 end;
 
-procedure TDataWriter.WriteVector4(v: TVector4);
+function TDataWriter.WriteVector4(v: TVector4): TDFE;
 begin
-  FEngine.WriteVector4(v);
+  Result := FEngine.WriteVector4(v);
 end;
 
-procedure TDataWriter.WriteVector3(v: TVector3);
+function TDataWriter.WriteVector3(v: TVector3): TDFE;
 begin
-  FEngine.WriteVector3(v);
+  Result := FEngine.WriteVector3(v);
 end;
 
-procedure TDataWriter.WriteMat4(v: TMat4);
+function TDataWriter.WriteMat4(v: TMat4): TDFE;
 begin
-  FEngine.WriteMat4(v);
+  Result := FEngine.WriteMat4(v);
 end;
 
-procedure TDataWriter.WriteMatrix4(v: TMatrix4);
+function TDataWriter.WriteMatrix4(v: TMatrix4): TDFE;
 begin
-  FEngine.WriteMatrix4(v);
+  Result := FEngine.WriteMatrix4(v);
 end;
 
-procedure TDataWriter.Write2DPoint(v: T2DPoint);
+function TDataWriter.Write2DPoint(v: T2DPoint): TDFE;
 begin
-  FEngine.Write2DPoint(v);
+  Result := FEngine.Write2DPoint(v);
 end;
 
-procedure TDataWriter.WriteVec2(v: TVec2);
+function TDataWriter.WriteVec2(v: TVec2): TDFE;
 begin
-  FEngine.WriteVec2(v);
+  Result := FEngine.WriteVec2(v);
 end;
 
-procedure TDataWriter.WriteRectV2(v: TRectV2);
+function TDataWriter.WriteRectV2(v: TRectV2): TDFE;
 begin
-  FEngine.WriteRectV2(v);
+  Result := FEngine.WriteRectV2(v);
 end;
 
-procedure TDataWriter.WritePointer(v: Pointer);
+function TDataWriter.WritePointer(v: Pointer): TDFE;
 begin
-  FEngine.WritePointer(v);
+  Result := FEngine.WritePointer(v);
 end;
 
-procedure TDataWriter.WriteNM(NM: TNumberModule);
+function TDataWriter.write(const Buf_; Count_: Int64): TDFE;
 begin
-  FEngine.WriteNM(NM);
+  Result := FEngine.write(Buf_, Count_);
 end;
 
-procedure TDataWriter.WriteNMPool(NMPool: TNumberModulePool);
+function TDataWriter.WriteNM(NM: TNumberModule): TDFE;
 begin
-  FEngine.WriteNMPool(NMPool);
+  Result := FEngine.WriteNM(NM);
 end;
 
-procedure TDataWriter.write(const Buf_; Count_: Int64);
+function TDataWriter.WriteNMPool(NMPool: TNumberModulePool): TDFE;
 begin
-  FEngine.write(Buf_, Count_);
+  Result := FEngine.WriteNMPool(NMPool);
+end;
+
+function TDataWriter.WriteOpCode(v: TOpCode): TDFE;
+begin
+  Result := FEngine.WriteOpCode(v);
+end;
+
+function TDataWriter.WriteSectionText(v: THashTextEngine): TDFE;
+begin
+  Result := FEngine.WriteSectionText(v);
+end;
+
+function TDataWriter.WriteTextSection(v: THashTextEngine): TDFE;
+begin
+  Result := FEngine.WriteTextSection(v);
 end;
 
 constructor TDataReader.Create(Stream_: TCore_Stream);
 var
-  verflag: TBytes;
+  VerFlag: array [0..3] of AnsiChar;
   FlagCompressed: Boolean;
   siz: Int64;
   M: TMS64;
@@ -5827,9 +6389,11 @@ begin
   if Stream_ <> nil then
     begin
       // read version flag
-      SetLength(verflag, 4);
-      Stream_.Read(verflag, 4);
-      if umlStringOf(verflag) <> '0001' then
+      // Fixed array; reading into a TBytes variable would overwrite its
+      // pointer under FPC and crash on the following string conversion.
+      Stream_.ReadBuffer(VerFlag, 4);
+      if (VerFlag[0] <> '0') or (VerFlag[1] <> '0') or
+         (VerFlag[2] <> '0') or (VerFlag[3] <> '1') then
           raise Exception.Create('Version flag Does not match!');
 
       // read compressed flag
@@ -5901,7 +6465,7 @@ end;
 procedure TDataReader.ReadArrayInteger(var Data: array of Integer);
 var
   i: Integer;
-  rb: TDFArrayInteger;
+  rb: TDF_ArrayInteger;
 begin
   rb := FEngine.Reader.ReadArrayInteger;
   for i := low(Data) to high(Data) do
@@ -5911,7 +6475,7 @@ end;
 procedure TDataReader.ReadArrayShortInt(var Data: array of ShortInt);
 var
   i: Integer;
-  rb: TDFArrayShortInt;
+  rb: TDF_ArrayShortInt;
 begin
   rb := FEngine.Reader.ReadArrayShortInt;
   for i := low(Data) to high(Data) do
@@ -5921,7 +6485,7 @@ end;
 procedure TDataReader.ReadArrayByte(var Data: array of Byte);
 var
   i: Integer;
-  rb: TDFArrayByte;
+  rb: TDF_ArrayByte;
 begin
   rb := FEngine.Reader.ReadArrayByte;
   for i := low(Data) to high(Data) do
@@ -5931,7 +6495,7 @@ end;
 procedure TDataReader.ReadArraySingle(var Data: array of Single);
 var
   i: Integer;
-  rb: TDFArraySingle;
+  rb: TDF_ArraySingle;
 begin
   rb := FEngine.Reader.ReadArraySingle;
   for i := low(Data) to high(Data) do
@@ -5941,7 +6505,7 @@ end;
 procedure TDataReader.ReadArrayDouble(var Data: array of Double);
 var
   i: Integer;
-  rb: TDFArrayDouble;
+  rb: TDF_ArrayDouble;
 begin
   rb := FEngine.Reader.ReadArrayDouble;
   for i := low(Data) to high(Data) do
@@ -5951,7 +6515,7 @@ end;
 procedure TDataReader.ReadArrayInt64(var Data: array of Int64);
 var
   i: Integer;
-  rb: TDFArrayInt64;
+  rb: TDF_ArrayInt64;
 begin
   rb := FEngine.Reader.ReadArrayInt64;
   for i := low(Data) to high(Data) do
@@ -5976,6 +6540,26 @@ end;
 function TDataReader.ReadUInt64: UInt64;
 begin
   Result := FEngine.Reader.ReadUInt64;
+end;
+
+procedure TDataReader.ReadArrayInt128(var Data: array of Int128);
+var
+  i: Integer;
+  rb: TDF_ArrayInt128;
+begin
+  rb := FEngine.Reader.ReadArrayInt128;
+  for i := low(Data) to high(Data) do
+      Data[i] := rb[i];
+end;
+
+function TDataReader.ReadInt128: Int128;
+begin
+  Result := FEngine.Reader.ReadInt128;
+end;
+
+function TDataReader.ReadUInt128: UInt128;
+begin
+  Result := FEngine.Reader.ReadUInt128;
 end;
 
 procedure TDataReader.ReadStrings(output: TCore_Strings);
@@ -6011,11 +6595,6 @@ end;
 procedure TDataReader.ReadVariantList(output: THashVariantList);
 begin
   FEngine.Reader.ReadVariantList(output);
-end;
-
-procedure TDataReader.ReadSectionText(output: TSectionTextData);
-begin
-  FEngine.Reader.ReadSectionText(output);
 end;
 
 procedure TDataReader.ReadJson(output: TZ_JsonObject);
@@ -6121,6 +6700,21 @@ end;
 procedure TDataReader.ReadNMPool(output: TNumberModulePool);
 begin
   FEngine.Reader.ReadNMPool(output);
+end;
+
+procedure TDataReader.ReadOpCode(output: TOpCode);
+begin
+  FEngine.Reader.ReadOpCode(output);
+end;
+
+procedure TDataReader.ReadSectionText(output: THashTextEngine);
+begin
+  FEngine.Reader.ReadSectionText(output);
+end;
+
+procedure TDataReader.ReadTextSection(output: THashTextEngine);
+begin
+  FEngine.Reader.ReadTextSection(output);
 end;
 
 procedure TDataReader.Read(var Buf_; Count_: Int64);

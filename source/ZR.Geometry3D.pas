@@ -1,6 +1,28 @@
-{ ****************************************************************************** }
-{ * geometry 3D library                                                        * }
-{ ****************************************************************************** }
+﻿{
+  *  Z.Geometry3D – 3D geometry and linear algebra library.
+  *
+  *  This unit provides a comprehensive set of 3D geometric types and operations,
+  *  built upon the low‑level geometry routines from Z.Geometry.Low and Z.Geometry2D.
+  *  It defines strongly‑typed records for vectors (2D, 3D, 4D) and 4×4 matrices,
+  *  with operator overloading for arithmetic, transformations, and interpolation.
+  *
+  *  Main features:
+  *    - TMatrix4: 4×4 homogeneous transformation matrix with methods for inversion,
+  *      transposition, affine decomposition, pitch/roll/turn rotations, and interpolation.
+  *    - TVector4, TVector3, TVector2: strongly‑typed vector records that wrap
+  *      the underlying array types (TVec4, TVec3, TVec2). They support component‑wise
+  *      arithmetic, dot/cross products, normalisation, distance calculations,
+  *      linear interpolation (Lerp), and conversion to/from lower dimensions.
+  *    - TAABB: Axis‑Aligned Bounding Box for collision and inclusion tests.
+  *    - Global helper functions for parsing vectors from strings, computing
+  *      angles, movement (smooth interpolation with distance/step), and bouncing
+  *      (oscillation between two bounds).
+  *
+  *  The library is designed to be used in game development, simulation,
+  *  CAD, and any other application that requires 3D vector and matrix maths.
+  *  It is cross‑compiler (Delphi/FPC) and uses the Z.Core and Z.Geometry.Low
+  *  infrastructure for performance and portability.
+}
 
 unit ZR.Geometry3D;
 
@@ -13,320 +35,662 @@ uses Types, ZR.Core,
   ZR.Geometry.Low, ZR.Geometry2D, ZR.PascalStrings, ZR.UPascalStrings, ZR.UnicodeMixedLib;
 
 type
+  { Alias for a 4×4 homogeneous matrix (TMatrix from Z.Geometry.Low). }
   TMat4 = TMatrix;
+
+  { Alias for a 4‑component vector (TVector from Z.Geometry.Low). }
   TVec4 = TVector;
+
+  { Alias for a 3‑component affine vector (TAffineVector from Z.Geometry.Low). }
   TVec3 = TAffineVector;
 
+  {
+    TMatrix4 – a 4×4 homogeneous transformation matrix with strong typing
+    and operator overloading.
+
+    Internally stores a TMat4 (array[0..3] of TVec4) and provides methods for
+    common matrix operations. All operations are performed using the underlying
+    low‑level geometry library.
+  }
   TMatrix4 = record
     Buff: TMat4;
+    /// < Underlying 4×4 matrix storage.
   public
+    { Equality comparison (component‑wise). }
     class operator Equal(const Lhs, Rhs: TMatrix4): Boolean;
+    { Inequality comparison. }
     class operator NotEqual(const Lhs, Rhs: TMatrix4): Boolean;
+    { Matrix multiplication (concatenation). }
     class operator Multiply(const Lhs, Rhs: TMatrix4): TMatrix4;
+    { Implicit conversion from a scalar: sets all components to the scalar value. }
     class operator Implicit(Value: TGeoFloat): TMatrix4;
+    { Implicit conversion from a raw TMat4 array. }
     class operator Implicit(Value: TMat4): TMatrix4;
 
+    { Returns the transpose of the matrix. }
     function Swap: TMatrix4;
+    { Linearly interpolates between this matrix and another by Delta (0..1). }
     function Lerp(M: TMatrix4; Delta: TGeoFloat): TMatrix4;
+    { Extracts the affine (3×3) part of the matrix. }
     function AffineMatrix: TAffineMatrix;
+    { Computes the inverse of the matrix (if singular, returns identity). }
     function Invert: TMatrix4;
+    { Translates the matrix by a 3D vector. }
     function Translate(v: TVec3): TMatrix4;
+    { Normalises the matrix (scales each row to unit length). }
     function Normalize: TMatrix4;
+    { Returns the transpose of the matrix. }
     function Transpose: TMatrix4;
+    { Computes the angle‑preserving inverse (orthogonal inversion). }
     function AnglePreservingInvert: TMatrix4;
+    { Computes the determinant of the matrix. }
     function Determinant: TGeoFloat;
+    { Returns the adjugate (classical adjoint) matrix. }
     function Adjoint: TMatrix4;
+    { Applies a pitch rotation (around X‑axis) by the given angle (in degrees). }
     function Pitch(angle: TGeoFloat): TMatrix4;
+    { Applies a roll rotation (around Z‑axis) by the given angle (in degrees). }
     function Roll(angle: TGeoFloat): TMatrix4;
+    { Applies a turn rotation (around Y‑axis) by the given angle (in degrees). }
     function Turn(angle: TGeoFloat): TMatrix4;
   end;
 
+  {
+    TVector4 – a 4‑component vector (homogeneous, RGBA, or general purpose)
+    with strong typing and operator overloading.
+
+    Wraps a TVec4 (array[0..3] of TGeoFloat) and provides many common vector
+    operations: component‑wise arithmetic, dot product, cross product (3D),
+    normalisation, distance, linear interpolation, and conversions to/from
+    TVector3 and TVector2. The vector can be interpreted as a point, direction,
+    colour, or any 4D quantity.
+  }
   TVector4 = record
     Buff: TVec4;
+    /// < Underlying 4‑component storage.
   private
+    { Returns the 3‑component affine vector (ignores the 4th component). }
     function GetVec3: TVec3;
+    { Sets the 3‑component affine vector (4th component set to 0). }
     procedure SetVec3(const Value: TVec3);
+    { Returns the 2‑component vector (first two components). }
     function GetVec2: TVec2;
+    { Sets the 2‑component vector (first two components). }
     procedure SetVec2(const Value: TVec2);
+    { Gets the i‑th component (0‑based). }
     function GetLinkValue(index: Integer): TGeoFloat;
+    { Sets the i‑th component (0‑based). }
     procedure SetLinkValue(index: Integer; const Value: TGeoFloat);
   public
+    { Access the vector as a 2D vector (x,y). }
     property Vec2: TVec2 read GetVec2 write SetVec2;
+    { Access the vector as a 3D vector (x,y,z). }
     property Vec3: TVec3 read GetVec3 write SetVec3;
+    { Alias for Vec3. }
     property XYZ: TVec3 read GetVec3 write SetVec3;
+    { Alias for Vec3 (treating as RGB colour). }
     property RGB: TVec3 read GetVec3 write SetVec3;
+    { Direct access to the underlying 4D vector. }
     property Vec4: TVec4 read Buff write Buff;
+    { Alias for Vec4 (treating as RGBA colour). }
     property RGBA: TVec4 read Buff write Buff;
+    { Alias for Vec4. }
     property COLOR: TVec4 read Buff write Buff;
+    { Indexed component access (0‑based). }
     property LinkValue[index: Integer]: TGeoFloat read GetLinkValue write SetLinkValue; default;
 
+    { Component‑wise equality. }
     class operator Equal(const Lhs, Rhs: TVector4): Boolean;
+    { Component‑wise inequality. }
     class operator NotEqual(const Lhs, Rhs: TVector4): Boolean;
+    { All components greater than. }
     class operator GreaterThan(const Lhs, Rhs: TVector4): Boolean;
+    { All components greater or equal. }
     class operator GreaterThanOrEqual(const Lhs, Rhs: TVector4): Boolean;
+    { All components less than. }
     class operator LessThan(const Lhs, Rhs: TVector4): Boolean;
+    { All components less or equal. }
     class operator LessThanOrEqual(const Lhs, Rhs: TVector4): Boolean;
 
+    { Vector addition (component‑wise). }
     class operator Add(const Lhs, Rhs: TVector4): TVector4;
+    { Vector plus scalar (add scalar to each component). }
     class operator Add(const Lhs: TVector4; const Rhs: TGeoFloat): TVector4;
+    { Scalar plus vector. }
     class operator Add(const Lhs: TGeoFloat; const Rhs: TVector4): TVector4;
 
+    { Vector subtraction (component‑wise). }
     class operator Subtract(const Lhs, Rhs: TVector4): TVector4;
+    { Vector minus scalar. }
     class operator Subtract(const Lhs: TVector4; const Rhs: TGeoFloat): TVector4;
+    { Scalar minus vector. }
     class operator Subtract(const Lhs: TGeoFloat; const Rhs: TVector4): TVector4;
 
+    { Component‑wise multiplication (Hadamard product). }
     class operator Multiply(const Lhs, Rhs: TVector4): TVector4;
+    { Vector multiplied by scalar. }
     class operator Multiply(const Lhs: TVector4; const Rhs: TGeoFloat): TVector4;
+    { Scalar multiplied by vector. }
     class operator Multiply(const Lhs: TGeoFloat; const Rhs: TVector4): TVector4;
+    { Vector transformed by a 4×4 matrix (matrix on the right). }
     class operator Multiply(const Lhs: TVector4; const Rhs: TMatrix4): TVector4;
+    { Vector transformed by a 4×4 matrix (matrix on the left). }
     class operator Multiply(const Lhs: TMatrix4; const Rhs: TVector4): TVector4;
+    { Vector transformed by a raw TMat4. }
     class operator Multiply(const Lhs: TVector4; const Rhs: TMat4): TVector4;
     class operator Multiply(const Lhs: TMat4; const Rhs: TVector4): TVector4;
+    { Vector transformed by an affine 3×3 matrix. }
     class operator Multiply(const Lhs: TVector4; const Rhs: TAffineMatrix): TVector4;
     class operator Multiply(const Lhs: TAffineMatrix; const Rhs: TVector4): TVector4;
 
+    { Component‑wise division. }
     class operator Divide(const Lhs, Rhs: TVector4): TVector4;
+    { Vector divided by scalar. }
     class operator Divide(const Lhs: TVector4; const Rhs: TGeoFloat): TVector4;
+    { Scalar divided by vector (component‑wise). }
     class operator Divide(const Lhs: TGeoFloat; const Rhs: TVector4): TVector4;
 
+    { Implicit conversion from scalar: sets all components to that value. }
     class operator Implicit(Value: TGeoFloat): TVector4;
+    { Implicit conversion from raw TVec4. }
     class operator Implicit(Value: TVec4): TVector4;
+    { Implicit conversion from TVec3 (sets 4th component to 0). }
     class operator Implicit(Value: TVec3): TVector4;
+    { Implicit conversion from TVec2 (sets 3rd and 4th to 0). }
     class operator Implicit(Value: TVec2): TVector4;
 
+    { Explicit conversion to TVec4. }
     class operator Explicit(Value: TVector4): TVec4;
+    { Explicit conversion to TVec3 (dropping the 4th component). }
     class operator Explicit(Value: TVector4): TVec3;
+    { Explicit conversion to TVec2 (dropping 3rd and 4th). }
     class operator Explicit(Value: TVector4): TVec2;
 
+    { Set all four components (RGBA style). }
     procedure SetRGBA(const r, g, b, a: TGeoFloat); overload;
+    { Set all four components (location style). }
     procedure SetLocation(const fx, fy, fz, fw: TGeoFloat); overload;
+    { Set the first three components (4th unchanged). }
     procedure SetLocation(const fx, fy, fz: TGeoFloat); overload;
+
+    { Euclidean distance in 4D. }
     function Distance4D(const v2: TVector4): TGeoFloat;
+    { Euclidean distance in 3D (ignoring the 4th component). }
     function Distance3D(const v2: TVector4): TGeoFloat;
+    { Euclidean distance in 2D (ignoring 3rd and 4th components). }
     function Distance2D(const v2: TVector4): TGeoFloat;
+
+    { Linear interpolation towards v2 by factor t (0..1). }
     function Lerp(const v2: TVector4; const t: TGeoFloat): TVector4;
+    { Move towards v2 by a fixed distance d (clamps at v2 if d >= distance). }
     function LerpDistance(const v2: TVector4; const d: TGeoFloat): TVector4;
+
+    { Squared norm (sum of squares). }
     function Norm: TGeoFloat;
+    { Euclidean length. }
     function length: TGeoFloat;
+    { Returns a unit vector in the same direction (if norm ≠ 0). }
     function Normalize: TVector4;
+
+    { Cross product in 3D (ignores 4th component, returns vector with 4th=0). }
     function Cross(const v2: TVector4): TVector4; overload;
+    { Cross product with a TVec3. }
     function Cross(const v2: TVec3): TVector4; overload;
+    { Cross product with a TVec4. }
     function Cross(const v2: TVec4): TVector4; overload;
   end;
 
+  {
+    TVector3 – a 3‑component vector (point, direction, colour) with strong typing
+    and operator overloading.
+
+    Wraps a TVec3 (array[0..2] of TGeoFloat) and provides 3D vector operations:
+    arithmetic, dot and cross products, normalisation, distance, interpolation,
+    and conversions to/from TVector4 and TVector2.
+  }
   TVector3 = record
     Buff: TVec3;
+    /// < Underlying 3‑component storage.
   private
+    { Returns the 2‑component vector (first two components). }
     function GetVec2: TVec2;
+    { Sets the 2‑component vector (first two components). }
     procedure SetVec2(const Value: TVec2);
+    { Gets the i‑th component (0‑based). }
     function GetLinkValue(index: Integer): TGeoFloat;
+    { Sets the i‑th component (0‑based). }
     procedure SetLinkValue(index: Integer; const Value: TGeoFloat);
   public
+    { Access the vector as a 2D vector (x,y). }
     property Vec2: TVec2 read GetVec2 write SetVec2;
+    { Direct access to the underlying 3D vector. }
     property Vec3: TVec3 read Buff write Buff;
+    { Alias for Vec3. }
     property XYZ: TVec3 read Buff write Buff;
+    { Alias for Vec3 (treating as RGB colour). }
     property COLOR: TVec3 read Buff write Buff;
+    { Alias for Vec3. }
     property RGB: TVec3 read Buff write Buff;
+    { Indexed component access (0‑based). }
     property LinkValue[index: Integer]: TGeoFloat read GetLinkValue write SetLinkValue; default;
 
+    { Component‑wise equality. }
     class operator Equal(const Lhs, Rhs: TVector3): Boolean;
+    { Component‑wise inequality. }
     class operator NotEqual(const Lhs, Rhs: TVector3): Boolean;
+    { All components greater than. }
     class operator GreaterThan(const Lhs, Rhs: TVector3): Boolean;
+    { All components greater or equal. }
     class operator GreaterThanOrEqual(const Lhs, Rhs: TVector3): Boolean;
+    { All components less than. }
     class operator LessThan(const Lhs, Rhs: TVector3): Boolean;
+    { All components less or equal. }
     class operator LessThanOrEqual(const Lhs, Rhs: TVector3): Boolean;
 
+    { Vector addition (component‑wise). }
     class operator Add(const Lhs, Rhs: TVector3): TVector3;
+    { Vector plus scalar. }
     class operator Add(const Lhs: TVector3; const Rhs: TGeoFloat): TVector3;
+    { Scalar plus vector. }
     class operator Add(const Lhs: TGeoFloat; const Rhs: TVector3): TVector3;
 
+    { Vector subtraction (component‑wise). }
     class operator Subtract(const Lhs, Rhs: TVector3): TVector3;
+    { Vector minus scalar. }
     class operator Subtract(const Lhs: TVector3; const Rhs: TGeoFloat): TVector3;
+    { Scalar minus vector. }
     class operator Subtract(const Lhs: TGeoFloat; const Rhs: TVector3): TVector3;
 
+    { Component‑wise multiplication. }
     class operator Multiply(const Lhs, Rhs: TVector3): TVector3;
+    { Vector multiplied by scalar. }
     class operator Multiply(const Lhs: TVector3; const Rhs: TGeoFloat): TVector3;
+    { Scalar multiplied by vector. }
     class operator Multiply(const Lhs: TGeoFloat; const Rhs: TVector3): TVector3;
-
+    { Vector transformed by a 4×4 matrix (matrix on the right). }
     class operator Multiply(const Lhs: TVector3; const Rhs: TMatrix4): TVector3;
+    { Vector transformed by a 4×4 matrix (matrix on the left). }
     class operator Multiply(const Lhs: TMatrix4; const Rhs: TVector3): TVector3;
-
+    { Vector transformed by a raw TMat4. }
     class operator Multiply(const Lhs: TVector3; const Rhs: TMat4): TVector3;
     class operator Multiply(const Lhs: TMat4; const Rhs: TVector3): TVector3;
-
+    { Vector transformed by an affine 3×3 matrix. }
     class operator Multiply(const Lhs: TVector3; const Rhs: TAffineMatrix): TVector3;
     class operator Multiply(const Lhs: TAffineMatrix; const Rhs: TVector3): TVector3;
 
+    { Component‑wise division. }
     class operator Divide(const Lhs, Rhs: TVector3): TVector3;
+    { Vector divided by scalar. }
     class operator Divide(const Lhs: TVector3; const Rhs: TGeoFloat): TVector3;
+    { Scalar divided by vector. }
     class operator Divide(const Lhs: TGeoFloat; const Rhs: TVector3): TVector3;
 
+    { Implicit conversion from scalar: sets all components to that value. }
     class operator Implicit(Value: TGeoFloat): TVector3;
+    { Implicit conversion from TVec4 (drops 4th component). }
     class operator Implicit(Value: TVec4): TVector3;
+    { Implicit conversion from TVec3. }
     class operator Implicit(Value: TVec3): TVector3;
+    { Implicit conversion from TVec2 (sets z=0). }
     class operator Implicit(Value: TVec2): TVector3;
 
+    { Explicit conversion to TVec4 (sets 4th component to 0). }
     class operator Explicit(Value: TVector3): TVec4;
+    { Explicit conversion to TVec3. }
     class operator Explicit(Value: TVector3): TVec3;
+    { Explicit conversion to TVec2 (drops z). }
     class operator Explicit(Value: TVector3): TVec2;
 
+    { Set all three components. }
     procedure SetLocation(const fx, fy, fz: TGeoFloat); overload;
+
+    { Euclidean distance in 3D. }
     function Distance3D(const v2: TVector3): TGeoFloat;
+    { Euclidean distance in 2D (ignoring z). }
     function Distance2D(const v2: TVector3): TGeoFloat;
+
+    { Linear interpolation towards v2 by factor t (0..1). }
     function Lerp(const v2: TVector3; const t: TGeoFloat): TVector3;
+    { Move towards v2 by a fixed distance d. }
     function LerpDistance(const v2: TVector3; const d: TGeoFloat): TVector3;
+
+    { Squared norm. }
     function Norm: TGeoFloat;
+    { Euclidean length. }
     function length: TGeoFloat;
+    { Returns a unit vector. }
     function Normalize: TVector3;
+
+    { 3D cross product. }
     function Cross(const v2: TVector3): TVector3;
 
+    { Convert to a TVector4 with a given 4th component. }
     function Vec4(fw: TGeoFloat): TVector4; overload;
+    { Convert to a TVector4 with 4th component set to 0. }
     function Vec4: TVector4; overload;
   end;
 
+  {
+    TAABB – Axis‑Aligned Bounding Box defined by two 3D points: Min and Max.
+
+    Provides methods to expand the box to include a point, create a sweep
+    volume, compute intersection with another AABB, offset, and test point
+    inclusion.
+  }
   TAABB = record
     Min, Max: TAffineVector;
+    /// < Minimum and maximum corners of the box.
   public
-    { : Resize the AABB if necessary to include p. }
+    { Expand the AABB to include the given point p. }
     procedure Include(const p: TVector3);
-    { : Make an AABB that is formed by sweeping a sphere (or AABB) from Start to Dest }
+
+    { Create an AABB that encloses the swept volume of a sphere (or AABB)
+      moving from Start to Dest with the given radius. }
     procedure FromSweep(const Start, dest: TVector3; const radius: TGeoFloat);
-    { : Returns the intersection AABB of two AABBs.<p>
-      If the AABBs don't intersect, will return a degenerated AABB (plane, line or point). }
+
+    { Return the intersection of this AABB with another. If they do not
+      intersect, the resulting AABB will be degenerate (plane, line or point). }
     function Intersection(const aabb2: TAABB): TAABB;
-    { : Adds delta to min and max of the AABB. }
+
+    { Offset both Min and Max by Delta. }
     procedure Offset(const Delta: TVector3);
-    { : Checks if a point "p" is inside an AABB }
+
+    { Test if point p is inside the AABB (inclusive). }
     function PointIn(const p: TVector3): Boolean;
   end;
 
+  {
+    TVector2 – a 2‑component vector with strong typing and operator overloading.
+
+    Wraps a TVec2 (array[0..1] of TGeoFloat) and provides 2D vector operations:
+    arithmetic, normalisation, distance, interpolation, and conversions from/to
+    TPoint, TPointf, and TVec2. This complements the 3D types for 2D contexts.
+  }
   TVector2 = record
     Buff: TVec2;
+    /// < Underlying 2‑component storage.
   private
+    { Gets the i‑th component (0‑based). }
     function GetLinkValue(index: Integer): TGeoFloat;
+    { Sets the i‑th component (0‑based). }
     procedure SetLinkValue(index: Integer; const Value: TGeoFloat);
   public
+    { Indexed component access (0‑based). }
     property LinkValue[index: Integer]: TGeoFloat read GetLinkValue write SetLinkValue; default;
 
+    { Component‑wise equality (using Epsilon tolerance). }
     class operator Equal(const Lhs, Rhs: TVector2): Boolean;
+    { Component‑wise inequality. }
     class operator NotEqual(const Lhs, Rhs: TVector2): Boolean;
+    { All components greater than. }
     class operator GreaterThan(const Lhs, Rhs: TVector2): Boolean;
+    { All components greater or equal. }
     class operator GreaterThanOrEqual(const Lhs, Rhs: TVector2): Boolean;
+    { All components less than. }
     class operator LessThan(const Lhs, Rhs: TVector2): Boolean;
+    { All components less or equal. }
     class operator LessThanOrEqual(const Lhs, Rhs: TVector2): Boolean;
 
+    { Vector addition (component‑wise). }
     class operator Add(const Lhs, Rhs: TVector2): TVector2;
+    { Vector plus scalar. }
     class operator Add(const Lhs: TVector2; const Rhs: TGeoFloat): TVector2;
+    { Scalar plus vector. }
     class operator Add(const Lhs: TGeoFloat; const Rhs: TVector2): TVector2;
 
+    { Vector subtraction (component‑wise). }
     class operator Subtract(const Lhs, Rhs: TVector2): TVector2;
+    { Vector minus scalar. }
     class operator Subtract(const Lhs: TVector2; const Rhs: TGeoFloat): TVector2;
+    { Scalar minus vector. }
     class operator Subtract(const Lhs: TGeoFloat; const Rhs: TVector2): TVector2;
 
+    { Component‑wise multiplication. }
     class operator Multiply(const Lhs, Rhs: TVector2): TVector2;
+    { Vector multiplied by scalar. }
     class operator Multiply(const Lhs: TVector2; const Rhs: TGeoFloat): TVector2;
+    { Scalar multiplied by vector. }
     class operator Multiply(const Lhs: TGeoFloat; const Rhs: TVector2): TVector2;
 
+    { Component‑wise division. }
     class operator Divide(const Lhs, Rhs: TVector2): TVector2;
+    { Vector divided by scalar. }
     class operator Divide(const Lhs: TVector2; const Rhs: TGeoFloat): TVector2;
+    { Scalar divided by vector. }
     class operator Divide(const Lhs: TGeoFloat; const Rhs: TVector2): TVector2;
 
+    { Implicit conversion from scalar: sets both components to that value. }
     class operator Implicit(Value: TGeoFloat): TVector2;
+    { Implicit conversion from TPoint (integer). }
     class operator Implicit(Value: TPoint): TVector2;
+    { Implicit conversion from TPointf (single‑precision). }
     class operator Implicit(Value: TPointf): TVector2;
+    { Implicit conversion from TVec2. }
     class operator Implicit(Value: TVec2): TVector2;
 
+    { Explicit conversion to TPointf. }
     class operator Explicit(Value: TVector2): TPointf;
+    { Explicit conversion to TPoint (rounds components). }
     class operator Explicit(Value: TVector2): TPoint;
+    { Explicit conversion to TVec2. }
     class operator Explicit(Value: TVector2): TVec2;
 
+    { Set both components. }
     procedure SetLocation(const fx, fy: TGeoFloat); overload;
+
+    { Euclidean distance to another 2D vector. }
     function Distance(const v2: TVector2): TGeoFloat;
+
+    { Linear interpolation towards v2 by factor t (0..1). }
     function Lerp(const v2: TVector2; const t: TGeoFloat): TVector2;
+    { Move towards v2 by a fixed distance d. }
     function LerpDistance(const v2: TVector2; const d: TGeoFloat): TVector2;
+
+    { Squared norm. }
     function Norm: TGeoFloat;
+    { Euclidean length. }
     function length: TGeoFloat;
+    { Returns a unit vector. }
     function Normalize: TVector2;
   end;
 
+  { Construct a TVector4 from four scalar components. }
 function Vector4(x, y, Z, w: TGeoFloat): TVector4; overload;
+
+{ Construct a TVector4 from three scalar components (4th = 0). }
 function Vector4(x, y, Z: TGeoFloat): TVector4; overload;
+
+{ Construct a TVector4 from a TVec3 (4th = 0). }
 function Vector4(v: TVec3): TVector4; overload;
+
+{ Construct a TVector4 from a TVec4. }
 function Vector4(v: TVec4): TVector4; overload;
 
+{ Construct a TVector3 from three scalars. }
 function Vector3(x, y, Z: TGeoFloat): TVector3; overload;
+
+{ Construct a TVector3 from a TVec3. }
 function Vector3(v: TVec3): TVector3; overload;
+
+{ Construct a TVector3 from a TVec4 (drops 4th component). }
 function Vector3(v: TVec4): TVector3; overload;
 
+{ Create a raw TVec3 from three scalars. }
 function Vec3(const x, y, Z: TGeoFloat): TVec3; overload;
+
+{ Create a raw TVec3 from a TVec4 (drops 4th). }
 function Vec3(const v: TVec4): TVec3; overload;
+
+{ Create a raw TVec3 from a TVector3. }
 function Vec3(const v: TVector3): TVec3; overload;
+
+{ Create a raw TVec3 from a TVector2 (z=0). }
 function Vec3(const v: TVector2): TVec3; overload;
+
+{ Create a raw TVec3 from a TVector2 and a z value. }
 function Vec3(const v: TVector2; Z: TGeoFloat): TVec3; overload;
 
+{ Create a raw TVec4 from x,y,z (w=0). }
 function Vec4(const x, y, Z: TGeoFloat): TVec4; overload;
+
+{ Create a raw TVec4 from four scalars. }
 function Vec4(const x, y, Z, w: TGeoFloat): TVec4; overload;
+
+{ Create a raw TVec4 from a TVec3 (w=0). }
 function Vec4(const v: TVec3): TVec4; overload;
+
+{ Create a raw TVec4 from a TVec3 and a w component. }
 function Vec4(const v: TVec3; const Z: TGeoFloat): TVec4; overload;
+
+{ Create a raw TVec4 from a TVector3. }
 function Vec4(const v: TVector3): TVec4; overload;
 
+{ Extract a TVector2 from a raw TVec3 (x,y). }
 function Vec2(const v: TVec3): TVector2; overload;
+
+{ Extract a TVector2 from a raw TVec4 (x,y). }
 function Vec2(const v: TVec4): TVector2; overload;
+
+{ Extract a TVector2 from a TVector3. }
 function Vec2(const v: TVector3): TVector2; overload;
+
+{ Extract a TVector2 from a TVector4. }
 function Vec2(const v: TVector4): TVector2; overload;
 
+{ Convert a raw TVec2 to a comma‑separated string. }
 function VecToStr(const v: TVec2): SystemString; overload;
+
+{ Convert a TVector2 to a comma‑separated string. }
 function VecToStr(const v: TVector2): SystemString; overload;
+
+{ Convert an array of TVec2 to a comma‑separated string. }
 function VecToStr(const v: TArrayVec2): SystemString; overload;
+
+{ Convert a raw TVec3 to a comma‑separated string. }
 function VecToStr(const v: TVec3): SystemString; overload;
+
+{ Convert a raw TVec4 to a comma‑separated string. }
 function VecToStr(const v: TVec4): SystemString; overload;
+
+{ Convert a TVector3 to a comma‑separated string. }
 function VecToStr(const v: TVector3): SystemString; overload;
+
+{ Convert a TVector4 to a comma‑separated string. }
 function VecToStr(const v: TVector4): SystemString; overload;
+
+{ Convert a TV2R4 (four 2D points) to a comma‑separated string. }
 function VecToStr(const v: TV2R4): SystemString; overload;
+
+{ Convert a TRectV2 to a comma‑separated string. }
 function RectToStr(const v: TRectV2): SystemString; overload;
+
+{ Convert a TRect (integer) to a comma‑separated string. }
 function RectToStr(const v: TRect): SystemString; overload;
 
+{ Parse a string to a raw TVec2 (supports separators: comma, colon, space). }
 function StrToVec2(const s: SystemString): TVec2;
+
+{ Parse a string to a TVector2. }
 function StrToVector2(const s: SystemString): TVector2;
+
+{ Parse a string to an array of TVec2 (pairs of numbers). }
 function StrToArrayVec2(const s: SystemString): TArrayVec2;
+
+{ Parse a string to a raw TVec3. }
 function StrToVec3(const s: SystemString): TVec3;
+
+{ Parse a string to a raw TVec4. }
 function StrToVec4(const s: SystemString): TVec4;
+
+{ Parse a string to a TVector3. }
 function StrToVector3(const s: SystemString): TVector3;
+
+{ Parse a string to a TVector4. }
 function StrToVector4(const s: SystemString): TVector4;
+
+{ Parse a string to a TV2R4 (requires exactly 8 numbers). }
 function StrToV2R4(const s: SystemString): TV2R4;
+
+{ Parse a string to a TRect (integer rectangle). }
 function StrToRect(const s: SystemString): TRect;
+
+{ Parse a string to a TRectV2 (float rectangle). }
 function StrToRectV2(const s: SystemString): TRectV2;
 
+{ Find the minimum value in an array of TGeoFloat. }
 function GetMin(const arry: array of TGeoFloat): TGeoFloat; overload;
+
+{ Find the minimum value in an array of Integer. }
 function GetMin(const arry: array of Integer): Integer; overload;
+
+{ Find the maximum value in an array of TGeoFloat. }
 function GetMax(const arry: array of TGeoFloat): TGeoFloat; overload;
+
+{ Find the maximum value in an array of Integer. }
 function GetMax(const arry: array of Integer): Integer; overload;
 
+{ Convert an angle to FireMonkey's coordinate system (normalise). }
 function FinalAngle4FMX(const a: TGeoFloat): TGeoFloat;
+
+{ Compute the angle (in degrees) between two 2D vectors (v1‑v2 direction). }
 function CalcAngle(const v1, v2: TVec2): TGeoFloat;
+
+{ Compute the shortest angular distance (in degrees) between two angles. }
 function AngleDistance(const sour, dest: TGeoFloat): TGeoFloat;
+
+{ Smoothly interpolate an angle towards a destination with a maximum step delta. }
 function SmoothAngle(const sour, dest, Delta: TGeoFloat): TGeoFloat;
+
+{ Test if two angles are equal within a small tolerance (0.01°). }
 function AngleEqual(const a1, a2: TGeoFloat): Boolean;
 
+{ Euclidean distance between two 2D points. }
 function Distance(const v1, v2: TVec2): TGeoFloat; overload;
+
+{ Distance between two TRectV2 (max of corner distances). }
 function Distance(const v1, v2: TRectV2): TGeoFloat; overload;
 
+{ Linear interpolation of a scalar. }
 function MovementLerp(const s, d, Lerp: TGeoFloat): TGeoFloat; overload;
+
+{ Linear interpolation of a TVec2. }
 function MovementLerp(const s, d: TVec2; Lerp: TGeoFloat): TVec2; overload;
+
+{ Linear interpolation of a TRectV2 (each corner independently). }
 function MovementLerp(const s, d: TRectV2; Lerp: TGeoFloat): TRectV2; overload;
 
+{ Move from s towards d by a given distance dt (clamps at d). }
 function MovementDistance(const s, d: TVec2; dt: TGeoFloat): TVec2; overload;
+
+{ Move a rectangle's corners independently by a given distance. }
 function MovementDistance(const s, d: TRectV2; dt: TGeoFloat): TRectV2; overload;
+
+{ Move a 4D vector towards a destination by a fixed distance. }
 function MovementDistance(const sour, dest: TVector4; Distance: TGeoFloat): TVector4; overload;
+
+{ Move a 3D vector towards a destination by a fixed distance. }
 function MovementDistance(const sour, dest: TVector3; Distance: TGeoFloat): TVector3; overload;
 
+{ Compute the time (in seconds) needed to move from s to d at a given speed. }
 function MovementDistanceDeltaTime(const s, d: TVec2; Speed_: TGeoFloat): Double; overload;
+
+{ Compute the time needed for a rectangle to move (max of corners). }
 function MovementDistanceDeltaTime(const s, d: TRectV2; Speed_: TGeoFloat): Double; overload;
+
+{ Compute the time needed to roll from angle s to d at a given angular speed. }
 function AngleRollDistanceDeltaTime(const s, d: TGeoFloat; RollSpeed_: TGeoFloat): Double; overload;
 
+{ Bounce a 4D vector between two bounds (bVec and eVec), moving by Step_Dist each call.
+  eFlag toggles when the bound is reached. }
 function BounceVector(const Current: TVector4; Step_Dist: TGeoFloat; const bVec, eVec: TVector4; var eFlag: Boolean): TVector4; overload;
+
+{ Bounce a 3D vector between two bounds. }
 function BounceVector(const Current: TVector3; Step_Dist: TGeoFloat; const bVec, eVec: TVector3; var eFlag: Boolean): TVector3; overload;
+
+{ Bounce a 2D vector between two bounds. }
 function BounceVector(const Current: TVector2; Step_Dist: TGeoFloat; const bVec, eVec: TVector2; var eFlag: Boolean): TVector2; overload;
+
+{ Bounce a scalar between two bounds (bFloat and eFloat). }
 function BounceFloat(const CurrentVal, Step_Dist, bFloat, eFloat: TGeoFloat; var eFlag: Boolean): TGeoFloat; overload;
 
 implementation
@@ -725,43 +1089,47 @@ begin
 end;
 
 function AngleDistance(const sour, dest: TGeoFloat): TGeoFloat;
+var
+  d: TGeoFloat;
 begin
-  Result := Abs(sour - dest);
-  if Result > 180.0 then
-      Result := 360.0 - Result;
+  // Shortest unsigned difference.  The previous form subtracted first and only
+  // folded once, so any pair of angles whose raw difference exceeded 360 (easy
+  // once a caller keeps a rolled angle outside [-180,180], for example 187 vs
+  // -180) produced a NEGATIVE distance.  AngleEqual() then reported two very
+  // different headings as equal and the movement engine stopped mid turn.
+  d := dest - sour;
+  if d > 180.0 then
+      d := d - 360.0 * Int((d + 180.0) / 360.0)
+  else if d < -180.0 then
+      d := d - 360.0 * Int((d - 180.0) / 360.0);
+  Result := Abs(d);
 end;
 
 function SmoothAngle(const sour, dest, Delta: TGeoFloat): TGeoFloat;
 var
-  a1, a2: TGeoFloat;
+  d: TGeoFloat;
 begin
-  if sour <> dest then
+  // Signed shortest turn, then step at most Delta along it.  Building the two
+  // candidate angles from the sign of the source angle (the old code) made the
+  // step direction depend on which side of zero the body happened to face, not
+  // on where the target was, which is visible as a wrong way swing when a new
+  // order arrives mid walk.
+  if Delta <= 0 then
     begin
-      if sour >= 0 then
-        begin
-          a1 := sour + Delta;
-          a2 := sour - Delta;
-        end
-      else
-        begin
-          a1 := sour + -Delta;
-          a2 := sour + Delta;
-        end;
-
-      if AngleDistance(dest, a1) >= AngleDistance(dest, a2) then
-        begin
-          if AngleDistance(dest, a2) > Delta then
-              Result := a2
-          else
-              Result := dest;
-        end
-      else if AngleDistance(dest, a1) > Delta then
-          Result := a1
-      else
-          Result := dest;
-    end
+      Result := NormalizeDegAngle(dest);
+      Exit;
+    end;
+  d := dest - sour;
+  if d > 180.0 then
+      d := d - 360.0 * Int((d + 180.0) / 360.0)
+  else if d < -180.0 then
+      d := d - 360.0 * Int((d - 180.0) / 360.0);
+  if Abs(d) <= Delta then
+      Result := NormalizeDegAngle(dest)
+  else if d > 0 then
+      Result := NormalizeDegAngle(sour + Delta)
   else
-      Result := dest;
+      Result := NormalizeDegAngle(sour - Delta);
 end;
 
 function AngleEqual(const a1, a2: TGeoFloat): Boolean;

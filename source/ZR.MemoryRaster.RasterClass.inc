@@ -519,6 +519,8 @@ begin
   FAgg := nil;
   FAggNeed := False;
 
+  FLast_Loaded_Format := rfUnknow;
+
   FUserObject := nil;
   FUserData := nil;
   FUserFloat := 0;
@@ -541,12 +543,17 @@ begin
   RecycleMemory;
   if FExtra <> nil then
       DisposeObject(FExtra);
+  Downsample_Invalidate;
   inherited Destroy;
 end;
 
 procedure TMZR.DoChange();
 begin
   FIsChanged := True;
+  { the progressive downsampling chain no longer matches the pixels; the chain
+    itself is dropped on the next Downsample_Level so that drawing onto a raster
+    stays cheap }
+  FDownsample_Stamp := 0;
 end;
 
 function TMZR.ActiveTimeTick: TTimeTick;
@@ -931,6 +938,8 @@ end;
 
 procedure TMZR.Reset;
 begin
+  FLast_Loaded_Format := TMRaster_Format.rfUnknow;
+
   if FFont <> nil then
     begin
       DisposeObject(FFont);
@@ -1504,6 +1513,451 @@ begin
   CalibrateRotate(RColor(0, 0, 0, 0));
 end;
 
+{$REGION 'Progressive Downsampling'}
+
+const
+  { A halving step starts as soon as one destination pixel covers one source
+    texel.  Above 1 there is nothing left to interpolate, everything must be
+    gathered, so the area filter below is the correct reconstruction from 1 on.
+    (The first version used 1.5 to keep a plain bilinear footprint for small
+    ratios; that kept the bilinear kernel but left the footprint unfiltered.) }
+  C_Minify_Threshold = 1.0;
+  { 2^16 is far beyond any useful raster size; the cap only stops a degenerate
+    projection (infinitely small destination) from allocating forever. }
+  C_Max_Downsample_Level = 16;
+  { A footprint below four level texels touches at most five texels per axis. }
+  C_Area_Taps = 5;
+
+type
+  { Separable area filter weights for one axis, in texel centre coordinates. }
+  TAreaWeights = record
+    Index: array [0 .. C_Area_Taps - 1] of Integer;
+    Weight: array [0 .. C_Area_Taps - 1] of TGeoFloat;
+    Count: Integer;
+  end;
+
+{ Worst-case texel footprint per texture axis, in source texels per
+  destination pixel.
+  For an affine UV mapping the local derivative is the 2x2 Jacobian
+  J = [[du/dx, du/dy], [dv/dx, dv/dy]] in normalized units per pixel.  The
+  length of its first row (times the axis extent) is how fast one destination
+  pixel walks along the u axis, and vice versa for v; each row norm already
+  accounts for rotation and shear, so no per-axis ratio can be fooled by a
+  rotated footprint.  Reducing each axis on its own keeps a pure horizontal
+  minification from blurring the vertical direction. }
+procedure Texture_Footprint_Axis(const UA, UB, VA, VB, SW, SH: TGeoFloat;
+  out SigmaU, SigmaV: TGeoFloat);
+var
+  a, b, c, d: Double;
+begin
+  a := UA * SW; // du/dx
+  b := UB * SW; // du/dy
+  c := VA * SH; // dv/dx
+  d := VB * SH; // dv/dy
+  SigmaU := Sqrt(a * a + b * b);
+  SigmaV := Sqrt(c * c + d * d);
+end;
+
+{ floor(log2(Sigma)) - 1: the largest number of halvings that still leaves at
+  least TWO level texels per destination pixel, so the residual footprint is in
+  [2, 4) level texels and Area_Filter_Weights approximates the source with at
+  least two cells per axis.
+  Two is the point where the piecewise constant model of a level stops
+  producing phase dependent banding: at a residual of 1.5 a pattern just below
+  the output Nyquist flips between 51 and 204 depending on where the footprint
+  happens to land, at 2 to 4 cells the same pattern stays within the range of
+  the exact area average.
+  Never more pre reduction than that: the residual is integrated exactly, so
+  any coarser level would only exist to save taps, and taps are cheap compared
+  with the blur a wider kernel causes.
+  Why not ceil (the first version): ceil left a residual in (0.5, 1], i.e. a
+  level texel up to twice as wide as the footprint, and put a full bilinear
+  kernel of that width on top.  The composite kernel was 1.7 to 3 times the
+  ideal footprint, which is exactly the foggy, low contrast look of a large
+  image shrunk to a small one, and of small projected text. }
+function Downsample_SelectLevel(const Sigma: TGeoFloat): Integer;
+var
+  s: TGeoFloat;
+begin
+  Result := 0;
+  // "not (...)" also rejects NaN, which a degenerate triangle can produce
+  if not (Sigma >= C_Minify_Threshold) then
+      exit;
+  if Sigma > 1E9 then
+    begin
+      Result := C_Max_Downsample_Level;
+      exit;
+    end;
+
+  s := 1;
+  while (s * 4 <= Sigma) and (Result < C_Max_Downsample_Level) do
+    begin
+      s := s * 2;
+      inc(Result);
+    end;
+end;
+
+{ Splits a footprint of width Sigma (in texels, 1 <= Sigma <= 4) centred on Pos
+  into the exact overlap of every texel it touches, in texel centre coordinates
+  (texel K covers [K-0.5, K+0.5).  The support is clamped to [0, MaxIndex] and
+  the weights are renormalised, so clamp-to-edge keeps the brightness of a
+  pixel instead of darkening its border.  Sigma = 1 degenerates exactly to the
+  linear interpolation weights, which is why the LOD path stays continuous with
+  the magnification path. }
+procedure Area_Filter_Weights(const Pos, Sigma: TGeoFloat; const MaxIndex: Integer;
+  var W: TAreaWeights);
+var
+  lo, hi, overlap, total: TGeoFloat;
+  i0, i1, k: Integer;
+begin
+  W.Count := 0;
+  if MaxIndex < 0 then
+      exit;
+
+  lo := Pos - Sigma * 0.5;
+  hi := Pos + Sigma * 0.5;
+  if lo < -0.5 then
+      lo := -0.5;
+  if hi > MaxIndex + 0.5 then
+      hi := MaxIndex + 0.5;
+  if hi < lo then
+      hi := lo;
+
+  // lo + 0.5 >= 0 here, so Trunc is Floor
+  i0 := Trunc(lo + 0.5);
+  i1 := Trunc(hi + 0.5);
+  if i0 < 0 then
+      i0 := 0;
+  if i1 > MaxIndex then
+      i1 := MaxIndex;
+  if i1 < i0 then
+      i1 := i0;
+  if i1 - i0 >= C_Area_Taps then
+      i1 := i0 + C_Area_Taps - 1;
+
+  total := 0;
+  for k := i0 to i1 do
+    begin
+      overlap := umlMin(hi, k + 0.5) - umlMax(lo, k - 0.5);
+      if overlap < 0 then
+          overlap := 0;
+      W.Index[k - i0] := k;
+      W.Weight[k - i0] := overlap;
+      total := total + overlap;
+    end;
+  W.Count := i1 - i0 + 1;
+
+  if total > 0 then
+      for k := 0 to W.Count - 1 do
+          W.Weight[k] := W.Weight[k] / total
+  else
+    begin
+      // degenerate interval: fall back to the nearest texel
+      W.Count := 1;
+      W.Index[0] := ClampInt(Trunc(Pos), 0, MaxIndex);
+      W.Weight[0] := 1;
+    end;
+end;
+
+{ Tapered variant of Area_Filter_Weights, used by fsCrisp glyphs.
+
+  The box overlap is the exact area average, which is correct for a photograph
+  but wrong for a letter stem: a 1.2 texel stem that happens to fall halfway
+  between two destination pixels is split 60/40 into two half grey columns
+  instead of staying one dark column.  The reader then sees a thinner, paler
+  stroke than the type was designed with - that is exactly the "not clear"
+  look of small text.
+
+  Multiplying every overlap by a triangular window centred on the sample
+  position concentrates the energy on the centre tap while still touching every
+  texel of the footprint.  The window half width is Sigma/2 + 0.5, so the tap
+  under the centre keeps weight 1 and the outermost tap of the footprint fades
+  to 0; weights are renormalised afterwards so a clamped edge keeps its
+  brightness.  The resulting kernel is narrower than the box of the same
+  support, i.e. sharper, without dropping texels (no aliasing of thin strokes).
+
+  Sigma <= 1 degenerates to the plain linear weights, matching the area version,
+  so switching policy is continuous at 1:1. }
+procedure Tent_Filter_Weights(const Pos, Sigma: TGeoFloat; const MaxIndex: Integer;
+  var W: TAreaWeights);
+var
+  tmp: TAreaWeights;
+  half, d, total: TGeoFloat;
+  k: Integer;
+begin
+  Area_Filter_Weights(Pos, Sigma, MaxIndex, tmp);
+  W := tmp;
+  if (tmp.Count <= 1) or (Sigma <= 1) then
+      exit;
+
+  half := Sigma * 0.5 + 0.5;
+  total := 0;
+  for k := 0 to tmp.Count - 1 do
+    begin
+      d := Abs(tmp.Index[k] - Pos) / half;
+      if d >= 1 then
+          d := 0
+      else
+          d := 1 - d;
+      tmp.Weight[k] := tmp.Weight[k] * d;
+      total := total + tmp.Weight[k];
+    end;
+
+  // total = 0 can only happen for a degenerate window; keep the box in that case
+  if total <= 0 then
+      exit;
+
+  for k := 0 to tmp.Count - 1 do
+      W.Weight[k] := tmp.Weight[k] / total;
+end;
+
+{ Content signature of the pixels the downsampling chain was built from.
+  Constant cost: two coprime probe strides plus the four corners.  It detects a
+  reallocated buffer, a resized raster and most in-place pixel edits.  An edit
+  that misses every probe is caught by DoChange (which clears the stamp) or by
+  an explicit Downsample_Invalidate. }
+function TMZR.Downsample_Stamp: Int64;
+const
+  C_ProbeCount = 48;
+var
+  i, x, y: Integer;
+  v: Int64;
+begin
+  if (FBits = nil) or (FWidth <= 0) or (FHeight <= 0) then
+    begin
+      Result := 0;
+      exit;
+    end;
+
+  Result := Int64(NativeUInt(FBits)) + Int64(FWidth) * 1000003 + Int64(FHeight) * 16777619;
+  for i := 0 to C_ProbeCount - 1 do
+    begin
+      x := (i * 37 + 13) mod FWidth;
+      y := (i * 71 + 29) mod FHeight;
+      v := Int64(PRColorEntry(@FBits^[x + y * FWidth])^.BGRA);
+      // xor/shift keeps the mixing overflow free even with $Q+
+      Result := Result xor (v shl (i mod 24));
+      Result := Result xor (Result shr 13);
+    end;
+  if (FWidth > 1) and (FHeight > 1) then
+    begin
+      v := Int64(PRColorEntry(@FBits^[FWidth - 1])^.BGRA);
+      Result := Result xor (v shl 3);
+      v := Int64(PRColorEntry(@FBits^[(FHeight - 1) * FWidth])^.BGRA);
+      Result := Result xor (v shl 11);
+      v := Int64(PRColorEntry(@FBits^[FWidth * FHeight - 1])^.BGRA);
+      Result := Result xor (v shl 7);
+    end;
+  if Result = 0 then
+      Result := 1; // 0 is reserved for "no cache"
+end;
+
+procedure TMZR.Downsample_Invalidate;
+var
+  i: Integer;
+begin
+  if Downsample_Critical <> nil then
+      Downsample_Critical.Acquire;
+  try
+    for i := 0 to Length(FDownsample_Levels) - 1 do
+      if FDownsample_Levels[i].Raster <> nil then
+          DisposeObject(FDownsample_Levels[i].Raster);
+    SetLength(FDownsample_Levels, 0);
+    FDownsample_Stamp := 0;
+  finally
+    if Downsample_Critical <> nil then
+        Downsample_Critical.Release;
+  end;
+end;
+
+{ One axis halving: every output texel is the 2x2 box average of the source
+  (the second sample of an odd trailing row/column repeats the last one).
+  Colours are averaged in premultiplied space: a fully transparent texel
+  carries no colour information, so a straight average would drag every
+  translucent edge towards black and leave a dark halo around downsampled
+  shapes. }
+procedure TMZR.Downsample_HalveFrom(const Source: TMZR; const AxisX: Boolean);
+var
+  nx, ny, X, Y, i0, i1: Integer;
+  sBits, dBits: PRColorArray;
+  a, b, o: TRColorEntry;
+  accA, accR, accG, accB: Integer;
+begin
+  if (Source = nil) or Source.empty then
+    begin
+      SetWorkMemory(nil, 0, 0);
+      exit;
+    end;
+
+  { ceil halving: a floor halving of an odd extent silently drops the last
+    source row/column, so a one-texel line at the right or bottom edge of the
+    image would vanish as soon as a reduced level is sampled.  The extra texel
+    repeats the last one, which keeps every source texel inside the pyramid. }
+  if AxisX then
+    begin
+      nx := umlMax(1, (Source.FWidth + 1) shr 1);
+      ny := Source.FHeight;
+    end
+  else
+    begin
+      nx := Source.FWidth;
+      ny := umlMax(1, (Source.FHeight + 1) shr 1);
+    end;
+
+  SetSize(nx, ny);
+  sBits := Source.FBits;
+  dBits := FBits;
+
+  for Y := 0 to ny - 1 do
+    for X := 0 to nx - 1 do
+      begin
+        if AxisX then
+          begin
+            i0 := X shl 1;
+            i1 := umlMin(i0 + 1, Source.FWidth - 1);
+            a.BGRA := sBits^[i0 + Y * Source.FWidth];
+            b.BGRA := sBits^[i1 + Y * Source.FWidth];
+          end
+        else
+          begin
+            i0 := Y shl 1;
+            i1 := umlMin(i0 + 1, Source.FHeight - 1);
+            a.BGRA := sBits^[X + i0 * Source.FWidth];
+            b.BGRA := sBits^[X + i1 * Source.FWidth];
+          end;
+
+        accA := Integer(a.A) + Integer(b.A);
+        if accA > 0 then
+          begin
+            accR := (Integer(a.R) * a.A + Integer(b.R) * b.A) div accA;
+            accG := (Integer(a.G) * a.A + Integer(b.G) * b.A) div accA;
+            accB := (Integer(a.B) * a.A + Integer(b.B) * b.A) div accA;
+          end
+        else
+          begin
+            accR := 0;
+            accG := 0;
+            accB := 0;
+          end;
+        o.R := accR;
+        o.G := accG;
+        o.B := accB;
+        o.A := (accA + 1) shr 1;
+        dBits^[X + Y * nx] := o.BGRA;
+      end;
+
+  DoChange;
+end;
+
+{ Progressive downsampling cache.
+  Level (0, 0) is the raster itself.  Level (LX, LY) is the raster reduced by
+  2^LX on X and 2^LY on Y; each step averages the previous step, so a level is
+  the area average over a 2^LX x 2^LY texel block.  The chain is built lazily,
+  kept until the pixels change and shared by every projection that needs it. }
+function TMZR.Downsample_Level(const LX, LY: Integer): TMZR;
+var
+  i, j, lev_x, lev_y: Integer;
+  cur, n: TMZR;
+  stamp: Int64;
+
+  function Find_Level(const a, b: Integer): TMZR;
+  var
+    k: Integer;
+  begin
+    Result := nil;
+    for k := 0 to Length(FDownsample_Levels) - 1 do
+      if (FDownsample_Levels[k].LX = a) and (FDownsample_Levels[k].LY = b) then
+        begin
+          Result := FDownsample_Levels[k].Raster;
+          exit;
+        end;
+  end;
+
+  procedure Add_Level(const a, b: Integer; const r: TMZR);
+  var
+    k: Integer;
+  begin
+    k := Length(FDownsample_Levels);
+    SetLength(FDownsample_Levels, k + 1);
+    FDownsample_Levels[k].LX := a;
+    FDownsample_Levels[k].LY := b;
+    FDownsample_Levels[k].Raster := r;
+  end;
+
+begin
+  Result := Self;
+  if (FBits = nil) or (FWidth <= 0) or (FHeight <= 0) then
+      exit;
+
+  // a negative request or a level that would reduce an axis below one texel
+  // is clamped instead of trusted
+  lev_x := LX;
+  lev_y := LY;
+  if lev_x < 0 then
+      lev_x := 0;
+  if lev_y < 0 then
+      lev_y := 0;
+  while (lev_x > 0) and ((FWidth shr lev_x) <= 0) do
+      dec(lev_x);
+  while (lev_y > 0) and ((FHeight shr lev_y) <= 0) do
+      dec(lev_y);
+  if (lev_x <= 0) and (lev_y <= 0) then
+      exit;
+
+  Downsample_Critical.Acquire;
+  try
+    stamp := Downsample_Stamp;
+    if FDownsample_Stamp <> stamp then
+      begin
+        // the pixels changed: the whole chain is stale and is rebuilt
+        for i := 0 to Length(FDownsample_Levels) - 1 do
+          if FDownsample_Levels[i].Raster <> nil then
+              DisposeObject(FDownsample_Levels[i].Raster);
+        SetLength(FDownsample_Levels, 0);
+        FDownsample_Stamp := stamp;
+      end;
+
+    cur := Find_Level(lev_x, lev_y);
+    if cur <> nil then
+      begin
+        Result := cur;
+        exit;
+      end;
+
+    cur := Self;
+    // X halvings first, then Y halvings.  Every step averages the previous
+    // step, so level (lev_x, lev_y) is the area average over
+    // 2^lev_x x 2^lev_y source texels.
+    for i := 1 to lev_x do
+      begin
+        n := Find_Level(i, 0);
+        if n = nil then
+          begin
+            n := TMZR.Create;
+            n.Downsample_HalveFrom(cur, True);
+            Add_Level(i, 0, n);
+          end;
+        cur := n;
+      end;
+    for j := 1 to lev_y do
+      begin
+        n := Find_Level(lev_x, j);
+        if n = nil then
+          begin
+            n := TMZR.Create;
+            n.Downsample_HalveFrom(cur, False);
+            Add_Level(lev_x, j, n);
+          end;
+        cur := n;
+      end;
+    Result := cur;
+  finally
+    Downsample_Critical.Release;
+  end;
+end;
+
+{$ENDREGION 'Progressive Downsampling'}
+
 procedure TMZR.NonlinearZoomLine(const Source, dest: TMZR; const pass: Integer);
 var
   J: Integer;
@@ -1596,35 +2050,102 @@ begin
   DoChange;
 end;
 
-procedure TMZR.ZoomLine(const Source, dest: TMZR; const pass: Integer);
+procedure TMZR.ZoomLine(const Source, dest: TMZR; const pass: Integer;
+  const SigmaX, SigmaY: TGeoFloat);
 var
   J: Integer;
   SourceI, SourceJ: Double;
+  wx, wy: TAreaWeights;
+  kx, ky: Integer;
+  c: TRColorEntry;
+  w, aR, aG, aB, aA: TGeoFloat;
+  e: TRColorEntry;
 begin
   for J := 0 to dest.Height - 1 do
     begin
-      SourceI := pass / dest.Width0;
-      SourceJ := J / dest.Height0;
+      { A one pixel destination has Width0/Height0 = 0; the old division
+        produced 0/0 = NaN, which then reached Trunc() and wrote garbage into
+        the single output texel.  Collapse such an axis to its first sample. }
+      if dest.Width0 > 0 then
+          SourceI := pass / dest.Width0
+      else
+          SourceI := 0;
 
-      dest.FastPixel[pass, J] := Source.PixelLinearMetric[SourceI, SourceJ];
+      if dest.Height0 > 0 then
+          SourceJ := J / dest.Height0
+      else
+          SourceJ := 0;
+
+      if (SigmaX <= 1) and (SigmaY <= 1) then
+        begin
+          { magnifying or one texel per pixel: a plain bilinear read is the
+            right answer and stays bit identical to the pre LOD behaviour }
+          dest.FastPixel[pass, J] := Source.PixelLinearMetric[SourceI, SourceJ];
+          Continue;
+        end;
+
+      { Minification: integrate the exact footprint box over the (already
+        reduced) level.  The level texel is the box of 2^L source texels, so
+        integrating a box of Sigma residual texels on top of it is the same as
+        one box of Sigma*2^L = the full footprint: no second, wider kernel.
+        Colour is accumulated premultiplied so that a partially transparent
+        neighbour cannot pull the mean towards black. }
+      Area_Filter_Weights(SourceI * Source.Width0, SigmaX, Source.Width0i, wx);
+      Area_Filter_Weights(SourceJ * Source.Height0, SigmaY, Source.Height0i, wy);
+
+      aR := 0;
+      aG := 0;
+      aB := 0;
+      aA := 0;
+      for kx := 0 to wx.Count - 1 do
+        for ky := 0 to wy.Count - 1 do
+          begin
+            c.BGRA := Source.FastPixel[wx.Index[kx], wy.Index[ky]];
+            w := wx.Weight[kx] * wy.Weight[ky];
+            aR := aR + c.R * c.A * w;
+            aG := aG + c.G * c.A * w;
+            aB := aB + c.B * c.A * w;
+            aA := aA + c.A * w;
+          end;
+
+      if aA > 0 then
+        begin
+          e.R := ClampByte(Trunc(aR / aA + 0.5));
+          e.G := ClampByte(Trunc(aG / aA + 0.5));
+          e.B := ClampByte(Trunc(aB / aA + 0.5));
+          e.A := ClampByte(Trunc(aA + 0.5));
+        end
+      else
+        begin
+          e.R := 0;
+          e.G := 0;
+          e.B := 0;
+          e.A := 0;
+        end;
+      dest.FastPixel[pass, J] := e.BGRA;
     end;
 end;
 
 procedure TMZR.ZoomFrom(const Source: TMZR; const NewWidth, NewHeight: Integer);
+var
+  prep: TMZR;
+  lev_x, lev_y: Integer;
+  res_x, res_y: TGeoFloat;
+  fac_x, fac_y: TGeoFloat;
 {$IFDEF Parallel}
 {$IFDEF FPC}
   procedure Nested_ParallelFor(pass: Integer);
   begin
-    ZoomLine(Source, Self, pass);
+    ZoomLine(prep, Self, pass, res_x, res_y);
   end;
 {$ENDIF FPC}
 {$ENDIF Parallel}
   procedure DoFor();
   var
-    I: Integer;
+    K: Integer;
   begin
-    for I := Width - 1 downto 0 do
-        ZoomLine(Source, Self, I);
+    for K := Width - 1 downto 0 do
+        ZoomLine(prep, Self, K, res_x, res_y);
   end;
 
 begin
@@ -1635,7 +2156,47 @@ begin
     end;
   SetSize(NewWidth, NewHeight);
 
-  if (Source.Width > 1) and (Source.Width > 1) and (Width > 1) and (Height > 1) then
+  { Progressive downsampling.  A single bilinear tap per destination pixel
+    skips source texels as soon as the destination is smaller than the source;
+    that is the "jumping" minification aliasing.  Reduce the source by
+    2^lev_x x 2^lev_y first, recursively, so that one destination pixel is left
+    with at most two level texels, then integrate the remaining footprint
+    exactly.  The reduced level covers the whole image, so the normalized
+    sampling coordinates stay valid without any remapping. }
+  lev_x := 0;
+  lev_y := 0;
+  if (NewWidth > 0) and (NewHeight > 0) then
+    begin
+      lev_x := Downsample_SelectLevel(Source.Width / NewWidth);
+      lev_y := Downsample_SelectLevel(Source.Height / NewHeight);
+    end;
+  prep := Source;
+  if (lev_x > 0) or (lev_y > 0) then
+      prep := Source.Downsample_Level(lev_x, lev_y);
+
+  { Residual footprint in texels of the level that is really sampled: the level
+    texel is 2^lev source texels wide, so the remaining width is sigma/2^lev,
+    always in [1, 2) by construction of Downsample_SelectLevel. }
+  fac_x := 1;
+  fac_y := 1;
+  if lev_x > 0 then fac_x := Int64(1) shl lev_x;
+  if lev_y > 0 then fac_y := Int64(1) shl lev_y;
+  res_x := 1;
+  res_y := 1;
+  if (NewWidth > 0) and (lev_x >= 0) then res_x := (Source.Width / NewWidth) / fac_x;
+  if (NewHeight > 0) and (lev_y >= 0) then res_y := (Source.Height / NewHeight) / fac_y;
+  if res_x < 1 then res_x := 1;
+  if res_y < 1 then res_y := 1;
+  // a footprint above four level texels cannot be integrated with five taps;
+  // only a degenerate (sub texel) destination can get here
+  if res_x > 4 then res_x := 4;
+  if res_y > 4 then res_y := 4;
+
+  { Only the destination must be non empty.  A 1x1 level or a 1x1 destination
+    used to be excluded here, which left the destination filled with recycled
+    garbage instead of the single averaged texel; ZoomLine now handles a zero
+    Width0/Height0 by collapsing that axis to its first sample. }
+  if (Width > 0) and (Height > 0) then
     begin
       if TMZR.Parallel and LocalParallel and (NewHeight * NewWidth > 800 * 800) then
         begin
@@ -1645,7 +2206,7 @@ begin
 {$ELSE}
           DelphiParallelFor(0, Width - 1, procedure(pass: Integer)
             begin
-              ZoomLine(Source, Self, pass);
+              ZoomLine(prep, Self, pass, res_x, res_y);
             end);
 {$ENDIF FPC}
 {$ELSE}
@@ -2481,6 +3042,14 @@ begin
   Result := BuildAreaOffset_MinLoss_ScaleSpace(RectV2(clipArea), SS_width, SS_height);
 end;
 
+function TMZR.BuildAreaOffset_MinLoss_ScaleSpace(clipArea: TRectV2; SS_width, SS_height: Integer; var Real_Area: TRectV2): TMZR;
+begin
+  Result := NewZR();
+  Result.SetSize(SS_width, SS_height);
+  Real_Area := MinLoss_RectScaleSpace(clipArea, SS_width, SS_height);
+  ProjectionTo(Result, TV2Rect4.Init(Real_Area, 0), TV2Rect4.Init(Result.BoundsRectV2, 0), True, 1.0);
+end;
+
 function TMZR.BuildAreaOffsetScaleSpace(clipArea: TRectV2; SS_width, SS_height: Integer): TMZR;
 begin
   Result := NewZR();
@@ -2603,8 +3172,12 @@ begin
   Result := NewZR();
   Result.SetSize(W, H);
   ReadyBits;
-  for J := 0 to W - 1 do
-    for I := 0 to H - 1 do
+  { J walks the rows (H) and I walks the columns (W).  The previous version
+    had the two loops swapped, so it addressed FastPixel(0..H-1, 0..W-1) on
+    both sides: for a non square area that reads and writes outside the pixel
+    buffer (FastPixel has no bounds check) and silently corrupted the heap. }
+  for J := 0 to H - 1 do
+    for I := 0 to W - 1 do
       if InHere(I + X1, J + Y1) then
           Result.FastPixel[I, J] := FastPixel[I + X1, J + Y1]
       else
@@ -4193,6 +4766,23 @@ begin
   Result := Vec2Mul(Font.TextSize(Text), siz / Font.FontSize)
 end;
 
+function TMZR.TextInkSize(Text: SystemString; siz: TGeoFloat): TVec2;
+var
+  t: TGeoFloat;
+begin
+  Result := Font.TextInkSize(Text, t);
+  Result := Vec2Mul(Result, siz / Font.FontSize);
+end;
+
+function TMZR.TextInkSize(Text: SystemString; siz: TGeoFloat; var InkTop: TGeoFloat): TVec2;
+var
+  t: TGeoFloat;
+begin
+  Result := Font.TextInkSize(Text, t);
+  InkTop := t * (siz / Font.FontSize);
+  Result := Vec2Mul(Result, siz / Font.FontSize);
+end;
+
 procedure TMZR.DrawText(Text: SystemString; X, Y: TGeoFloat; RotateVec: TVec2; Angle, alpha, siz: TGeoFloat; TextColor: TRColor);
 begin
   Font.DrawText(Text, Self, X, Y, RotateVec, Angle, alpha, siz, TextColor);
@@ -4677,6 +5267,97 @@ begin
   Result.DoChange;
 end;
 
+class function TMZR.Get_Raster_Format(stream: TCore_Stream): TMRaster_Format;
+var
+  bakPos: Int64;
+  hflag, hflag2: Word;
+begin
+  Result := TMRaster_Format.rfUnknow;
+  bakPos := stream.Position;
+
+  if IsPNG(stream) then
+    begin
+      Result := TMRaster_Format.rfPNG;
+    end
+  else
+    begin
+      stream.Position := bakPos;
+      { WebP is probed first; 'RIFF' does not clash with any header below and
+        WebP_Is_Stream restores the stream position itself }
+      if WebP_Is_Stream(stream) then
+          Result := TMRaster_Format.rfWebP
+      else
+        begin
+      stream.Position := bakPos;
+      stream.Read(hflag, 2);
+      if hflag = $8D42 then
+        begin
+          Result := TMRaster_Format.rfZLib;
+        end
+      else if hflag = $8D43 then
+        begin
+          Result := TMRaster_Format.rfDeflate;
+        end
+      else if hflag = $8D44 then
+        begin
+          Result := TMRaster_Format.rfBRRC;
+        end
+      else if hflag = $4D42 then
+        begin
+          Result := TMRaster_Format.rfBMP;
+        end
+        // jls endian/jpeg support
+      else if (hflag = $D8FF) or (hflag = $8DFF) then
+        begin
+          stream.Read(hflag2, 2);
+          stream.Position := bakPos;
+
+          if (hflag2 = $F7FF) then
+            begin
+              // jls
+              Result := TMRaster_Format.rfJLS;
+            end
+          else
+            begin
+              // jpeg
+              Result := TMRaster_Format.rfJpg;
+            end;
+        end
+        // yv12 format
+      else if hflag = $8D46 then
+        begin
+          Result := TMRaster_Format.rfYV12;
+        end
+        // half yuv format
+      else if hflag = $8D47 then
+        begin
+          Result := TMRaster_Format.rfHalfYUV;
+        end
+        // quart yuv format
+      else if hflag = $8D48 then
+        begin
+          Result := TMRaster_Format.rfQuartYUV;
+        end
+        // grapscale
+      else if hflag = $8D50 then
+        begin
+          Result := TMRaster_Format.rfGrapscale;
+        end
+        // color 255
+      else if hflag = $8D51 then
+        begin
+          Result := TMRaster_Format.rfColor255;
+        end
+        // color 65535
+      else if hflag = $8D52 then
+        begin
+          Result := TMRaster_Format.rfColor64k;
+        end;
+        end;
+    end;
+  stream.Position := bakPos;
+end;
+
 class function TMZR.CanLoadStream(stream: TCore_Stream): Boolean;
 var
   bakPos: Int64;
@@ -4694,6 +5375,11 @@ begin
         Result := True
     else
       begin
+        stream.Position := bakPos;
+        if WebP_Is_Stream(stream) then
+            Result := True
+        else
+          begin
         stream.Position := bakPos;
         stream.Read(hflag, 2);
         if (hflag = $8D42)
@@ -4714,6 +5400,7 @@ begin
             stream.Position := bakPos;
             stream.ReadBuffer(Header, SizeOf(TBmpHeader));
             Result := (Header.bfType = $4D42) and (Header.biBitCount in [24, 32]) and (Header.biPlanes = 1) and (Header.biCompression = 0);
+          end;
           end;
       end;
 
@@ -4809,6 +5496,7 @@ var
 
   W, H: Integer;
   p: Pointer;
+  err_: string;
 begin
   Reset;
 
@@ -4817,6 +5505,19 @@ begin
   if IsPNG(stream) then
     begin
       LoadZRFromPNG(Self, stream);
+      FLast_Loaded_Format := TMRaster_Format.rfPNG;
+      exit;
+    end;
+
+  { WebP: the decoder lives in Z.MemoryRaster.WEBP; without this branch a
+    .webp file fell through to the BMP reader and quietly produced nothing. }
+  stream.Position := bakPos;
+  if WebP_Is_Stream(stream) then
+    begin
+      err_:= '';
+      if not TryLoadRasterFromWebPEx(Self, stream, err_) then
+          RaiseInfo('webp decode failed: %s', [err_]);
+      FLast_Loaded_Format := TMRaster_Format.rfWebP;
       exit;
     end;
 
@@ -4829,6 +5530,7 @@ begin
       m64.Position := 0;
       LoadFromBmpStream(m64);
       DisposeObject(m64);
+      FLast_Loaded_Format := TMRaster_Format.rfZLib;
       exit;
     end
   else if hflag = $8D43 then
@@ -4838,6 +5540,7 @@ begin
       m64.Position := 0;
       LoadFromBmpStream(m64);
       DisposeObject(m64);
+      FLast_Loaded_Format := TMRaster_Format.rfDeflate;
       exit;
     end
   else if hflag = $8D44 then
@@ -4847,12 +5550,14 @@ begin
       m64.Position := 0;
       LoadFromBmpStream(m64);
       DisposeObject(m64);
+      FLast_Loaded_Format := TMRaster_Format.rfBRRC;
       exit;
     end
   else if hflag = $4D42 then
     begin
       stream.Position := bakPos;
       LoadFromBmpStream(stream);
+      FLast_Loaded_Format := TMRaster_Format.rfBMP;
     end
     // jls endian/jpeg support
   else if (hflag = $D8FF) or (hflag = $8DFF) then
@@ -4861,8 +5566,11 @@ begin
       stream.Position := bakPos;
 
       if (hflag2 = $F7FF) then
-        // jls
-          DecodeJpegLSZRFromStream(stream, Self)
+        begin
+          // jls
+          DecodeJpegLSZRFromStream(stream, Self);
+          FLast_Loaded_Format := TMRaster_Format.rfJLS;
+        end
       else
         begin
           // jpeg
@@ -4892,24 +5600,28 @@ begin
 
           DisposeObject(m64);
           DisposeObject(J);
+          FLast_Loaded_Format := TMRaster_Format.rfJpg;
         end;
     end
     // yv12 format
   else if hflag = $8D46 then
     begin
       YV12ToZR_(stream, Self);
+      FLast_Loaded_Format := TMRaster_Format.rfYV12;
       exit;
     end
     // half yuv format
   else if hflag = $8D47 then
     begin
       HalfYUVToZR_(stream, Self);
+      FLast_Loaded_Format := TMRaster_Format.rfHalfYUV;
       exit;
     end
     // quart yuv format
   else if hflag = $8D48 then
     begin
       QuartYUVToZR_(stream, Self);
+      FLast_Loaded_Format := TMRaster_Format.rfQuartYUV;
       exit;
     end
     // grapscale
@@ -4930,6 +5642,7 @@ begin
           DecryptGrayscale(W, H, p);
           System.FreeMemory(p);
         end;
+      FLast_Loaded_Format := TMRaster_Format.rfGrapscale;
       exit;
     end
     // color 255
@@ -4950,6 +5663,7 @@ begin
           DecryptColor255(W, H, p);
           System.FreeMemory(p);
         end;
+      FLast_Loaded_Format := TMRaster_Format.rfColor255;
       exit;
     end
     // color 65535
@@ -4970,6 +5684,7 @@ begin
           DecryptColor65535(W, H, p);
           System.FreeMemory(p);
         end;
+      FLast_Loaded_Format := TMRaster_Format.rfColor64k;
       exit;
     end
   else
@@ -5020,6 +5735,9 @@ begin
     rsJPEG_GrayA_Qualily100: SaveToJPEGGrayAStream(stream, 100);
     rsJPEG_CMYK_Qualily100: SaveToJPEGCMYKStream(stream, 100);
     rsPNG: SaveToPNGStream(stream);
+    { rsWebP used to be a member without a branch here, so asking for it
+      produced an empty stream instead of an error. }
+    rsWebP: SaveToWebPStream(stream);
     rsGrayscale: SaveToGrayscaleStream(stream);
     rsColor255: SaveToColor255Stream(stream);
   end;
@@ -5381,7 +6099,62 @@ end;
 
 procedure TMZR.SaveToPNGStream(stream: TCore_Stream);
 begin
-  SaveZRToPNG(Self, stream);
+  SaveRasterToPNGEx(Self, stream, TPNG_Output_Format.pofRGBA32, 5);
+end;
+
+procedure TMZR.SaveToPNG24Stream(stream: TCore_Stream);
+begin
+  SaveRasterToPNGEx(Self, stream, TPNG_Output_Format.pofRGB24, 5);
+end;
+
+{ WebP save path.  These four methods were declared in the class but never
+  implemented, which made the whole unit fail with "forward declaration not
+  solved"; the codec itself lives in Z.MemoryRaster.WEBP.pas and is reached
+  through the TrySaveRasterToWebP* helpers from its interface. }
+procedure TMZR.SaveToWebPStream(stream: TCore_Stream);
+var
+  err_: string;
+begin
+  err_ := '';
+  if not TrySaveRasterToWebPEx(Self, stream, err_) then
+      RaiseInfo('webp encode failed: %s', [err_]);
+end;
+
+procedure TMZR.SaveToWebPLossyStream(stream: TCore_Stream; const Quality: Integer);
+var
+  err_: string;
+begin
+  err_ := '';
+  if not TrySaveRasterToWebPLossyEx(Self, stream, Quality, err_) then
+      RaiseInfo('webp encode failed: %s', [err_]);
+end;
+
+procedure TMZR.SaveToWebPFile(fn: SystemString);
+var
+  stream: TCore_Stream;
+begin
+  stream := TCore_FileStream.Create(fn, fmCreate);
+  try
+      SaveToWebPStream(stream);
+  except
+      DisposeObject(stream);
+      raise;
+  end;
+  DisposeObject(stream);
+end;
+
+procedure TMZR.SaveToWebPLossyFile(fn: SystemString; const Quality: Integer);
+var
+  stream: TCore_Stream;
+begin
+  stream := TCore_FileStream.Create(fn, fmCreate);
+  try
+      SaveToWebPLossyStream(stream, Quality);
+  except
+      DisposeObject(stream);
+      raise;
+  end;
+  DisposeObject(stream);
 end;
 
 class function TMZR.CanLoadFile(fn: SystemString): Boolean;
@@ -5465,6 +6238,8 @@ begin
       SaveToQuartYUVFile(fn)
   else if umlMultipleMatch('*.png', fn) then
       SaveToPNGFile(fn)
+  else if umlMultipleMatch('*.webp', fn) then
+      SaveToWebPFile(fn)
   else if umlMultipleMatch('*.zlib_bmp', fn) then
       SaveToZLibCompressFile(fn)
   else if umlMultipleMatch('*.deflate_bmp', fn) then
@@ -5741,6 +6516,19 @@ begin
   DisposeObject(m64);
 end;
 
+procedure TMZR.SaveToPNG24File(fn: SystemString);
+var
+  m64: TMS64;
+begin
+  m64 := TMS64.Create;
+  try
+      SaveToPNG24Stream(m64);
+  except
+  end;
+  m64.SaveToFile(fn);
+  DisposeObject(m64);
+end;
+
 constructor TMR_List.Create;
 begin
   Create(False);
@@ -5749,7 +6537,7 @@ end;
 constructor TMR_List.Create(AutoFreeZR_: Boolean);
 begin
   inherited Create;
-  FCritical := TCritical.Create;
+  FCritical := TCritical.Create('TMR_List.FCritical');
   AutoFreeZR := AutoFreeZR_;
   UserToken := '';
 end;
@@ -5857,7 +6645,7 @@ end;
 
 procedure TMR_List_Hash_Pool.GetNameList(L_: TPascalStringList);
 var
-  r__: TMR_List_Hash_Pool___.TRepeat___;
+  r__: TMR_List_Hash_Pool.TRepeat___;
 begin
   L_.Clear;
   if Num <= 0 then
@@ -5876,7 +6664,7 @@ end;
 constructor TMR_2D_Matrix.Create(AutoFree_MR_List_: Boolean);
 begin
   inherited Create;
-  FCritical := TCritical.Create;
+  FCritical := TCritical.Create('TMR_2D_Matrix.FCritical');
   AutoFree_MR_List := AutoFree_MR_List_;
 end;
 
@@ -6045,7 +6833,7 @@ begin
   FZDB2_Delta := 500 * 1024 * 1024;
   FZDB2.Open;
 
-  FCritical := TCritical.Create;
+  FCritical := TCritical.Create('TRasterSerialized.FCritical');
   FPixel_Model := TRasterSerialized_Pixel_Model.rspmBGRA;
 
   FWrite_History_Pool := TSerialized_History_Pool.Create;
@@ -6079,7 +6867,7 @@ begin
   FZDB2_Delta := 500 * 1024 * 1024;
   FZDB2.Open;
 
-  FCritical := TCritical.Create;
+  FCritical := TCritical.Create('TRasterSerialized.FCritical');
   FPixel_Model := TRasterSerialized_Pixel_Model.rspmBGRA;
 
   FWrite_History_Pool := TSerialized_History_Pool.Create;
@@ -6123,7 +6911,7 @@ begin
   FZDB2_Delta := 500 * 1024 * 1024;
   FZDB2.Open;
 
-  FCritical := TCritical.Create;
+  FCritical := TCritical.Create('TRasterSerialized.FCritical');
   FPixel_Model := TRasterSerialized_Pixel_Model.rspmBGRA;
 
   FWrite_History_Pool := TSerialized_History_Pool.Create;

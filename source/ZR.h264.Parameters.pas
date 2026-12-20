@@ -1,6 +1,7 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Encoder configuration object.
+  Holds frame geometry, QP/chroma offset, reference count, key interval, ME
+  level, analysis level and loop-filter/rate-control options. Setters clamp or
+  validate values; the encoder keeps a reference to this object for its lifetime. }
 unit ZR.h264.Parameters;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -15,16 +16,18 @@ const
   MAX_QP = 51;
   MAX_CHROMA_QP_OFFSET = 12;
   MAX_REFERENCE_FRAMES = 16;
+  // upper bound for TEncodingParameters.ThreadCount (slice-parallel workers)
+  MAX_ENCODER_THREADS = 64;
 
 type
   // encoder configuration parameters
   TEncodingParameters = class(TCore_Object_Intermediate)
   private
-    width, height: uint16_t; // input dimensions
-    frames: uint32_t; // frame count
-    fps: Single; // fps
-    qp: uint8_t; // quantization parameter
-    chroma_qp_offset: int8_t; // chroma qp offset
+    width, height: uint16_t;
+    frames: uint32_t;
+    fps: Single;
+    qp: uint8_t;
+    chroma_qp_offset: int8_t;
 
     subme: uint8_t; // subpixel ME refinement
     { 0 - none (fpel only)
@@ -40,16 +43,18 @@ type
       3 - bitcost
     }
 
-    ref: uint8_t; // reference frame count
-    key_interval: uint16_t; // maximum keyframe interval
-    loopfilter: Boolean; // deblocking
+    ref: uint8_t;
+    key_interval: uint16_t;
+    loopfilter: Boolean;
     filter_thread: Boolean; // deblocking in separate thread
     aq: Boolean; // mb-level adaptive quantization
     luma_only: Boolean; // ignore chroma
+    thread_count: int32_t; // 1 = single threaded; 2..MAX_ENCODER_THREADS = slice-parallel workers
+    thread_auto: Boolean; // automatic thread mode: lazy worker pool + adaptive slice count
 
     RC: record
       Enabled: Boolean; // enable avg. bitrate ratecontrol
-      Bitrate: uint32_t; // desired bitrate in kbps
+      Bitrate: uint32_t;
     end;
 
     procedure SetAnalysisLevel(const AValue: uint8_t);
@@ -59,6 +64,10 @@ type
     procedure SetNumReferenceFrames(const AValue: uint8_t);
     procedure SetQParam(const AValue: uint8_t);
     procedure SetSubpixelMELevel(const AValue: uint8_t);
+    procedure SetThreadCount(const AValue: int32_t);
+    procedure SetAutoThreads(const AValue: Boolean);
+    function GetMultithreadEnabled: Boolean;
+    procedure SetMultithreadEnabled(const AValue: Boolean);
     procedure ValidateQParams;
     procedure ValidateSubME;
   public
@@ -96,6 +105,33 @@ type
     property AdaptiveQuant: Boolean read aq write aq;
 
     property IgnoreChroma: Boolean read luma_only write luma_only;
+
+    { Multithreading switch (fine-grained, x264-style sliced threads).
+      ThreadCount = 1 (default): original single-threaded encoder, output is
+      bit-exact with every earlier release.
+      ThreadCount = N (2..MAX_ENCODER_THREADS): the picture is cut into N
+      horizontal slices of MB rows; N worker threads encode the slices of one
+      frame concurrently (each slice is an independent H.264 slice NAL with
+      first_mb_in_slice set), the main thread encodes slice 0 itself. Slice
+      count is clamped to the frame's MB row count (a 1080p frame has 68 rows,
+      a 16-pixel-high frame falls back to 1 thread = single slice).
+      The picture keeps its normal decode order: every frame written is a
+      complete access unit, so latency is one frame, not one GOP. }
+    property ThreadCount: int32_t read thread_count write SetThreadCount;
+    { Convenience Boolean switch: True -> at least 2 threads (becomes 2 when
+      ThreadCount was <= 1), False -> single threaded (ThreadCount = 1). }
+    property MultithreadEnabled: Boolean read GetMultithreadEnabled write SetMultithreadEnabled;
+    { Automatic thread mode switch (default False = fixed ThreadCount).
+      True: the encoder manages a persistent worker pool itself: a worker is
+      created only when a slice is dispatched and no idle (listening) worker
+      is available; finished workers stay alive waiting on their event and are
+      reused by the next frame. The slice count is chosen adaptively between
+      2 and the cap: the cap is ThreadCount when ThreadCount >= 2 (capped by
+      logical CPU count and the frame MB row count), or the physical CPU core
+      count (fallback logical CPUs) when ThreadCount <= 1. The cap is also
+      limited to ~4 MB rows per slice
+      so small pictures do not spawn excessive slices. }
+    property AutoThreads: Boolean read thread_auto write SetAutoThreads;
 
     constructor Create; overload;
     constructor Create(const width_, height_: uint16_t; const fps_: Double); overload;
@@ -151,6 +187,35 @@ begin
   ValidateSubME;
 end;
 
+procedure TEncodingParameters.SetThreadCount(const AValue: int32_t);
+begin
+  thread_count := clip3(1, AValue, MAX_ENCODER_THREADS);
+end;
+
+procedure TEncodingParameters.SetAutoThreads(const AValue: Boolean);
+begin
+  thread_auto := AValue;
+end;
+
+function TEncodingParameters.GetMultithreadEnabled: Boolean;
+begin
+  Result := thread_auto or (thread_count > 1);
+end;
+
+procedure TEncodingParameters.SetMultithreadEnabled(const AValue: Boolean);
+begin
+  if AValue then
+    begin
+      if thread_count < 2 then
+          thread_count := 2;
+    end
+  else
+    begin
+      thread_auto := False;
+      thread_count := 1;
+    end;
+end;
+
 procedure TEncodingParameters.ValidateQParams;
 begin
   if qp + chroma_qp_offset > MAX_QP then
@@ -188,6 +253,8 @@ begin
   loopfilter := False;
   filter_thread := False;
   luma_only := False;
+  thread_count := 1;
+  thread_auto := False;
   frames := 0;
 end;
 
@@ -216,9 +283,11 @@ function TEncodingParameters.ToPascalString: TPascalString;
 
 begin
   Result.Text := PFormat('%dx%d keyint:%d qp:%d subme:%d analyse:%d ref:%d aq:%s '
-      + 'chroma_qp_offset:%d loopfilter:%s (threaded:%s)',
+      + 'chroma_qp_offset:%d loopfilter:%s (threaded:%s) threads:%d',
     [width, height, key_interval, qp, subme, analyse, ref, b2s(aq),
-      chroma_qp_offset, b2s(loopfilter), b2s(filter_thread)]);
+      chroma_qp_offset, b2s(loopfilter), b2s(filter_thread), thread_count]);
+  if thread_auto then
+      Result.Text := Result.Text + ' auto:1';
 end;
 
 end.

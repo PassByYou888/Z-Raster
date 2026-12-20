@@ -30,6 +30,9 @@ function jpegls_compress(SourceStream, OutputStream: TCore_Stream; Info: PJlsPar
 
 implementation
 
+uses
+  SysUtils;
+
 function jpegls_decompress(SourceStream, OutputStream: TCore_Stream; Info: PJlsParameters): Boolean;
 var
   dec: TJLSDecoder;
@@ -68,6 +71,11 @@ var
   enc: TJLSEncoder;
 begin
   Result := False;
+  { A nil Info is a programming error, not a decode failure: it must be rejected
+    before any stream is touched.  The 2017 port dereferenced it and crashed. }
+  if Info = nil then
+      Exit;
+
   enc := TJLSEncoder.Create;
   try
     enc.InputStream := SourceStream;

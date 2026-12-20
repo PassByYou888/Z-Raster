@@ -1,0 +1,35 @@
+# ===========================================================================
+# Z-Raster demo build script (Pascal Make / pmmake)
+#
+#   pmmake demo\pmmake.pms --build --mode=Release
+#
+# Discovers every demo main source under this folder (.lpr -> .lpi,
+# .dpr -> .dproj), corrects the project file beside it, and builds it with
+# lazbuild / msbuild. Every path is relative to this script's folder, so a
+# copy of the repository builds wherever it is placed.
+# ===========================================================================
+
+defaults begin
+  kind        = lcl;
+  optimize    = 2;
+  debuginfo   = off;
+  modes       = Debug, Release;
+  defaultmode = Release;
+
+  # Shared demo shell lives in .\Common, the library itself in ..\source.
+  unitpath    = '.', 'Common', '..\source';
+  emitpaths   = off;
+  scan        = off;
+end
+
+discover '.' begin
+  depth    = 2;
+  kinds    = both;
+  missing  = generate;
+  existing = correct;
+  kind     = lcl;
+  output   = 'Binary';
+  intdir   = '..\Temp\dcu\${project}';
+end
+
+[End of file.]

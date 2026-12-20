@@ -1,6 +1,7 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ H.264 encoder bit writer.
+  Packs MSB-first bits into a caller-owned buffer and exposes byte/bit sizes.
+  Close flushes the final word; NAL emulation prevention and RBSP syntax belong
+  to the stream layer, not here. }
 unit ZR.h264.BitStream;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -40,9 +41,6 @@ function bswap(n: uint32_t): uint32_t;
 begin
   Result := (n shr 24) or (n shl 24) or ((n shr 8) and $FF00) or ((n shl 8) and $FF0000);
 end;
-
-{ TBitstreamWriter }
-
 function TBitStreamWriter.GetBitSize: uint32_t;
 begin
   Result := 32 * (Cur - buffer) + (32 - int32_t(Mask));
@@ -51,7 +49,7 @@ end;
 function TBitStreamWriter.GetByteSize: uint32_t;
 begin
   Result := (Cur - buffer) * 4;
-  inc(Result, (32 - Mask + 7) div 8); // + buffer
+  inc(Result, (32 - Mask + 7) div 8);
 end;
 
 function TBitStreamWriter.GetDataStart: uint8_p;
@@ -114,7 +112,7 @@ procedure TBitStreamWriter.write(Bits, bit_count: uint32_t);
 var
   bits_left: uint32_t;
 begin
-  Bits := Bits and ($FFFFFFFF shr (32 - bit_count)); // safety check
+  Bits := Bits and ($FFFFFFFF shr (32 - bit_count));
   if Mask > bit_count then
     begin
       dec(Mask, bit_count);

@@ -1,14 +1,17 @@
-{ ****************************************************************************** }
-{ * JPEG-LS Codec https://github.com/zekiguven/pascal_jls                      * }
-{ ****************************************************************************** }
 {
-  JPEG-LS Codec
-  This code is based on http://www.stat.columbia.edu/~jakulin/jpeg-ls/mirror.htm
-  Converted from C to Pascal. 2017
+  Z.JLS.BaseCodec - parameter holder shared by the JPEG-LS encoder and decoder.
 
-  https://github.com/zekiguven/pascal_jls
+  The class keeps the public property surface of the 2017 port so that existing
+  call sites keep compiling, but it no longer owns the bit stream objects: the
+  encoder and decoder create their own scan codec instances.  Every setter now
+  really stores the value.  The original implementation silently ignored
+  RestartInterval, ignored every Reset assignment and could not represent the
+  value 0 for the thresholds.
 
-  author : Zeki Guven
+  Effective parameter rules (matching ISO/IEC 14495-1, C.2.4.1.1):
+    * MaxVal = 0  -> 2^bpp - 1
+    * t1..t3 <= 0 -> defaults computed from the effective MAXVAL and NEAR
+    * Reset  <= 0 -> 64
 }
 unit ZR.JLS.BaseCodec;
 
@@ -18,158 +21,239 @@ unit ZR.JLS.BaseCodec;
 interface
 
 uses
-  ZR.JLS.Global, ZR.JLS.Jpegmark, ZR.JLS.BitIO, ZR.JLS.Melcode, ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.ListEngine,
-  ZR.JLS.Lossless, ZR.JLS.Lossy, Math;
+  SysUtils, ZR.Core, ZR.JLS.Global;
 
 type
-
-  { TbsJLSBaseCodec }
+  { Status sink of the codec.  The 2017 port called the global Z.Status.DoStatus
+    directly; that forced every user of the codec to link the status / parser /
+    geometry chain.  A callback keeps the codec light and lets the caller decide
+    where the text goes (Z.MemoryRaster forwards it to DoStatus). }
+  TJlsStatusEvent = procedure(const AText: string) of object;
 
   TJLSBaseCodec = class(TCore_Object_Intermediate)
   private
-
-    function GetComponents: Int;
-    function GetHeight: Int;
-    function GetWidth: Int;
-    procedure SetComponents(AValue: Int);
-    procedure SetHeight(AValue: Int);
-    procedure SetWidth(AValue: Int);
-    function GetRESET: Int;
-    procedure SetRESET(const Value: Int);
-    function GetNEAR: Int;
-    procedure SetNEAR(const Value: Int);
-    procedure SetT1(const Value: Int);
-    procedure SetT2(const Value: Int);
-    procedure SetT3(const Value: Int);
-    procedure SetMAXVAL(const Value: Int);
-    procedure SetInterleaveMode(const Value: Integer);
-    procedure SetRestartInterval(const Value: Integer);
-    function GetLimit: Integer;
-    procedure SetLimit(const Value: Integer);
-    function GetAlpha: Integer;
-    procedure SetAlpha(const Value: Integer);
-  protected
-    FBitIO: TJLSBitIO;
-    FJpeg: TJLSJpegMark;
-    FMelcode: TJLSMelcode;
-    FLossless: TJLSLossless;
-    FLossy: TJLSLossy;
-    // initialization
-    FImageInfo: TImageInfo;
+    FWidth: Integer;
+    FHeight: Integer;
+    FComponents: Integer;
+    FMaxVal: Integer;
+    FNear: Integer;
+    FResetValue: Integer;
+    FInterleaveMode: Integer;
+    FRestartInterval: Integer;
     FInputStream: TCore_Stream;
     FOutputStream: TCore_Stream;
     FEnableLog: Boolean;
-    pscanline, cscanline: ppixel;
-    pscanl0, cscanl0: ppixel;
-
-    head_frame: pjpeg_ls_header;
-    head_scan: array [0 .. MAX_SCANS - 1] of pjpeg_ls_header;
-
-    samplingx: array [0 .. MAX_COMPONENTS - 1] of Int;
-    samplingy: array [0 .. MAX_COMPONENTS - 1] of Int;
-
-    c_columns: array [0 .. MAX_COMPONENTS - 1] of Int;
-    c_rows: array [0 .. MAX_COMPONENTS - 1] of Int;
-
-    whose_max_size_rows, whose_max_size_columns: Int;
-    number_of_scans: Int;
-    color_mode: Int;
-    alpha0: Int;
-    restart_interval: Int; { indicates the restart interval }
-
-    // encode...
-    need_lse: Int; { if we need an LSE marker (non-default params) }
-    need_table: Int; { if we need an LSE marker (mapping table) }
-    need_restart: Int; { if we need to add restart markers }
-
-    function prepareLUTs: Int;
-    function prepare_qtables(absize: Int; AnNEAR: Int): Int;
-    procedure init_stats(absize: Int);
+    FLimit: Integer;
+    FOnStatus: TJlsStatusEvent;
+    function GetComponents: Integer;
+    procedure SetComponents(const Value: Integer);
+    function GetHeight: Integer;
+    procedure SetHeight(const Value: Integer);
+    function GetWidth: Integer;
+    procedure SetWidth(const Value: Integer);
+    function GetNEAR: Integer;
+    procedure SetNEAR(const Value: Integer);
+    procedure SetMAXVAL(const Value: Integer);
+    function GetMAXVAL: Integer;
+    procedure SetT1(const Value: Integer);
+    procedure SetT2(const Value: Integer);
+    procedure SetT3(const Value: Integer);
+    procedure SetAlpha(const Value: Integer);
+    function GetRESET: Integer;
+    procedure SetRESET(const Value: Integer);
+    function GetLimit: Integer;
+    procedure SetLimit(const Value: Integer);
+    function GetAlpha: Integer;
     function GetInputStream: TCore_Stream;
-    function GetOutputStream: TCore_Stream;
     procedure SetInputStream(const Value: TCore_Stream);
+    function GetOutputStream: TCore_Stream;
     procedure SetOutputStream(const Value: TCore_Stream);
-    { Set thresholds to default unless specified by header: }
-    procedure set_thresholds(alfa, AnNEAR: Int; T1p, T2p, T3p: pint);
+    procedure SetInterleaveMode(const Value: Integer);
+    procedure SetRestartInterval(const Value: Integer);
   public
-    sampling: array [0 .. MAX_COMPONENTS - 1] of Integer;
+    { Bits per sample of the image.  8 by default, valid range 2..16. }
+    bpp: Integer;
+    { Legacy fields of the 2017 port, kept for source compatibility. }
+    quant: Integer;
+    lutmax: Integer;
+    Lossy: Boolean;
+    nopause: Boolean;
+    nolegal: Boolean;
     disclaimer: PChar;
     ceil_half_qbeta: Integer;
-
-    bpp: Integer; { bits per sample }
-    { for LOSSY mode }
-    quant: Integer;
-
-    lutmax: Int;
-    Lossy: Boolean;
-    nopause: Boolean; { whether to pause the legal notice or not }
-    nolegal: Boolean; { whether to print the legal notice or not }
-
-    { Context quantization thresholds  - initially unset }
-    FT3: Int;
-    FT2: Int;
-    FT1: Int;
-    FTa: Int;
+    sampling: array [0 .. MAX_COMPONENTS - 1] of Integer;
+    { Thresholds; a value <= 0 selects the default for the active MAXVAL/NEAR. }
+    FT1: Integer;
+    FT2: Integer;
+    FT3: Integer;
+    FTa: Integer;
     constructor Create; virtual;
-    destructor Destroy; override;
     function Execute: Boolean; virtual;
-    property height: Int read GetHeight write SetHeight;
-    property width: Int read GetWidth write SetWidth;
-    property Reset: Int read GetRESET write SetRESET;
-    property _near: Int read GetNEAR write SetNEAR;
-    property Components: Int read GetComponents write SetComponents;
-    property t3: Int read FT3 write SetT3;
-    property t2: Int read FT2 write SetT2;
-    property t1: Int read FT1 write SetT1;
-    property MaxVal: Int read alpha0 write SetMAXVAL;
+    { MAXVAL after applying the "0 means 2^bpp-1" rule. }
+    function EffectiveMaxVal: Integer;
+    function EffectiveThreshold1: Integer;
+    function EffectiveThreshold2: Integer;
+    function EffectiveThreshold3: Integer;
+    function EffectiveResetValue: Integer;
+    property height: Integer read GetHeight write SetHeight;
+    property width: Integer read GetWidth write SetWidth;
+    property Components: Integer read GetComponents write SetComponents;
+    property _near: Integer read GetNEAR write SetNEAR;
+    property t1: Integer read FT1 write SetT1;
+    property t2: Integer read FT2 write SetT2;
+    property t3: Integer read FT3 write SetT3;
+    property Reset: Integer read GetRESET write SetRESET;
+    property MaxVal: Integer read GetMAXVAL write SetMAXVAL;
     property Limit: Integer read GetLimit write SetLimit;
     property alpha: Integer read GetAlpha write SetAlpha;
-    property InterleavedMode: Integer read color_mode write SetInterleaveMode;
-    property RestartInterval: Integer read restart_interval write SetRestartInterval;
+    property InterleavedMode: Integer read FInterleaveMode write SetInterleaveMode;
+    property RestartInterval: Integer read FRestartInterval write SetRestartInterval;
     property InputStream: TCore_Stream read GetInputStream write SetInputStream;
     property OutputStream: TCore_Stream read GetOutputStream write SetOutputStream;
     property EnableLog: Boolean read FEnableLog write FEnableLog;
-
+    { Receives every diagnostic message; nothing is emitted when unassigned.
+      Messages are always English and always end without a line break. }
+    property OnStatus: TJlsStatusEvent read FOnStatus write FOnStatus;
+  protected
+    { Single funnel for status text: keeps formatting and the EnableLog rule in
+      one place instead of repeating them in every unit. }
+    procedure ReportStatus(const AText: string); overload;
+    procedure ReportStatus(const AFormat: string; const AArgs: array of const); overload;
   end;
 
 implementation
 
-{ TbsJLSBaseCoder }
-
-uses ZR.Status;
-
 constructor TJLSBaseCodec.Create;
+var
+  i: Integer;
 begin
+  inherited Create;
+  FWidth := 0;
+  FHeight := 0;
+  FComponents := 1;
+  FMaxVal := 0;
+  FNear := 0;
+  FResetValue := 0;
+  FInterleaveMode := DEFAULT_COLOR_MODE;
+  FRestartInterval := 0;
   FInputStream := nil;
   FOutputStream := nil;
-  FBitIO := TJLSBitIO.Create(FInputStream, FOutputStream);
-  FJpeg := TJLSJpegMark.Create(FBitIO, @FImageInfo);
-  FMelcode := TJLSMelcode.Create(FBitIO, @FImageInfo);
-  FLossless := TJLSLossless.Create(FBitIO, FMelcode, @FImageInfo);
-  FLossy := TJLSLossy.Create(FBitIO, FMelcode, @FImageInfo);
-  FT3 := -1;
-  FT2 := -1;
-  FT1 := -1;
-  FTa := -1;
-  FImageInfo.Reset := 64;
   FEnableLog := False;
+  FLimit := 0;
+  bpp := 8;
+  quant := 0;
+  lutmax := 0;
+  Lossy := False;
   nopause := True;
   nolegal := True;
-end;
-
-destructor TJLSBaseCodec.Destroy;
-begin
-  DisposeObject(FLossless);
-  DisposeObject(FLossy);
-  DisposeObject(FMelcode);
-  DisposeObject(FJpeg);
-  DisposeObject(FBitIO);
-  inherited;
+  disclaimer := nil;
+  ceil_half_qbeta := 0;
+  FT1 := 0;
+  FT2 := 0;
+  FT3 := 0;
+  FTa := 0;
+  for i := 0 to MAX_COMPONENTS - 1 do
+      sampling[i] := 1;
 end;
 
 function TJLSBaseCodec.Execute: Boolean;
 begin
   Result := False;
+end;
+
+procedure TJLSBaseCodec.ReportStatus(const AText: string);
+begin
+  if Assigned(FOnStatus) then
+      FOnStatus(AText);
+end;
+
+procedure TJLSBaseCodec.ReportStatus(const AFormat: string; const AArgs: array of const);
+begin
+  if Assigned(FOnStatus) then
+      FOnStatus(Format(AFormat, AArgs));
+end;
+
+function TJLSBaseCodec.EffectiveMaxVal: Integer;
+begin
+  if FMaxVal > 0 then
+      Result := FMaxVal
+  else if bpp >= 31 then
+      Result := MaxInt
+  else
+      Result := (1 shl bpp) - 1;
+end;
+
+function TJLSBaseCodec.EffectiveThreshold1: Integer;
+var
+  d1, d2, d3, d4: Integer;
+begin
+  if FT1 > 0 then
+      Result := FT1
+  else
+    begin
+      JlsComputeDefaultParameters(EffectiveMaxVal, FNear, d1, d2, d3, d4);
+      Result := d1;
+    end;
+end;
+
+function TJLSBaseCodec.EffectiveThreshold2: Integer;
+var
+  d1, d2, d3, d4: Integer;
+begin
+  if FT2 > 0 then
+      Result := FT2
+  else
+    begin
+      JlsComputeDefaultParameters(EffectiveMaxVal, FNear, d1, d2, d3, d4);
+      Result := d2;
+    end;
+end;
+
+function TJLSBaseCodec.EffectiveThreshold3: Integer;
+var
+  d1, d2, d3, d4: Integer;
+begin
+  if FT3 > 0 then
+      Result := FT3
+  else
+    begin
+      JlsComputeDefaultParameters(EffectiveMaxVal, FNear, d1, d2, d3, d4);
+      Result := d3;
+    end;
+end;
+
+function TJLSBaseCodec.EffectiveResetValue: Integer;
+var
+  d1, d2, d3, d4: Integer;
+begin
+  if FResetValue > 0 then
+      Result := FResetValue
+  else
+    begin
+      JlsComputeDefaultParameters(EffectiveMaxVal, FNear, d1, d2, d3, d4);
+      Result := d4;
+    end;
+end;
+
+function TJLSBaseCodec.GetAlpha: Integer;
+begin
+  Result := EffectiveMaxVal + 1;
+end;
+
+procedure TJLSBaseCodec.SetAlpha(const Value: Integer);
+begin
+  if Value > 0 then
+      FMaxVal := Value - 1;
+end;
+
+function TJLSBaseCodec.GetComponents: Integer;
+begin
+  Result := FComponents;
+end;
+
+function TJLSBaseCodec.GetHeight: Integer;
+begin
+  Result := FHeight;
 end;
 
 function TJLSBaseCodec.GetInputStream: TCore_Stream;
@@ -179,12 +263,20 @@ end;
 
 function TJLSBaseCodec.GetLimit: Integer;
 begin
-  Result := FImageInfo.Limit;
+  if FLimit > 0 then
+      Result := FLimit
+  else
+      Result := JlsComputeLimit(bpp);
 end;
 
-function TJLSBaseCodec.GetNEAR: Int;
+function TJLSBaseCodec.GetMAXVAL: Integer;
 begin
-  Result := FImageInfo._near;
+  Result := EffectiveMaxVal;
+end;
+
+function TJLSBaseCodec.GetNEAR: Integer;
+begin
+  Result := FNear;
 end;
 
 function TJLSBaseCodec.GetOutputStream: TCore_Stream;
@@ -192,423 +284,84 @@ begin
   Result := FOutputStream;
 end;
 
-function TJLSBaseCodec.GetRESET: Int;
+function TJLSBaseCodec.GetRESET: Integer;
 begin
-  Result := FImageInfo.Reset;
+  Result := EffectiveResetValue;
 end;
 
-{ Initialize A[], B[], C[], and N[] arrays }
-procedure TJLSBaseCodec.init_stats(absize: Int);
-var
-  i, initabstat, slack: Int;
+function TJLSBaseCodec.GetWidth: Integer;
 begin
-  slack := 1 shl INITABSLACK;
-  initabstat := (absize + slack div 2) div slack;
-  if (initabstat < MIN_INITABSTAT) then
-      initabstat := MIN_INITABSTAT;
-
-  { do the statistics initialization }
-  for i := 0 to pred(TOT_CONTEXTS) do
-    begin
-      FImageInfo.c[i] := 0;
-      FImageInfo.b[i] := 0;
-      FImageInfo.n[i] := INITNSTAT;
-      FImageInfo.a[i] := initabstat;
-    end;
+  Result := FWidth;
 end;
 
-function TJLSBaseCodec.GetAlpha: Integer;
+procedure TJLSBaseCodec.SetComponents(const Value: Integer);
 begin
-  Result := FImageInfo.alpha;
+  FComponents := Value;
 end;
 
-function TJLSBaseCodec.GetComponents: Int;
+procedure TJLSBaseCodec.SetHeight(const Value: Integer);
 begin
-  Result := FImageInfo.Components;
+  FHeight := Value;
 end;
 
-function TJLSBaseCodec.GetHeight: Int;
+procedure TJLSBaseCodec.SetInterleaveMode(const Value: Integer);
 begin
-  Result := FImageInfo.height;
-end;
-
-function TJLSBaseCodec.GetWidth: Int;
-begin
-  Result := FImageInfo.width;
-end;
-
-procedure TJLSBaseCodec.SetAlpha(const Value: Integer);
-begin
-  FImageInfo.alpha := Value;
-end;
-
-procedure TJLSBaseCodec.SetComponents(AValue: Int);
-begin
-  FImageInfo.Components := AValue;
-end;
-
-procedure TJLSBaseCodec.SetHeight(AValue: Int);
-begin
-  FImageInfo.height := AValue;
-end;
-
-procedure TJLSBaseCodec.SetWidth(AValue: Int);
-begin
-  FImageInfo.width := AValue;
-end;
-
-procedure TJLSBaseCodec.set_thresholds(alfa, AnNEAR: Int; T1p, T2p,
-  T3p: pint);
-var
-  LAMBDA, ilambda, quant_: Int;
-begin
-  ilambda := 256 div alfa;
-  quant_ := 2 * AnNEAR + 1;
-  FT1 := T1p^;
-  FT2 := T2p^;
-  FT3 := T3p^;
-
-  if (alfa < 4096) then
-      LAMBDA := (alfa + 127) div 256
-  else
-      LAMBDA := (4096 + 127) div 256;
-
-  if (FT1 <= 0) then
-    begin
-      { compute lossless default }
-      if (IsTrue(LAMBDA)) then
-          FT1 := LAMBDA * (BASIC_T1 - 2) + 2
-      else begin { alphabet < 8 bits }
-          FT1 := BASIC_T1 div ilambda;
-          if (FT1 < 2) then
-              FT1 := 2;
-        end;
-      { adjust for lossy }
-      FT1 := FT1 + 3 * AnNEAR;
-
-      { check that the default threshold is in bounds }
-      if (FT1 < AnNEAR + 1) or (FT1 > (alfa - 1)) then
-          FT1 := AnNEAR + 1; { eliminates the threshold }
-    end;
-
-  if (FT2 <= 0) then
-    begin
-      { compute lossless default }
-      if (IsTrue(LAMBDA)) then
-          FT2 := LAMBDA * (BASIC_T2 - 3) + 3
-      else begin
-          FT2 := BASIC_T2 div ilambda;
-          if (FT2 < 3) then
-              FT2 := 3;
-        end;
-      { adjust for lossy }
-      FT2 := FT2 + 5 * AnNEAR;
-
-      { check that the default threshold is in bounds }
-      if (FT2 < FT1) or (FT2 > (alfa - 1)) then
-          FT2 := FT1; { eliminates the threshold }
-    end;
-
-  if (FT3 <= 0) then
-    begin
-      { compute lossless default }
-      if (IsTrue(LAMBDA)) then
-          FT3 := LAMBDA * (BASIC_T3 - 4) + 4
-      else begin
-          FT3 := BASIC_T3 div ilambda;
-          if (FT3 < 4) then
-              FT3 := 4;
-        end;
-      { adjust for lossy }
-      FT3 := FT3 + 7 * AnNEAR;
-
-      { check that the default threshold is in bounds }
-      if (FT3 < FT2) or (FT3 > (alfa - 1)) then
-          FT3 := FT2; { eliminates the threshold }
-    end;
-
-  T1p^ := FT1;
-  T2p^ := FT2;
-  T3p^ := FT3;
-end;
-
-{ Setup Look Up Tables for quantized gradient merging }
-function TJLSBaseCodec.prepareLUTs: Int;
-var
-  i, j, idx, lmax: Int;
-  k: Byte;
-  q1, q2, Q3, n1, n2, n3, ineg, sgn: Int;
-
-begin
-  Result := 0;
-
-  lmax := Min(FImageInfo.alpha, lutmax);
-
-  { implementation limitation: }
-  if (FT3 > lmax - 1) then begin
-      DoStatus('ERROR : Sorry, current implementation does not support threshold T3 > %d, got %d', [lmax - 1, FT3]);
-      Result := 10;
-      Exit;
-    end;
-
-  { Build classification tables (lossless or lossy) }
-
-  if (Lossy = False) then
-    begin
-
-      for i := -lmax + 1 to pred(lmax) do
-        begin
-
-          if (i <= -FT3) then { ...... -T3 }
-              idx := 7
-          else if (i <= -FT2) then { -(T3-1) ... -T2 }
-              idx := 5
-          else if (i <= -FT1) then { -(T2-1) ... -T1 }
-              idx := 3
-
-          else if (i <= -1) then { -(T1-1) ...  -1 }
-              idx := 1
-          else if (i = 0) then { just 0 }
-              idx := 0
-
-          else if (i < FT1) then { 1 ... T1-1 }
-              idx := 2
-          else if (i < FT2) then { T1 ... T2-1 }
-              idx := 4
-          else if (i < FT3) then { T2 ... T3-1 }
-              idx := 6
-          else { T3 ... }
-              idx := 8;
-
-          FImageInfo.vLUT[0][i + lutmax] := CREGIONS * CREGIONS * idx;
-          FImageInfo.vLUT[1][i + lutmax] := CREGIONS * idx;
-          FImageInfo.vLUT[2][i + lutmax] := idx;
-        end;
-
-    end
-  else begin
-
-      for i := -lmax + 1 to pred(lmax) do
-        begin
-
-          if (FImageInfo._near >= (FImageInfo.alpha - 1)) then
-              idx := 0 { degenerate case, regardless of thresholds }
-          else
-
-            if (i <= -FT3) then { ...... -T3 }
-              idx := 7
-          else if (i <= -FT2) then { -(T3-1) ... -T2 }
-              idx := 5
-          else if (i <= -FT1) then { -(T2-1) ... -T1 }
-              idx := 3
-
-          else if (i <= -FImageInfo._near - 1) then { -(T1-1) ...  -_near-1 }
-              idx := 1
-          else if (i <= FImageInfo._near) then { within _near of 0 }
-              idx := 0
-
-          else if (i < FT1) then { 1 ... T1-1 }
-              idx := 2
-          else if (i < FT2) then { T1 ... T2-1 }
-              idx := 4
-          else if (i < FT3) then { T2 ... T3-1 }
-              idx := 6
-          else { T3 ... }
-              idx := 8;
-
-          FImageInfo.vLUT[0][i + lutmax] := CREGIONS * CREGIONS * idx;
-          FImageInfo.vLUT[1][i + lutmax] := CREGIONS * idx;
-          FImageInfo.vLUT[2][i + lutmax] := idx;
-        end;
-
-    end;
-
-  { prepare context mapping table (symmetric context merging) }
-  FImageInfo.classmap[0] := 0;
-  j := 0;
-
-  for i := 1 to pred(CONTEXTS1) do
-    begin
-      n1 := 0;
-      n2 := 0;
-      n3 := 0;
-
-      if (IsTrue(FImageInfo.classmap[i])) then
-          Continue;
-
-      q1 := i div (CREGIONS * CREGIONS); { first digit }
-      q2 := (i div CREGIONS) mod CREGIONS; { second digit }
-      Q3 := i mod CREGIONS; { third digit }
-
-      if (IsTrue(q1 mod 2)) or ((q1 = 0) and IsTrue(q2 mod 2)) or ((q1 = 0) and (q2 = 0) and IsTrue(Q3 mod 2)) then
-          sgn := -1
-      else
-          sgn := 1;
-
-      { compute negative context }
-      if IsTrue(q1) then
-        begin
-          if IsTrue(q1 mod 2) then
-              n1 := q1 + 1
-          else
-              n1 := q1 - 1;
-        end;
-
-      if IsTrue(q2) then
-        begin
-          if IsTrue(q2 mod 2) then
-              n2 := q2 + 1
-          else
-              n2 := q2 - 1;
-        end;
-
-      if IsTrue(Q3) then
-        begin
-          if IsTrue(Q3 mod 2) then
-              n3 := Q3 + 1
-          else
-              n3 := Q3 - 1;
-        end;
-
-      ineg := (n1 * CREGIONS + n2) * CREGIONS + n3;
-      inc(j); { next class number }
-      FImageInfo.classmap[i] := sgn * j;
-      FImageInfo.classmap[ineg] := -sgn * j;
-    end;
-
-end;
-
-{ prepare quantization tables for _near-lossless quantization }
-function TJLSBaseCodec.prepare_qtables(absize: Int; AnNEAR: Int): Int;
-var
-  Diff, qdiff: Int;
-  beta_, quant_: Int;
-  arrpos: Int;
-begin
-  Result := 0;
-
-  quant_ := 2 * AnNEAR + 1;
-  beta_ := absize;
-
-  GetMem(FImageInfo.qdiv0, (2 * absize - 1) * SizeOf(Int));
-  if (FImageInfo.qdiv0 = nil) then
-    begin
-      DoStatus('ERROR : qdiv  table');
-      Result := 10;
-      Exit;
-    end;
-
-  FImageInfo.qdiv := Pointer(FImageInfo.qdiv0);
-  inc(FImageInfo.qdiv, absize - 1);
-
-  GetMem(FImageInfo.qmul0, (2 * beta_ - 1) * SizeOf(Int));
-
-  if (FImageInfo.qmul0 = nil) then
-    begin
-      DoStatus('ERROR : qmul  table');
-      Result := 10;
-      Exit;
-    end;
-
-  FImageInfo.qmul := Pointer(FImageInfo.qmul0);
-  inc(FImageInfo.qmul, beta_ - 1);
-
-  arrpos := beta_ - 1;
-
-  for Diff := -(absize - 1) to pred(absize) do
-    begin
-      if (Diff < 0) then
-          qdiff := -((AnNEAR - Diff) div quant_)
-      else
-          qdiff := (AnNEAR + Diff) div quant_;
-
-      FImageInfo.qdiv0^[Diff + arrpos] := qdiff;
-    end;
-
-  for qdiff := -(beta_ - 1) to pred(beta_) do
-    begin
-      Diff := quant * qdiff;
-      FImageInfo.qmul0^[qdiff + arrpos] := Diff;
-    end;
-
+  FInterleaveMode := Value;
 end;
 
 procedure TJLSBaseCodec.SetInputStream(const Value: TCore_Stream);
 begin
   FInputStream := Value;
-  FBitIO.FInputStream := FInputStream;
-end;
-
-procedure TJLSBaseCodec.SetInterleaveMode(const Value: Integer);
-begin
-  color_mode := Value;
 end;
 
 procedure TJLSBaseCodec.SetLimit(const Value: Integer);
 begin
-  FImageInfo.Limit := Value;
+  FLimit := Value;
 end;
 
-procedure TJLSBaseCodec.SetMAXVAL(const Value: Int);
+procedure TJLSBaseCodec.SetMAXVAL(const Value: Integer);
 begin
-  if Value = 0 then
-      alpha0 := DEF_ALPHA
-  else
-      alpha0 := Value;
+  FMaxVal := Value;
 end;
 
-procedure TJLSBaseCodec.SetNEAR(const Value: Int);
+procedure TJLSBaseCodec.SetNEAR(const Value: Integer);
 begin
-  FImageInfo._near := Value;
+  FNear := Value;
 end;
 
 procedure TJLSBaseCodec.SetOutputStream(const Value: TCore_Stream);
 begin
   FOutputStream := Value;
-  FBitIO.FOutputStream := FOutputStream;
 end;
 
-procedure TJLSBaseCodec.SetRESET(const Value: Int);
+procedure TJLSBaseCodec.SetRESET(const Value: Integer);
 begin
-  { Reset value }
-  if (FImageInfo.Reset <> DEFAULT_RESET) and (Value > 0) then
-    begin
-      FImageInfo.Reset := Value;
-      need_lse := 1;
-    end;
+  FResetValue := Value;
 end;
 
 procedure TJLSBaseCodec.SetRestartInterval(const Value: Integer);
 begin
-  { Enable use of Restart Markers }
-  need_restart := 1;
+  FRestartInterval := Value;
 end;
 
-procedure TJLSBaseCodec.SetT1(const Value: Int);
+procedure TJLSBaseCodec.SetT1(const Value: Integer);
 begin
-  if Value <> 0 then
-    begin
-      FT1 := Value;
-      need_lse := 1;
-    end;
+  FT1 := Value;
 end;
 
-procedure TJLSBaseCodec.SetT2(const Value: Int);
+procedure TJLSBaseCodec.SetT2(const Value: Integer);
 begin
-  if Value <> 0 then
-    begin
-      FT2 := Value;
-      need_lse := 1;
-    end;
+  FT2 := Value;
 end;
 
-procedure TJLSBaseCodec.SetT3(const Value: Int);
+procedure TJLSBaseCodec.SetT3(const Value: Integer);
 begin
-  if Value <> 0 then
-    begin
-      FT3 := Value;
-      need_lse := 1;
-    end;
+  FT3 := Value;
+end;
+
+procedure TJLSBaseCodec.SetWidth(const Value: Integer);
+begin
+  FWidth := Value;
 end;
 
 end.

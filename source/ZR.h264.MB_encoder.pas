@@ -1,6 +1,8 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Encoder macroblock mode decision and local reconstruction.
+  Selects P_SKIP, P_16x16, I_16x16 or I_4x4 by rate/cost analysis or a fixed
+  policy depending on the analysis level. Every path ends in FinalizeMB, which
+  writes syntax, decodes the same MB locally and stores it as the neighbour
+  state used by later MBs. }
 unit ZR.h264.MB_encoder;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -20,6 +22,10 @@ type
     Stats: TFrameStats;
     intrapred: TIntraPredictor;
 
+    { Neighbour availability of the macroblock currently being encoded.
+      All True on the frame-wide path (UseSliceBounds = False). }
+    mb_top_avail, mb_left_avail, mb_top_right_avail: Boolean;
+
     procedure InitMB(mbx, mby: int32_t);
     procedure FinalizeMB;
     procedure EncodeCurrentType;
@@ -30,6 +36,7 @@ type
     function TryPostInterEncodeSkip(const score_inter: int32_t): Boolean;
     procedure MakeSkip;
     function GetChromaMcSSD: int32_t;
+    function EffectiveBottomRow: int32_t;
 
   public
     mc: TMotionCompensation;
@@ -38,11 +45,30 @@ type
     chroma_coding: Boolean;
     num_ref_frames: int32_t;
     Loopfilter: Boolean;
+    { ---- slice-parallel support (see TFevh264Encoder.ThreadCount) ----
+      UseSliceBounds False: original frame-wide behaviour, every neighbour is
+      available and output is bit-exact with the single-threaded encoder.
+      UseSliceBounds True: this encoder instance encodes the MB rows
+      [SliceTopRow .. SliceBottomRow] as one slice; the row above SliceTopRow
+      and the column left of the slice are unavailable, exactly like the
+      decoder derives it from first_mb_in_slice. SliceBottomRow < 0 means the
+      last row of the frame. }
+    UseSliceBounds: Boolean;
+    SliceTopRow: int32_t;
+    SliceBottomRow: int32_t;
+    { When True, FinalizeMB skips CalculateBStrength/mb SSD: boundary strength
+      needs neighbours from other slices and is computed frame-wide after all
+      slice threads joined. Loopfilter must still be True so the loop filter
+      branch of the encoder stays active. }
+    DeferBStrength: Boolean;
     property ChromaQPOffset: int8_t write SetChromaQPOffset;
 
     constructor Create; virtual;
     destructor Destroy; override;
     procedure SetFrame(const f: TFrame); virtual;
+    { Redirect the per-frame statistics accumulator (slice-parallel: each
+      slice counts into a private TFrameStats that is merged after join). }
+    procedure UseStats(const s: TFrameStats);
     procedure Encode(mbx, mby: int32_t); virtual; abstract;
   end;
 
@@ -85,6 +111,14 @@ implementation
 const
   MIN_I_4x4_BITCOST = 27;
 
+function TMacroblockEncoder.EffectiveBottomRow: int32_t;
+begin
+  if SliceBottomRow < 0 then
+      Result := Frame.mbh - 1
+  else
+      Result := SliceBottomRow;
+end;
+
 procedure TMacroblockEncoder.InitMB(mbx, mby: int32_t);
 begin
   mb.x := mbx;
@@ -97,7 +131,20 @@ begin
   DSP.pixel_load_8x8(mb.pixels_c[0], mb.pfenc_c[0], Frame.stride_c);
   DSP.pixel_load_8x8(mb.pixels_c[1], mb.pfenc_c[1], Frame.stride_c);
 
-  mb_init(mb, Frame, False);
+  if UseSliceBounds then
+    begin
+      mb_top_avail := mby > SliceTopRow;
+      mb_left_avail := mbx > 0;
+      mb_top_right_avail := (mby > SliceTopRow) and (mbx + 1 < Frame.mbw);
+    end
+  else
+    begin
+      mb_top_avail := True;
+      mb_left_avail := True;
+      mb_top_right_avail := True;
+    end;
+
+  mb_init(mb, Frame, False, mb_top_avail, mb_left_avail);
   mb.residual_bits := 0;
   mb.fref := Frame.refs[0];
   mb.ref := 0;
@@ -110,7 +157,8 @@ begin
   Decode;
   if Loopfilter then
     begin
-      CalculateBStrength(@mb);
+      if not DeferBStrength then
+          CalculateBStrength(@mb);
     end;
   Store;
   if not Loopfilter then
@@ -136,18 +184,18 @@ begin
     MB_I_4x4:
       begin
         mb.mv := ZERO_MV;
-        encode_mb_intra_i4(mb, Frame, intrapred);
+        encode_mb_intra_i4(mb, Frame, intrapred, mb_top_avail, mb_left_avail);
         if chroma_coding then
-            encode_mb_chroma(mb, intrapred, True);
+            encode_mb_chroma(mb, intrapred, True, mb_top_avail, mb_left_avail);
       end;
 
     MB_I_16x16:
       begin
         mb.mv := ZERO_MV;
-        intrapred.Predict_16x16(mb.i16_pred_mode, mb.x, mb.y);
+        intrapred.Predict_16x16(mb.i16_pred_mode, mb.x, mb.y, mb_top_avail, mb_left_avail);
         encode_mb_intra_i16(mb);
         if chroma_coding then
-            encode_mb_chroma(mb, intrapred, True);
+            encode_mb_chroma(mb, intrapred, True, mb_top_avail, mb_left_avail);
       end;
 
     MB_P_16x16:
@@ -156,7 +204,7 @@ begin
         if chroma_coding then
           begin
             mc.CompensateChroma(mb.fref, mb.mv, mb.x, mb.y, mb.mcomp_c[0], mb.mcomp_c[1]);
-            encode_mb_chroma(mb, intrapred, False);
+            encode_mb_chroma(mb, intrapred, False, mb_top_avail, mb_left_avail);
           end;
       end;
   end;
@@ -167,7 +215,7 @@ begin
   case mb.mbtype of
     MB_I_PCM: decode_mb_pcm(mb);
     // MB_I_4x4: decoded during encode
-    MB_I_16x16: decode_mb_intra_i16(mb, intrapred);
+    MB_I_16x16: decode_mb_intra_i16(mb, intrapred, mb_top_avail, mb_left_avail);
     MB_P_16x16: decode_mb_inter(mb);
     MB_P_SKIP: decode_mb_inter_pskip(mb);
   end;
@@ -194,7 +242,6 @@ begin
   DSP.pixel_save_8x8(mb.pixels_dec_c[0], mb.pfdec_c[0], Frame.stride_c);
   DSP.pixel_save_8x8(mb.pixels_dec_c[1], mb.pfdec_c[1], Frame.stride_c);
 
-  // stats
   case mb.mbtype of
     MB_I_4x4:
       begin
@@ -245,7 +292,7 @@ begin
   if h264s.NoPSkipAllowed then
       Exit;
 
-  if (mb.y < Frame.mbh - 1) or (mb.x < Frame.mbw - 1) then
+  if (mb.y < EffectiveBottomRow) or (mb.x < Frame.mbw - 1) then
     begin
       mv := mb.mv_skip;
 
@@ -319,14 +366,14 @@ begin
   if mv.y + mb.y * 64 < MIN_XY then
       Exit;
 
-  if (mb.cbp = 0) and ((mb.y < Frame.mbh - 1) or (mb.x < Frame.mbw - 1)) then
+  if (mb.cbp = 0) and ((mb.y < EffectiveBottomRow) or (mb.x < Frame.mbw - 1)) then
     begin
       // restore skip ref/mv
       if (mb.ref <> 0) or (mb.mbtype <> MB_P_16x16) then
         begin
           mb.fref := Frame.refs[0];
           mb.ref := 0;
-          mb_load_mvs(mb, Frame, num_ref_frames);
+          mb_load_mvs(mb, Frame, num_ref_frames, mb_left_avail, mb_top_avail, mb_top_right_avail);
         end;
       mb.mbtype := MB_P_SKIP;
       mb.mv := mb.mv_skip;
@@ -358,6 +405,13 @@ begin
       prediction_c[1] := mb.pred_c[1];
       pixel_cache := @mb.intra_pixel_cache;
     end;
+  UseSliceBounds := False;
+  DeferBStrength := False;
+  SliceTopRow := 0;
+  SliceBottomRow := -1;
+  mb_top_avail := True;
+  mb_left_avail := True;
+  mb_top_right_avail := True;
 end;
 
 destructor TMacroblockEncoder.Destroy;
@@ -374,6 +428,11 @@ begin
   intrapred.stride_c := Frame.stride_c;
   intrapred.mb_width := Frame.mbw;
   Stats := f.Stats;
+end;
+
+procedure TMacroblockEncoder.UseStats(const s: TFrameStats);
+begin
+  Stats := s;
 end;
 
 procedure TMBEncoderRateAnalyse.CacheStore;
@@ -441,7 +500,7 @@ var
   bits_i16, bits_intra, bits_inter: int32_t;
 begin
   mb.mbtype := MB_P_16x16;
-  mb_load_mvs(mb, Frame, num_ref_frames);
+  mb_load_mvs(mb, Frame, num_ref_frames, mb_left_avail, mb_top_avail, mb_top_right_avail);
 
   // early PSkip
   if TrySkip(True) then
@@ -468,12 +527,15 @@ begin
   bits_inter := MBCost;
 
   // early termination if surrounding MBs are inter and have similar bitcost
-  if (mb.mba <> nil) and (mb.mbb <> nil) and is_inter(mb.mba^.mbtype) and is_inter(mb.mbb^.mbtype)
+  // (slice-parallel: neighbours outside the slice are not readable, another
+  // thread owns them, so only consider available neighbours)
+  if (mb.mba <> nil) and (mb.mbb <> nil) and mb_left_avail and mb_top_avail
+    and is_inter(mb.mba^.mbtype) and is_inter(mb.mbb^.mbtype)
     and (bits_inter < (mb.mba^.bitcost + mb.mbb^.bitcost) div 3 * 2) then
       Exit;
 
   // encode as intra if prediction score isn't much worse
-  intrapred.Analyse_16x16(mb.x, mb.y, mb.i16_pred_mode, score_i);
+  intrapred.Analyse_16x16(mb.x, mb.y, mb.i16_pred_mode, score_i, mb_top_avail, mb_left_avail);
   if score_i < score_p * 2 then
     begin
       CacheStore;
@@ -513,7 +575,7 @@ var
   bits_i16, bits_i4: int32_t;
   score_i: int32_t;
 begin
-  intrapred.Analyse_16x16(mb.x, mb.y, mb.i16_pred_mode, score_i);
+  intrapred.Analyse_16x16(mb.x, mb.y, mb.i16_pred_mode, score_i, mb_top_avail, mb_left_avail);
   mb.mbtype := MB_I_16x16;
   EncodeCurrentType;
   CacheStore;
@@ -552,13 +614,11 @@ var
 begin
   InitMB(mbx, mby);
 
-  // encode
   if Frame.ftype = SLICE_P then
     begin
       mb.mbtype := MB_P_16x16;
-      mb_load_mvs(mb, Frame, num_ref_frames);
+      mb_load_mvs(mb, Frame, num_ref_frames, mb_left_avail, mb_top_avail, mb_top_right_avail);
 
-      // skip
       if TrySkip(True) then
         begin
           mb.mbtype := MB_P_SKIP;
@@ -571,7 +631,7 @@ begin
       score_p := DSP.sad_16x16(mb.pixels, mb.mcomp, 16);
 
       // intra score
-      intrapred.Analyse_16x16(mb.x, mb.y, mb.i16_pred_mode, score_i);
+      intrapred.Analyse_16x16(mb.x, mb.y, mb.i16_pred_mode, score_i, mb_top_avail, mb_left_avail);
       if score_i < score_p then
         begin
           if score_i < mb.qp * I16_SAD_QPBONUS then
@@ -623,13 +683,11 @@ var
 begin
   InitMB(mbx, mby);
 
-  // encode
   if Frame.ftype = SLICE_P then
     begin
       mb.mbtype := MB_P_16x16;
-      mb_load_mvs(mb, Frame, num_ref_frames);
+      mb_load_mvs(mb, Frame, num_ref_frames, mb_left_avail, mb_top_avail, mb_top_right_avail);
 
-      // skip
       if TrySkip(True) then
         begin
           mb.mbtype := MB_P_SKIP;
@@ -643,7 +701,7 @@ begin
       inc(score_p, InterCost.bitcost(mb.mv - mb.mvp));
 
       // intra score
-      intrapred.Analyse_16x16(mb.x, mb.y, mb.i16_pred_mode, score_i);
+      intrapred.Analyse_16x16(mb.x, mb.y, mb.i16_pred_mode, score_i, mb_top_avail, mb_left_avail);
       if score_i + INTRA_MODE_PENALTY < score_p then
         begin
           if score_i < mb.qp * I16_SATD_QPBONUS then
@@ -665,7 +723,7 @@ begin
     end
   else
     begin
-      intrapred.Analyse_16x16(mb.x, mb.y, mb.i16_pred_mode, score_i);
+      intrapred.Analyse_16x16(mb.x, mb.y, mb.i16_pred_mode, score_i, mb_top_avail, mb_left_avail);
       if score_i < mb.qp * I16_SATD_QPBONUS then
           mb.mbtype := MB_I_16x16
       else
@@ -688,8 +746,8 @@ begin
   if Frame.ftype = SLICE_P then
     begin
       mb.mbtype := MB_P_16x16;
-      mb_load_mvs(mb, Frame, num_ref_frames);
-      // skip
+      mb_load_mvs(mb, Frame, num_ref_frames, mb_left_avail, mb_top_avail, mb_top_right_avail);
+
       if TrySkip(False) then
         begin
           mb.mbtype := MB_P_SKIP;

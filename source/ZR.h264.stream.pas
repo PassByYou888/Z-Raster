@@ -1,6 +1,8 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ H.264 stream syntax writer.
+  Owns SPS/PPS state and emits SPS, PPS, optional SEI/VUI, slice headers and
+  macroblock CAVLC syntax. NAL_encapsulate adds start codes and emulation-
+  prevention bytes around an already packed RBSP; this layer drives the bit
+  writer, it does not own the output buffer. }
 unit ZR.h264.stream;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -37,11 +39,13 @@ type
     qp: int32_t;
     slice_qp_delta: int32_t;
     num_ref_frames: uint8_t;
+    { first_mb_in_slice: macroblock index of the first MB of this slice.
+      Non-zero only for the extra slices of a slice-parallel frame (see
+      TH264Stream.InitSliceEx); the legacy single-slice path keeps 0. }
+    first_mb: int32_t;
   end;
 
   TH264InterPredCostEvaluator = class;
-
-  { TH264Stream }
 
   TH264Stream = class(TCore_Object_Intermediate)
   private
@@ -49,18 +53,31 @@ type
     pps: pps_t;
     write_sei: Boolean;
     write_vui: Boolean;
+    { Frame rate published in the VUI timing_info of the first SPS.
+      VUI frame rate is time_scale / (2 * num_units_in_tick), so the two
+      32-bit fields are written as a reduced rational of this value instead of
+      the old hard-coded 50 / 1 (25 fps) pair. }
+    fps: Single;
     sei_string: TPascalString;
 
     mb_skip_count: int32_t;
+    trace_mb_index: int32_t;
     bs: TBitStreamWriter;
     slice: slice_header_t;
     last_mb_qp: uint8_t;
+
+    { True when the slice was opened through InitSliceEx: the caller owns
+      frame_num / idr_pic_id (all slices of one picture share them) and decides
+      through emit_param_sets whether this slice carries SPS/PPS/SEI. }
+    explicit_slice: Boolean;
+    emit_param_sets: Boolean;
 
     interPredCostEval: TH264InterPredCostEvaluator;
     cabac: Boolean;
 
     function GetNoPSkip: Boolean;
     procedure SetChromaQPOffset(const AValue: uint8_t);
+    procedure SetFrameRate(const AValue: Single);
     procedure SetKeyInterval(const AValue: uint16_t);
     procedure SetNumRefFrames(const AValue: uint8_t);
     procedure SetQP(const AValue: uint8_t);
@@ -90,6 +107,7 @@ type
     property qp: uint8_t write SetQP;
     property ChromaQPOffset: uint8_t write SetChromaQPOffset;
     property KeyInterval: uint16_t write SetKeyInterval;
+    property FrameRate: Single read fps write SetFrameRate;
     property SEIString: TPascalString read GetSEI write SetSEI;
     property NoPSkipAllowed: Boolean read GetNoPSkip;
 
@@ -97,6 +115,13 @@ type
     destructor Destroy; override;
     procedure DisableLoopFilter;
     procedure InitSlice(slicetype, slice_qp, ref_frame_count: int32_t; bs_buffer: uint8_p);
+    { Slice-parallel entry point: opens one slice whose header carries
+      first_mb_in_slice = first_mb and the caller-supplied picture identity.
+      emit_param_sets_ must be True only for the slice that starts at MB 0 of
+      an IDR picture (SPS/PPS/SEI are emitted once per picture, in slice 0). }
+    procedure InitSliceEx(const first_mb_in_slice, frame_num_: int32_t; const is_idr_: Boolean;
+      const idr_pic_id_: int32_t; const slicetype, slice_qp, ref_frame_count: int32_t;
+      bs_buffer: uint8_p; const emit_param_sets_: Boolean);
     procedure AbortSlice;
     procedure GetSliceBitstream(var buffer: uint8_p; out Size: uint32_t);
     procedure WriteMB(var mb: TMacroblock);
@@ -118,12 +143,15 @@ type
     function bitcost(const mv: TMotionvec): int32_t; override;
   end;
 
+var
+  h264_stream_trace: Boolean = False;
+
 implementation
 
-uses ZR.Status;
+uses SysUtils, ZR.Status;
 
 const
-  // type codes
+
   NAL_NOIDR = 1; // Coded slice of a non-IDR picture
   NAL_IDR = 5; // non-partitioned
   NAL_SEI = 6;
@@ -186,7 +214,6 @@ end;
   (RBSP) after a TPascalString of data bits. The location of the end of the TPascalString of data bits within an RBSP can be
   identified by searching from the end of the RBSP for the RBSP stop bit, which is the last non-zero bit in the
   RBSP.
-
 
   NAL + annex B
 
@@ -259,7 +286,6 @@ end;
   is considered to be the first and most significant bit, and the right-most bit is considered to be the last and least
   significant bit.
 
-
   7.3.2.1 Sequence parameter set RBSP syntax
 
   profile: baseline
@@ -270,6 +296,9 @@ var
   b: TBitStreamWriter;
   rbsp: array [0 .. 255] of uint8_t;
   i: int32_t;
+  { Rational reduction of the VUI frame rate fields. }
+  n, d, a, bb, t: int32_t;
+  num_units, time_scale: uint32_t;
   sei_uuid: TPascalString;
   sei_text: TPascalString;
   level: uint8_t;
@@ -324,9 +353,40 @@ begin
       b.write(0); // video_signal_type_present_flag
       b.write(0); // chroma_loc_info_present_flag
       b.write(1); // timing_info_present_flag
-      // if( timing_info_present_flag )
-      b.write(1, 32); // num_units_in_tick
-      b.write(50, 32); // time_scale
+
+      { Publish the real frame rate. frame_rate = time_scale / (2 * num_units_in_tick),
+        so a rational n/d fps is written as num_units_in_tick = d, time_scale = 2 * n.
+        fps is quantised to 1/1000 first, then reduced by its greatest common divisor:
+        25 -> 1/50, 30 -> 1/60, 29.97 -> 100/5994. }
+      begin
+        num_units := 1;
+        time_scale := 50;
+        if fps > 0 then
+          begin
+            n := Round(fps * 1000);
+            d := 1000;
+            if n > 0 then
+              begin
+                a := n;
+                bb := d;
+                while bb <> 0 do
+                  begin
+                    t := a mod bb;
+                    a := bb;
+                    bb := t;
+                  end;
+                if a > 0 then
+                  begin
+                    n := n div a;
+                    d := d div a;
+                  end;
+                num_units := uint32_t(d);
+                time_scale := uint32_t(n * 2);
+              end;
+          end;
+      end;
+      b.write(num_units, 32); // num_units_in_tick
+      b.write(time_scale, 32); // time_scale
       b.write(1); // fixed_frame_rate_flag
       b.write(0); // nal_hrd_parameters_present_flag
       b.write(0); // vcl_hrd_parameters_present_flag
@@ -436,11 +496,11 @@ begin
   else
       nal_unit_type := NAL_NOIDR;
 
-  write_ue_code(bs, 0); // first_mb_in_slice   ue(v)
+  write_ue_code(bs, slice.first_mb); // first_mb_in_slice   ue(v)
   write_ue_code(bs, slice.type_); // slice_type          ue(v)
   write_ue_code(bs, 0); // pic_parameter_set_id  ue(v)
   bs.write(slice.frame_num, 4 + sps.log2_max_frame_num_minus4);
-  if nal_unit_type = NAL_IDR { 5 } then
+  if nal_unit_type = NAL_IDR  then
       write_ue_code(bs, slice.idr_pic_id); // idr_pic_id 2 ue(v)
   if sps.pic_order_cnt_type = 0 then
     begin
@@ -505,6 +565,14 @@ begin
   pps.chroma_qp_offset := AValue;
 end;
 
+procedure TH264Stream.SetFrameRate(const AValue: Single);
+begin
+  if AValue > 0 then
+      fps := AValue
+  else
+      fps := 25.0;
+end;
+
 function TH264Stream.GetNoPSkip: Boolean;
 begin
   Result := mb_skip_count + 1 > MB_SKIP_MAX;
@@ -549,7 +617,6 @@ end;
   Intra4x4PredMode[ luma4x4BlkIdx ] = rem_intra4x4_pred_mode[ luma4x4BlkIdx ]
   else
   Intra4x4PredMode[ luma4x4BlkIdx ] = rem_intra4x4_pred_mode[ luma4x4BlkIdx ] + 1
-
 
   mode = min( pred_mode_A, pred_mode_B )
   if mode = pred_mode_cur
@@ -624,7 +691,6 @@ begin
           end;
       end;
 
-  // Chroma
   write_ue_code(bs, mb.chroma_pred_mode); // intra_chroma_pred_mode  ue(v)
 end;
 
@@ -657,7 +723,6 @@ begin
   last_mb_qp := mb.qp;
   Bits := bs.BitSize;
 
-  // luma
   if mb.mbtype = MB_I_16x16 then
     begin
       cavlc_encode(mb, mb.Block[24], 0, RES_LUMA_DC, bs);
@@ -670,13 +735,12 @@ begin
       if (mb.cbp and (1 shl (i div 4))) > 0 then
           cavlc_encode(mb, mb.Block[i], i, RES_LUMA, bs);
 
-  // chroma
   if mb.cbp shr 4 > 0 then
     begin
-      // dc
+
       for i := 0 to 1 do
           cavlc_encode(mb, mb.Block[25 + i], i, RES_DC, bs);
-      // ac
+
       if mb.cbp shr 5 > 0 then
         begin
           for i := 0 to 3 do
@@ -701,6 +765,7 @@ begin
   sps.pic_order_cnt_type := 0;
   write_vui := True;
   write_sei := True;
+  fps := 25.0;
   sei_string := '';
 
   pps.qp := QP_DEFAULT;
@@ -714,6 +779,9 @@ begin
   slice.qp := QP_DEFAULT;
   slice.slice_qp_delta := 0;
   slice.num_ref_frames := 1;
+  slice.first_mb := 0;
+  explicit_slice := False;
+  emit_param_sets := False;
 
   cabac := False;
 
@@ -735,6 +803,9 @@ procedure TH264Stream.InitSlice(slicetype, slice_qp, ref_frame_count: int32_t; b
 begin
   bs := TBitStreamWriter.Create(bs_buffer);
 
+  explicit_slice := False;
+  emit_param_sets := slicetype = SLICE_I;
+  slice.first_mb := 0;
   slice.type_ := slicetype;
   slice.qp := slice_qp;
   slice.slice_qp_delta := slice.qp - pps.qp;
@@ -753,6 +824,31 @@ begin
   WriteSliceHeader;
 
   mb_skip_count := 0;
+  trace_mb_index := 0;
+  last_mb_qp := slice.qp;
+end;
+
+procedure TH264Stream.InitSliceEx(const first_mb_in_slice, frame_num_: int32_t; const is_idr_: Boolean;
+  const idr_pic_id_: int32_t; const slicetype, slice_qp, ref_frame_count: int32_t;
+  bs_buffer: uint8_p; const emit_param_sets_: Boolean);
+begin
+  bs := TBitStreamWriter.Create(bs_buffer);
+
+  explicit_slice := True;
+  emit_param_sets := emit_param_sets_;
+  slice.first_mb := first_mb_in_slice;
+  slice.is_idr := is_idr_;
+  slice.frame_num := frame_num_;
+  slice.idr_pic_id := idr_pic_id_;
+  slice.type_ := slicetype;
+  slice.qp := slice_qp;
+  slice.slice_qp_delta := slice.qp - pps.qp;
+  slice.num_ref_frames := ref_frame_count;
+
+  WriteSliceHeader;
+
+  mb_skip_count := 0;
+  trace_mb_index := 0;
   last_mb_qp := slice.qp;
 end;
 
@@ -767,7 +863,14 @@ var
 begin
   // convert to nal, write sps/pps
   nalstream := TBitStreamWriter.Create(buffer);
-  if slice.type_ = SLICE_I then
+  if explicit_slice then
+    begin
+      { Slice-parallel path: parameter sets belong to slice 0 of an IDR picture
+        only and idr_pic_id is owned by the caller (shared by all slices). }
+      if emit_param_sets then
+          WriteParamSetsToNAL(nalstream);
+    end
+  else if slice.type_ = SLICE_I then
     begin
       WriteParamSetsToNAL(nalstream);
       if slice.idr_pic_id = 65535 then
@@ -873,7 +976,11 @@ begin
 end;
 
 procedure TH264Stream.WriteMB(var mb: TMacroblock);
+var
+  trace_type, trace_cbp: int32_t;
 begin
+  trace_type := mb.mbtype;
+  trace_cbp := mb.cbp;
   case mb.mbtype of
     MB_I_PCM: write_mb_i_pcm(mb);
     MB_I_4x4: write_mb_i_4x4(mb);
@@ -881,6 +988,9 @@ begin
     MB_P_16x16: write_mb_p_16x16(mb);
     MB_P_SKIP: write_mb_p_skip;
   end;
+  if h264_stream_trace then
+      WriteLn(Format('enc f%d mb%d type%d cbp%d bit%d', [slice.frame_num, trace_mb_index, trace_type, trace_cbp, bs.BitSize]));
+  inc(trace_mb_index);
 end;
 
 function TH264Stream.GetBitCost(const mb: TMacroblock): int32_t;
@@ -927,7 +1037,7 @@ var
   i: uint8_t;
 begin
   Result := 0;
-  // Luma
+
   if mb.mbtype = MB_I_4x4 then
     begin
       Result := 16; // prev_intra4x4_pred_mode_flag
@@ -940,7 +1050,7 @@ begin
               inc(Result, 3);
         end;
     end;
-  // Chroma
+
   inc(Result, ue_code_len(mb.chroma_pred_mode));
 end;
 
@@ -1013,8 +1123,6 @@ function TH264Stream.mb_p_skip_bits: int32_t;
 begin
   Result := ue_code_len(mb_skip_count + 1) - ue_code_len(mb_skip_count);
 end;
-
-{ TH264InterPredCostEvaluator }
 
 const
   lambda_mv: array [0 .. 51] of uint8_t = (

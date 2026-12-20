@@ -453,16 +453,27 @@ procedure TAgg2DImage.PreMultiply;
 var
   PixelFormatProcessor: TAggPixelFormatProcessor;
 begin
+  { PixelFormatRgba32 returns a newly allocated processor; the caller owns it.
+    Without the try/finally this leaked one processor (248 bytes) per call. }
   PixelFormatRgba32(PixelFormatProcessor, FRenderingBuffer);
-  PixelFormatProcessor.PreMultiply;
+  try
+    PixelFormatProcessor.PreMultiply;
+  finally
+    PixelFormatProcessor.Free;
+  end;
 end;
 
 procedure TAgg2DImage.DeMultiply;
 var
   PixelFormatProcessor: TAggPixelFormatProcessor;
 begin
+  { Same ownership rule as PreMultiply: free the temporary processor. }
   PixelFormatRgba32(PixelFormatProcessor, FRenderingBuffer);
-  PixelFormatProcessor.DeMultiply;
+  try
+    PixelFormatProcessor.DeMultiply;
+  finally
+    PixelFormatProcessor.Free;
+  end;
 end;
 
 { TAgg2DRasterizerGamma }
@@ -921,6 +932,15 @@ var
   c: TAggColorRgba8;
   Clr: TAggColor;
 begin
+  { Profile selects the visible part of the 256-entry LUT. Any value outside
+    [0,1] drives StartGradient/StopGradient past the array bounds; because
+    TAggPodAutoArray performs no range checking this silently corrupts the
+    heap. Clamp at the API boundary, and treat NaN as 0. }
+  if not (Profile >= 0) then
+      Profile := 0;
+  if Profile > 1 then
+      Profile := 1;
+
   StartGradient := 128 - Trunc(Profile * 127);
   StopGradient := 128 + Trunc(Profile * 127);
 
@@ -979,6 +999,12 @@ var
   c: TAggColorRgba8;
   Clr: TAggColor;
 begin
+  { See FillLinearGradient: clamp Profile to keep the LUT writes in range. }
+  if not (Profile >= 0) then
+      Profile := 0;
+  if Profile > 1 then
+      Profile := 1;
+
   StartGradient := 128 - Trunc(Profile * 128);
   StopGradient := 128 + Trunc(Profile * 128);
 
@@ -1037,6 +1063,13 @@ var
 
   Clr: TAggColor;
 begin
+  { See FillLinearGradient: clamp Profile so every LUT write stays within
+    the 256 allocated entries. }
+  if not (Profile >= 0) then
+      Profile := 0;
+  if Profile > 1 then
+      Profile := 1;
+
   StartGradient := 128 - Trunc(Profile * 127);
   StopGradient := 128 + Trunc(Profile * 127);
 
@@ -1094,6 +1127,12 @@ var
   c: TAggColorRgba8;
   Clr: TAggColor;
 begin
+  { See FillLinearGradient: clamp Profile so the LUT index stays in 0..255. }
+  if not (Profile >= 0) then
+      Profile := 0;
+  if Profile > 1 then
+      Profile := 1;
+
   StartGradient := 128 - Trunc(Profile * 128);
   StopGradient := 128 + Trunc(Profile * 128);
 
@@ -2140,14 +2179,18 @@ var
 begin
   WorldToScreen(@Dstx, @Dsty);
   PixelFormatRgba32(PixF, img.FRenderingBuffer);
-  r := RectInteger(ImgX1, ImgY1, ImgX2, ImgY2);
+  try
+    r := RectInteger(ImgX1, ImgY1, ImgX2, ImgY2);
 
-  if FBlendMode = bmAlpha then
-      FRendererBasePre.BlendFrom(PixF, @r, Trunc(Dstx) - ImgX1,
-      Trunc(Dsty) - ImgY1, alpha)
-  else
-      FRendererBaseCompPre.BlendFrom(PixF, @r, Trunc(Dstx) - ImgX1,
-      Trunc(Dsty) - ImgY1, alpha);
+    if FBlendMode = bmAlpha then
+        FRendererBasePre.BlendFrom(PixF, @r, Trunc(Dstx) - ImgX1,
+        Trunc(Dsty) - ImgY1, alpha)
+    else
+        FRendererBaseCompPre.BlendFrom(PixF, @r, Trunc(Dstx) - ImgX1,
+        Trunc(Dsty) - ImgY1, alpha);
+  finally
+    PixF.Free;
+  end;
 end;
 
 procedure TAgg2D.BlendImage(img: TAgg2DImage; Dstx, Dsty: Double; alpha: Cardinal = 255);
@@ -2156,13 +2199,17 @@ var
 begin
   WorldToScreen(@Dstx, @Dsty);
   PixelFormatRgba32(PixF, img.FRenderingBuffer);
-
-  FRendererBasePre.BlendFrom(PixF, nil, Trunc(Dstx), Trunc(Dsty), alpha);
-
-  if FBlendMode = bmAlpha then
-      FRendererBasePre.BlendFrom(PixF, nil, Trunc(Dstx), Trunc(Dsty), alpha)
-  else
-      FRendererBaseCompPre.BlendFrom(PixF, nil, Trunc(Dstx), Trunc(Dsty), alpha);
+  try
+    { Only one blend pass is allowed here. The original code called
+      FRendererBasePre.BlendFrom unconditionally and then called it again for
+      bmAlpha, which double-blended the image (darker output) in alpha mode. }
+    if FBlendMode = bmAlpha then
+        FRendererBasePre.BlendFrom(PixF, nil, Trunc(Dstx), Trunc(Dsty), alpha)
+    else
+        FRendererBaseCompPre.BlendFrom(PixF, nil, Trunc(Dstx), Trunc(Dsty), alpha);
+  finally
+    PixF.Free;
+  end;
 end;
 
 procedure TAgg2D.CopyImage(img: TAgg2DImage; ImgX1, ImgY1, ImgX2, ImgY2: Integer; Dstx, Dsty: Double);

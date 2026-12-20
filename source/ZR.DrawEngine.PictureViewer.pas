@@ -74,6 +74,7 @@ type
     UserObject: TCore_Object;
     constructor Create; virtual;
     destructor Destroy; override;
+    procedure DoDraw(d: TDrawEngine; Draw_Box_: TRectV2); virtual;
   end;
 
   TPictureViewerData_Class = class of TPictureViewerData;
@@ -508,6 +509,11 @@ begin
   if FreeRaster then
       DisposeObjectAndNil(Raster);
   inherited Destroy;
+end;
+
+procedure TPictureViewerData.DoDraw(d: TDrawEngine; Draw_Box_: TRectV2);
+begin
+
 end;
 
 constructor TPictureViewerInterface.Create(DrawEng_: TDrawEngine);
@@ -1000,6 +1006,14 @@ begin
             if (FShowHistogramInfo) and (sData.hInfo <> nil) and ((Count = 1) or PointInRect(FMoveScenePT, sData.DrawBox)) then
                 sData.hInfo.Draw(FDrawEng);
           end;
+      end;
+
+  if showPicture_ then
+    for j := 0 to Count - 1 do
+      begin
+        sData := Items[j];
+        if (sData.Enabled) and (not sData.Raster.IsEmpty) then
+            sData.DoDraw(FDrawEng, sData.ScreenBox);
       end;
 
   if flush_ then

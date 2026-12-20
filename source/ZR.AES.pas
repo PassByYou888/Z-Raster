@@ -1,30 +1,65 @@
-{ ****************************************************************************** }
-{ * AES library Modification from original author: EldoS, Alexander Ionov      * }
-{ ****************************************************************************** }
-{ Advanced Encryption Standard (AES) }
-{ Copyright (c) 1998-2001 }
-{ EldoS, Alexander Ionov }
-{ ****************************************************************************** }
-{ last modification by qq600585 }
-
+﻿{ ******************************************************************************
+  * Z.AES – Advanced Encryption Standard (Rijndael) for Delphi / Free Pascal
+  *
+  * This unit provides a complete implementation of the AES block cipher,
+  * supporting key lengths of 128, 192, and 256 bits. It includes key expansion
+  * for both encryption and decryption, block encryption/decryption, and
+  * stream processing in ECB (Electronic Codebook) and CBC (Cipher Block
+  * Chaining) modes. The code is based on the original work by EldoS and
+  * Alexander Ionov, and has been optimized for Pascal.
+  *
+  * All operations operate on 16‑byte (128‑bit) blocks. For streaming, the
+  * input is processed in multiples of 16 bytes (CBC decryption requires
+  * the encrypted data to be a multiple of 16 bytes; encryption pads the
+  * last block with zeros if needed).
+  *
+  * Key types:
+  *   TAESKey128  – 16 bytes
+  *   TAESKey192  – 24 bytes
+  *   TAESKey256  – 32 bytes
+  *
+  * Expanded keys are pre‑computed for performance. Use the ExpandAESKeyForXXX
+  * routines to convert a raw key into an expanded key, then use the expanded
+  * versions of the encrypt/decrypt functions for multiple operations.
+  *
+  * @Example (encrypt a single block with 128‑bit key):
+  *   var
+  *     Key: TAESKey128;
+  *     ExpandedKey: TAESExpandedKey128;
+  *     InBuf, OutBuf: TAESBuffer;
+  *   begin
+  *     // Fill Key and InBuf with your data
+  *     ExpandAESKeyForEncryption(Key, ExpandedKey);
+  *     EncryptAES(InBuf, ExpandedKey, OutBuf);
+  *   end;
+  *
+  * @Example (encrypt a stream in CBC mode):
+  *   var
+  *     Key: TAESKey256;
+  *     IV: TAESBuffer;
+  *     Src, Dst: TCore_Stream;
+  *   begin
+  *     // Initialize Key, IV, Src, Dst
+  *     EncryptAESStreamCBC(Src, 0, Key, IV, Dst); // Count=0 means encrypt entire stream
+  *   end;
+  ****************************************************************************** }
 unit ZR.AES;
 
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
-{$O+} // compiler optimization
 
 interface
 
 uses ZR.Core;
 
 type
-  TAESBuffer = array [0 .. 15] of byte;
-  TAESKey128 = array [0 .. 15] of byte;
-  TAESKey192 = array [0 .. 23] of byte;
-  TAESKey256 = array [0 .. 31] of byte;
-  TAESExpandedKey128 = array [0 .. 43] of Cardinal;
-  TAESExpandedKey192 = array [0 .. 53] of Cardinal;
-  TAESExpandedKey256 = array [0 .. 63] of Cardinal;
+  TAESBuffer = array [0 .. 15] of Byte; // a single 16‑byte block
+  TAESKey128 = array [0 .. 15] of Byte; // 128‑bit key (16 bytes)
+  TAESKey192 = array [0 .. 23] of Byte; // 192‑bit key (24 bytes)
+  TAESKey256 = array [0 .. 31] of Byte; // 256‑bit key (32 bytes)
+  TAESExpandedKey128 = array [0 .. 43] of Cardinal; // expanded key for 128‑bit (44 DWORDs)
+  TAESExpandedKey192 = array [0 .. 53] of Cardinal; // expanded key for 192‑bit (54 DWORDs)
+  TAESExpandedKey256 = array [0 .. 63] of Cardinal; // expanded key for 256‑bit (64 DWORDs)
 
   PAESBuffer = ^TAESBuffer;
   PAESKey128 = ^TAESKey128;
@@ -34,33 +69,84 @@ type
   PAESExpandedKey192 = ^TAESExpandedKey192;
   PAESExpandedKey256 = ^TAESExpandedKey256;
 
-  // Key expansion routines for encryption
+  // ----- Key expansion for encryption -----------------------------------------
+  {
+    * ExpandAESKeyForEncryption – expands a raw key into an expanded key suitable
+    * for encryption. The expanded key contains all round keys in the order
+    * required by the encryption algorithm.
+    * @Param Key: the raw key (128, 192, or 256 bits).
+    * @Param ExpandedKey: the output expanded key array.
+    * @Example: see unit header.
+  }
 procedure ExpandAESKeyForEncryption(const Key: TAESKey128; var ExpandedKey: TAESExpandedKey128); overload;
 procedure ExpandAESKeyForEncryption(const Key: TAESKey192; var ExpandedKey: TAESExpandedKey192); overload;
 procedure ExpandAESKeyForEncryption(const Key: TAESKey256; var ExpandedKey: TAESExpandedKey256); overload;
 
-// Block encryption routines
+// ----- Block encryption ------------------------------------------------------
+{
+  * EncryptAES – encrypts a single 16‑byte block using an expanded key.
+  * @Param InBuf: the input plaintext block.
+  * @Param Key: the expanded key (must match the key size used during expansion).
+  * @Param OutBuf: the output ciphertext block.
+  * @Example: see unit header.
+}
 procedure EncryptAES(const InBuf: TAESBuffer; const Key: TAESExpandedKey128; var OutBuf: TAESBuffer); overload;
 procedure EncryptAES(const InBuf: TAESBuffer; const Key: TAESExpandedKey192; var OutBuf: TAESBuffer); overload;
 procedure EncryptAES(const InBuf: TAESBuffer; const Key: TAESExpandedKey256; var OutBuf: TAESBuffer); overload;
 
-// Stream encryption routines (ECB mode)
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; Dest: TCore_Stream); overload;
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; Dest: TCore_Stream); overload;
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; Dest: TCore_Stream); overload;
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; Dest: TCore_Stream); overload;
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; Dest: TCore_Stream); overload;
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; Dest: TCore_Stream); overload;
+// ----- Stream encryption (ECB mode) -----------------------------------------
+{
+  * EncryptAESStreamECB – encrypts a stream in Electronic Codebook mode.
+  * Each 16‑byte block is encrypted independently with the same key.
+  * @Param Source: the input stream (read from current position).
+  * @Param Count: number of bytes to encrypt. If 0, the entire stream from the
+  *        current position to the end is encrypted.
+  * @Param Key / ExpandedKey: the key (raw or expanded).
+  * @Param Dest: the output stream.
+  * @Note: The last block is padded with zeros if Count is not a multiple of 16.
+  *        For decryption, the ciphertext must be a multiple of 16 bytes.
+}
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; dest: TCore_Stream); overload;
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; dest: TCore_Stream); overload;
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; dest: TCore_Stream); overload;
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; dest: TCore_Stream); overload;
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; dest: TCore_Stream); overload;
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; dest: TCore_Stream); overload;
 
-// Stream encryption routines (CBC mode)
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
+// ----- Stream encryption (CBC mode) -----------------------------------------
+{
+  * EncryptAESStreamCBC – encrypts a stream in Cipher Block Chaining mode.
+  * Each plaintext block is XORed with the previous ciphertext block before
+  * encryption, providing better security than ECB.
+  * @Param Source: the input stream.
+  * @Param Count: number of bytes to encrypt. If 0, entire stream.
+  * @Param Key / ExpandedKey: the key.
+  * @Param InitVector: the 16‑byte initialization vector (must be random and
+  *        unique for each encryption session).
+  * @Param Dest: the output stream.
+  * @Note: The last block is padded with zeros if needed. Decryption requires
+  *        the same IV and a ciphertext length that is a multiple of 16.
+}
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
 
-// Key transformation routines for decryption
+// ----- Key transformation for decryption ------------------------------------
+{
+  * ExpandAESKeyForDecryption – transforms an expanded encryption key into a
+  * decryption key (or expands a raw key directly into a decryption key).
+  * The decryption key is the inverse of the encryption round keys.
+  * @Param ExpandedKey: the expanded encryption key (in/out) or raw key.
+  * @Example:
+  *   var Key: TAESKey128; ExpKey: TAESExpandedKey128;
+  *   ExpandAESKeyForEncryption(Key, ExpKey); // get encryption key
+  *   ExpandAESKeyForDecryption(ExpKey);      // transform to decryption key
+  *   // or directly:
+  *   ExpandAESKeyForDecryption(Key, ExpKey);
+}
 procedure ExpandAESKeyForDecryption(var ExpandedKey: TAESExpandedKey128); overload;
 procedure ExpandAESKeyForDecryption(const Key: TAESKey128; var ExpandedKey: TAESExpandedKey128); overload;
 procedure ExpandAESKeyForDecryption(var ExpandedKey: TAESExpandedKey192); overload;
@@ -68,31 +154,56 @@ procedure ExpandAESKeyForDecryption(const Key: TAESKey192; var ExpandedKey: TAES
 procedure ExpandAESKeyForDecryption(var ExpandedKey: TAESExpandedKey256); overload;
 procedure ExpandAESKeyForDecryption(const Key: TAESKey256; var ExpandedKey: TAESExpandedKey256); overload;
 
-// Block decryption routines
+// ----- Block decryption ------------------------------------------------------
+{
+  * DecryptAES – decrypts a single 16‑byte block using an expanded decryption key.
+  * @Param InBuf: the input ciphertext block.
+  * @Param Key: the expanded decryption key (must be prepared with
+  *        ExpandAESKeyForDecryption).
+  * @Param OutBuf: the output plaintext block.
+}
 procedure DecryptAES(const InBuf: TAESBuffer; const Key: TAESExpandedKey128; var OutBuf: TAESBuffer); overload;
 procedure DecryptAES(const InBuf: TAESBuffer; const Key: TAESExpandedKey192; var OutBuf: TAESBuffer); overload;
 procedure DecryptAES(const InBuf: TAESBuffer; const Key: TAESExpandedKey256; var OutBuf: TAESBuffer); overload;
 
-// Stream decryption routines (ECB mode)
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; Dest: TCore_Stream); overload;
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; Dest: TCore_Stream); overload;
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; Dest: TCore_Stream); overload;
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; Dest: TCore_Stream); overload;
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; Dest: TCore_Stream); overload;
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; Dest: TCore_Stream); overload;
+// ----- Stream decryption (ECB mode) -----------------------------------------
+{
+  * DecryptAESStreamECB – decrypts a stream in ECB mode.
+  * @Param Source: the input stream (ciphertext, must be multiple of 16 bytes).
+  * @Param Count: number of bytes to decrypt. If 0, entire stream.
+  * @Param Key / ExpandedKey: the decryption key (raw or expanded).
+  * @Param Dest: the output stream.
+  * @Note: The encrypted data must be a multiple of 16 bytes; otherwise an
+  *        exception is raised.
+}
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; dest: TCore_Stream); overload;
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; dest: TCore_Stream); overload;
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; dest: TCore_Stream); overload;
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; dest: TCore_Stream); overload;
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; dest: TCore_Stream); overload;
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; dest: TCore_Stream); overload;
 
-// Stream decryption routines (CBC mode)
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; const InitVector: TAESBuffer; Dest: TCore_Stream); overload;
+// ----- Stream decryption (CBC mode) -----------------------------------------
+{
+  * DecryptAESStreamCBC – decrypts a stream in CBC mode.
+  * @Param Source: the input stream (ciphertext, multiple of 16 bytes).
+  * @Param Count: number of bytes to decrypt. If 0, entire stream.
+  * @Param Key / ExpandedKey: the decryption key.
+  * @Param InitVector: the same initialization vector used for encryption.
+  * @Param Dest: the output stream.
+  * @Note: The ciphertext length must be a multiple of 16 bytes.
+}
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; const InitVector: TAESBuffer; dest: TCore_Stream); overload;
 
 implementation
 
 
-function Min__(A, B: Integer): Integer; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
+function Min__(A, B: integer): integer; {$IFDEF INLINE_ASM}inline; {$ENDIF INLINE_ASM}
 begin
   if A < B then
       Result := A
@@ -255,7 +366,7 @@ const
 
 procedure ExpandAESKeyForEncryption(const Key: TAESKey128; var ExpandedKey: TAESExpandedKey128);
 var
-  i, j: Integer;
+  i, j: integer;
   tmp: Cardinal;
   W0, W1, W2, W3: Cardinal;
 begin
@@ -267,10 +378,10 @@ begin
   j := 1;
   repeat
     tmp := (ExpandedKey[i + 3] shl 24) or (ExpandedKey[i + 3] shr 8);
-    W0 := LastForwardTable[byte(tmp)];
-    W1 := LastForwardTable[byte(tmp shr 8)];
-    W2 := LastForwardTable[byte(tmp shr 16)];
-    W3 := LastForwardTable[byte(tmp shr 24)];
+    W0 := LastForwardTable[Byte(tmp)];
+    W1 := LastForwardTable[Byte(tmp shr 8)];
+    W2 := LastForwardTable[Byte(tmp shr 16)];
+    W3 := LastForwardTable[Byte(tmp shr 24)];
     ExpandedKey[i + 4] := ExpandedKey[i] xor
       (W0 xor ((W1 shl 8) or (W1 shr 24)) xor
         ((W2 shl 16) or (W2 shr 16)) xor ((W3 shl 24) or (W3 shr 8))) xor Rcon[j];
@@ -284,7 +395,7 @@ end;
 
 procedure ExpandAESKeyForEncryption(const Key: TAESKey192; var ExpandedKey: TAESExpandedKey192); overload;
 var
-  i, j: Integer;
+  i, j: integer;
   tmp: Cardinal;
   W0, W1, W2, W3: Cardinal;
 begin
@@ -298,10 +409,10 @@ begin
   j := 1;
   repeat
     tmp := (ExpandedKey[i + 5] shl 24) or (ExpandedKey[i + 5] shr 8);
-    W0 := LastForwardTable[byte(tmp)];
-    W1 := LastForwardTable[byte(tmp shr 8)];
-    W2 := LastForwardTable[byte(tmp shr 16)];
-    W3 := LastForwardTable[byte(tmp shr 24)];
+    W0 := LastForwardTable[Byte(tmp)];
+    W1 := LastForwardTable[Byte(tmp shr 8)];
+    W2 := LastForwardTable[Byte(tmp shr 16)];
+    W3 := LastForwardTable[Byte(tmp shr 24)];
     ExpandedKey[i + 6] := ExpandedKey[i] xor
       (W0 xor ((W1 shl 8) or (W1 shr 24)) xor
         ((W2 shl 16) or (W2 shr 16)) xor ((W3 shl 24) or (W3 shr 8))) xor Rcon[j];
@@ -317,7 +428,7 @@ end;
 
 procedure ExpandAESKeyForEncryption(const Key: TAESKey256; var ExpandedKey: TAESExpandedKey256); overload;
 var
-  i, j: Integer;
+  i, j: integer;
   tmp: Cardinal;
   W0, W1, W2, W3: Cardinal;
 begin
@@ -333,10 +444,10 @@ begin
   j := 1;
   repeat
     tmp := (ExpandedKey[i + 7] shl 24) or (ExpandedKey[i + 7] shr 8);
-    W0 := LastForwardTable[byte(tmp)];
-    W1 := LastForwardTable[byte(tmp shr 8)];
-    W2 := LastForwardTable[byte(tmp shr 16)];
-    W3 := LastForwardTable[byte(tmp shr 24)];
+    W0 := LastForwardTable[Byte(tmp)];
+    W1 := LastForwardTable[Byte(tmp shr 8)];
+    W2 := LastForwardTable[Byte(tmp shr 16)];
+    W3 := LastForwardTable[Byte(tmp shr 24)];
     ExpandedKey[i + 8] := ExpandedKey[i] xor
       (W0 xor ((W1 shl 8) or (W1 shr 24)) xor
         ((W2 shl 16) or (W2 shr 16)) xor ((W3 shl 24) or (W3 shr 8))) xor Rcon[j];
@@ -344,10 +455,10 @@ begin
     ExpandedKey[i + 9] := ExpandedKey[i + 1] xor ExpandedKey[i + 8];
     ExpandedKey[i + 10] := ExpandedKey[i + 2] xor ExpandedKey[i + 9];
     ExpandedKey[i + 11] := ExpandedKey[i + 3] xor ExpandedKey[i + 10];
-    W0 := LastForwardTable[byte(ExpandedKey[i + 11])];
-    W1 := LastForwardTable[byte(ExpandedKey[i + 11] shr 8)];
-    W2 := LastForwardTable[byte(ExpandedKey[i + 11] shr 16)];
-    W3 := LastForwardTable[byte(ExpandedKey[i + 11] shr 24)];
+    W0 := LastForwardTable[Byte(ExpandedKey[i + 11])];
+    W1 := LastForwardTable[Byte(ExpandedKey[i + 11] shr 8)];
+    W2 := LastForwardTable[Byte(ExpandedKey[i + 11] shr 16)];
+    W3 := LastForwardTable[Byte(ExpandedKey[i + 11] shr 24)];
     ExpandedKey[i + 12] := ExpandedKey[i + 4] xor
       (W0 xor ((W1 shl 8) or (W1 shr 24)) xor
         ((W2 shl 16) or (W2 shr 16)) xor ((W3 shl 24) or (W3 shr 8)));
@@ -370,253 +481,253 @@ begin
   T0[3] := PCardinal(@InBuf[12])^ xor Key[3];
   // performing transformation 9 times
   // round 1
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[4];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[5];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[6];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[7];
   // round 2
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[8];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[9];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[10];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[11];
   // round 3
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[12];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[13];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[14];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[15];
   // round 4
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[16];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[17];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[18];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[19];
   // round 5
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[20];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[21];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[22];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[23];
   // round 6
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[24];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[25];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[26];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[27];
   // round 7
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[28];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[29];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[30];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[31];
   // round 8
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[32];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[33];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[34];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[35];
   // round 9
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[36];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[37];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[38];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[39];
   // last round of transformations
-  W0 := LastForwardTable[byte(T1[0])];
-  W1 := LastForwardTable[byte(T1[1] shr 8)];
-  W2 := LastForwardTable[byte(T1[2] shr 16)];
-  W3 := LastForwardTable[byte(T1[3] shr 24)];
+  W0 := LastForwardTable[Byte(T1[0])];
+  W1 := LastForwardTable[Byte(T1[1] shr 8)];
+  W2 := LastForwardTable[Byte(T1[2] shr 16)];
+  W3 := LastForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[40];
-  W0 := LastForwardTable[byte(T1[1])];
-  W1 := LastForwardTable[byte(T1[2] shr 8)];
-  W2 := LastForwardTable[byte(T1[3] shr 16)];
-  W3 := LastForwardTable[byte(T1[0] shr 24)];
+  W0 := LastForwardTable[Byte(T1[1])];
+  W1 := LastForwardTable[Byte(T1[2] shr 8)];
+  W2 := LastForwardTable[Byte(T1[3] shr 16)];
+  W3 := LastForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[41];
-  W0 := LastForwardTable[byte(T1[2])];
-  W1 := LastForwardTable[byte(T1[3] shr 8)];
-  W2 := LastForwardTable[byte(T1[0] shr 16)];
-  W3 := LastForwardTable[byte(T1[1] shr 24)];
+  W0 := LastForwardTable[Byte(T1[2])];
+  W1 := LastForwardTable[Byte(T1[3] shr 8)];
+  W2 := LastForwardTable[Byte(T1[0] shr 16)];
+  W3 := LastForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[42];
-  W0 := LastForwardTable[byte(T1[3])];
-  W1 := LastForwardTable[byte(T1[0] shr 8)];
-  W2 := LastForwardTable[byte(T1[1] shr 16)];
-  W3 := LastForwardTable[byte(T1[2] shr 24)];
+  W0 := LastForwardTable[Byte(T1[3])];
+  W1 := LastForwardTable[Byte(T1[0] shr 8)];
+  W2 := LastForwardTable[Byte(T1[1] shr 16)];
+  W3 := LastForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[43];
   // finalizing
@@ -638,303 +749,303 @@ begin
   T0[3] := PCardinal(@InBuf[12])^ xor Key[3];
   // performing transformation 11 times
   // round 1
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[4];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[5];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[6];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[7];
   // round 2
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[8];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[9];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[10];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[11];
   // round 3
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[12];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[13];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[14];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[15];
   // round 4
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[16];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[17];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[18];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[19];
   // round 5
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[20];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[21];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[22];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[23];
   // round 6
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[24];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[25];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[26];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[27];
   // round 7
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[28];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[29];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[30];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[31];
   // round 8
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[32];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[33];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[34];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[35];
   // round 9
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[36];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[37];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[38];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[39];
   // round 10
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[40];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[41];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[42];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[43];
   // round 11
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[44];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[45];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[46];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[47];
   // last round of transformations
-  W0 := LastForwardTable[byte(T1[0])];
-  W1 := LastForwardTable[byte(T1[1] shr 8)];
-  W2 := LastForwardTable[byte(T1[2] shr 16)];
-  W3 := LastForwardTable[byte(T1[3] shr 24)];
+  W0 := LastForwardTable[Byte(T1[0])];
+  W1 := LastForwardTable[Byte(T1[1] shr 8)];
+  W2 := LastForwardTable[Byte(T1[2] shr 16)];
+  W3 := LastForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[48];
-  W0 := LastForwardTable[byte(T1[1])];
-  W1 := LastForwardTable[byte(T1[2] shr 8)];
-  W2 := LastForwardTable[byte(T1[3] shr 16)];
-  W3 := LastForwardTable[byte(T1[0] shr 24)];
+  W0 := LastForwardTable[Byte(T1[1])];
+  W1 := LastForwardTable[Byte(T1[2] shr 8)];
+  W2 := LastForwardTable[Byte(T1[3] shr 16)];
+  W3 := LastForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[49];
-  W0 := LastForwardTable[byte(T1[2])];
-  W1 := LastForwardTable[byte(T1[3] shr 8)];
-  W2 := LastForwardTable[byte(T1[0] shr 16)];
-  W3 := LastForwardTable[byte(T1[1] shr 24)];
+  W0 := LastForwardTable[Byte(T1[2])];
+  W1 := LastForwardTable[Byte(T1[3] shr 8)];
+  W2 := LastForwardTable[Byte(T1[0] shr 16)];
+  W3 := LastForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[50];
-  W0 := LastForwardTable[byte(T1[3])];
-  W1 := LastForwardTable[byte(T1[0] shr 8)];
-  W2 := LastForwardTable[byte(T1[1] shr 16)];
-  W3 := LastForwardTable[byte(T1[2] shr 24)];
+  W0 := LastForwardTable[Byte(T1[3])];
+  W1 := LastForwardTable[Byte(T1[0] shr 8)];
+  W2 := LastForwardTable[Byte(T1[1] shr 16)];
+  W3 := LastForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[51];
   // finalizing
@@ -956,353 +1067,353 @@ begin
   T0[3] := PCardinal(@InBuf[12])^ xor Key[3];
   // performing transformation 13 times
   // round 1
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[4];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[5];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[6];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[7];
   // round 2
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[8];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[9];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[10];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[11];
   // round 3
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[12];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[13];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[14];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[15];
   // round 4
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[16];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[17];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[18];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[19];
   // round 5
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[20];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[21];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[22];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[23];
   // round 6
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[24];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[25];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[26];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[27];
   // round 7
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[28];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[29];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[30];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[31];
   // round 8
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[32];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[33];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[34];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[35];
   // round 9
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[36];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[37];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[38];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[39];
   // round 10
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[40];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[41];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[42];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[43];
   // round 11
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[44];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[45];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[46];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[47];
   // round 12
-  W0 := ForwardTable[byte(T1[0])];
-  W1 := ForwardTable[byte(T1[1] shr 8)];
-  W2 := ForwardTable[byte(T1[2] shr 16)];
-  W3 := ForwardTable[byte(T1[3] shr 24)];
+  W0 := ForwardTable[Byte(T1[0])];
+  W1 := ForwardTable[Byte(T1[1] shr 8)];
+  W2 := ForwardTable[Byte(T1[2] shr 16)];
+  W3 := ForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[48];
-  W0 := ForwardTable[byte(T1[1])];
-  W1 := ForwardTable[byte(T1[2] shr 8)];
-  W2 := ForwardTable[byte(T1[3] shr 16)];
-  W3 := ForwardTable[byte(T1[0] shr 24)];
+  W0 := ForwardTable[Byte(T1[1])];
+  W1 := ForwardTable[Byte(T1[2] shr 8)];
+  W2 := ForwardTable[Byte(T1[3] shr 16)];
+  W3 := ForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[49];
-  W0 := ForwardTable[byte(T1[2])];
-  W1 := ForwardTable[byte(T1[3] shr 8)];
-  W2 := ForwardTable[byte(T1[0] shr 16)];
-  W3 := ForwardTable[byte(T1[1] shr 24)];
+  W0 := ForwardTable[Byte(T1[2])];
+  W1 := ForwardTable[Byte(T1[3] shr 8)];
+  W2 := ForwardTable[Byte(T1[0] shr 16)];
+  W3 := ForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[50];
-  W0 := ForwardTable[byte(T1[3])];
-  W1 := ForwardTable[byte(T1[0] shr 8)];
-  W2 := ForwardTable[byte(T1[1] shr 16)];
-  W3 := ForwardTable[byte(T1[2] shr 24)];
+  W0 := ForwardTable[Byte(T1[3])];
+  W1 := ForwardTable[Byte(T1[0] shr 8)];
+  W2 := ForwardTable[Byte(T1[1] shr 16)];
+  W3 := ForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[51];
   // round 13
-  W0 := ForwardTable[byte(T0[0])];
-  W1 := ForwardTable[byte(T0[1] shr 8)];
-  W2 := ForwardTable[byte(T0[2] shr 16)];
-  W3 := ForwardTable[byte(T0[3] shr 24)];
+  W0 := ForwardTable[Byte(T0[0])];
+  W1 := ForwardTable[Byte(T0[1] shr 8)];
+  W2 := ForwardTable[Byte(T0[2] shr 16)];
+  W3 := ForwardTable[Byte(T0[3] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[52];
-  W0 := ForwardTable[byte(T0[1])];
-  W1 := ForwardTable[byte(T0[2] shr 8)];
-  W2 := ForwardTable[byte(T0[3] shr 16)];
-  W3 := ForwardTable[byte(T0[0] shr 24)];
+  W0 := ForwardTable[Byte(T0[1])];
+  W1 := ForwardTable[Byte(T0[2] shr 8)];
+  W2 := ForwardTable[Byte(T0[3] shr 16)];
+  W3 := ForwardTable[Byte(T0[0] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[53];
-  W0 := ForwardTable[byte(T0[2])];
-  W1 := ForwardTable[byte(T0[3] shr 8)];
-  W2 := ForwardTable[byte(T0[0] shr 16)];
-  W3 := ForwardTable[byte(T0[1] shr 24)];
+  W0 := ForwardTable[Byte(T0[2])];
+  W1 := ForwardTable[Byte(T0[3] shr 8)];
+  W2 := ForwardTable[Byte(T0[0] shr 16)];
+  W3 := ForwardTable[Byte(T0[1] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[54];
-  W0 := ForwardTable[byte(T0[3])];
-  W1 := ForwardTable[byte(T0[0] shr 8)];
-  W2 := ForwardTable[byte(T0[1] shr 16)];
-  W3 := ForwardTable[byte(T0[2] shr 24)];
+  W0 := ForwardTable[Byte(T0[3])];
+  W1 := ForwardTable[Byte(T0[0] shr 8)];
+  W2 := ForwardTable[Byte(T0[1] shr 16)];
+  W3 := ForwardTable[Byte(T0[2] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[55];
   // last round of transformations
-  W0 := LastForwardTable[byte(T1[0])];
-  W1 := LastForwardTable[byte(T1[1] shr 8)];
-  W2 := LastForwardTable[byte(T1[2] shr 16)];
-  W3 := LastForwardTable[byte(T1[3] shr 24)];
+  W0 := LastForwardTable[Byte(T1[0])];
+  W1 := LastForwardTable[Byte(T1[1] shr 8)];
+  W2 := LastForwardTable[Byte(T1[2] shr 16)];
+  W3 := LastForwardTable[Byte(T1[3] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[56];
-  W0 := LastForwardTable[byte(T1[1])];
-  W1 := LastForwardTable[byte(T1[2] shr 8)];
-  W2 := LastForwardTable[byte(T1[3] shr 16)];
-  W3 := LastForwardTable[byte(T1[0] shr 24)];
+  W0 := LastForwardTable[Byte(T1[1])];
+  W1 := LastForwardTable[Byte(T1[2] shr 8)];
+  W2 := LastForwardTable[Byte(T1[3] shr 16)];
+  W3 := LastForwardTable[Byte(T1[0] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[57];
-  W0 := LastForwardTable[byte(T1[2])];
-  W1 := LastForwardTable[byte(T1[3] shr 8)];
-  W2 := LastForwardTable[byte(T1[0] shr 16)];
-  W3 := LastForwardTable[byte(T1[1] shr 24)];
+  W0 := LastForwardTable[Byte(T1[2])];
+  W1 := LastForwardTable[Byte(T1[3] shr 8)];
+  W2 := LastForwardTable[Byte(T1[0] shr 16)];
+  W3 := LastForwardTable[Byte(T1[1] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[58];
-  W0 := LastForwardTable[byte(T1[3])];
-  W1 := LastForwardTable[byte(T1[0] shr 8)];
-  W2 := LastForwardTable[byte(T1[1] shr 16)];
-  W3 := LastForwardTable[byte(T1[2] shr 24)];
+  W0 := LastForwardTable[Byte(T1[3])];
+  W1 := LastForwardTable[Byte(T1[0] shr 8)];
+  W2 := LastForwardTable[Byte(T1[1] shr 16)];
+  W3 := LastForwardTable[Byte(T1[2] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[59];
   // finalizing
@@ -1314,7 +1425,7 @@ end;
 
 procedure ExpandAESKeyForDecryption(var ExpandedKey: TAESExpandedKey128);
 var
-  i: Integer;
+  i: integer;
   U, F2, F4, F8, F9: Cardinal;
 begin
   for i := 1 to 9 do
@@ -1374,7 +1485,7 @@ end;
 
 procedure ExpandAESKeyForDecryption(var ExpandedKey: TAESExpandedKey192);
 var
-  i: Integer;
+  i: integer;
   U, F2, F4, F8, F9: Cardinal;
 begin
   for i := 1 to 11 do
@@ -1434,7 +1545,7 @@ end;
 
 procedure ExpandAESKeyForDecryption(var ExpandedKey: TAESExpandedKey256);
 var
-  i: Integer;
+  i: integer;
   U, F2, F4, F8, F9: Cardinal;
 begin
   for i := 1 to 13 do
@@ -1504,253 +1615,253 @@ begin
   T0[3] := PCardinal(@InBuf[12])^ xor Key[43];
   // performing transformations 9 times
   // round 1
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[36];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[37];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[38];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[39];
   // round 2
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[32];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[33];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[34];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[35];
   // round 3
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[28];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[29];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[30];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[31];
   // round 4
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[24];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[25];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[26];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[27];
   // round 5
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[20];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[21];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[22];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[23];
   // round 6
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[16];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[17];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[18];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[19];
   // round 7
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[12];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[13];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[14];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[15];
   // round 8
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[8];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[9];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[10];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[11];
   // round 9
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[4];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[5];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[6];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[7];
   // last round of transformations
-  W0 := LastInverseTable[byte(T1[0])];
-  W1 := LastInverseTable[byte(T1[3] shr 8)];
-  W2 := LastInverseTable[byte(T1[2] shr 16)];
-  W3 := LastInverseTable[byte(T1[1] shr 24)];
+  W0 := LastInverseTable[Byte(T1[0])];
+  W1 := LastInverseTable[Byte(T1[3] shr 8)];
+  W2 := LastInverseTable[Byte(T1[2] shr 16)];
+  W3 := LastInverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[0];
-  W0 := LastInverseTable[byte(T1[1])];
-  W1 := LastInverseTable[byte(T1[0] shr 8)];
-  W2 := LastInverseTable[byte(T1[3] shr 16)];
-  W3 := LastInverseTable[byte(T1[2] shr 24)];
+  W0 := LastInverseTable[Byte(T1[1])];
+  W1 := LastInverseTable[Byte(T1[0] shr 8)];
+  W2 := LastInverseTable[Byte(T1[3] shr 16)];
+  W3 := LastInverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[1];
-  W0 := LastInverseTable[byte(T1[2])];
-  W1 := LastInverseTable[byte(T1[1] shr 8)];
-  W2 := LastInverseTable[byte(T1[0] shr 16)];
-  W3 := LastInverseTable[byte(T1[3] shr 24)];
+  W0 := LastInverseTable[Byte(T1[2])];
+  W1 := LastInverseTable[Byte(T1[1] shr 8)];
+  W2 := LastInverseTable[Byte(T1[0] shr 16)];
+  W3 := LastInverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[2];
-  W0 := LastInverseTable[byte(T1[3])];
-  W1 := LastInverseTable[byte(T1[2] shr 8)];
-  W2 := LastInverseTable[byte(T1[1] shr 16)];
-  W3 := LastInverseTable[byte(T1[0] shr 24)];
+  W0 := LastInverseTable[Byte(T1[3])];
+  W1 := LastInverseTable[Byte(T1[2] shr 8)];
+  W2 := LastInverseTable[Byte(T1[1] shr 16)];
+  W3 := LastInverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[3];
   // finalizing
@@ -1772,303 +1883,303 @@ begin
   T0[3] := PCardinal(@InBuf[12])^ xor Key[51];
   // performing transformations 11 times
   // round 1
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[44];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[45];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[46];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[47];
   // round 2
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[40];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[41];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[42];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[43];
   // round 3
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[36];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[37];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[38];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[39];
   // round 4
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[32];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[33];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[34];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[35];
   // round 5
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[28];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[29];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[30];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[31];
   // round 6
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[24];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[25];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[26];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[27];
   // round 7
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[20];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[21];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[22];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[23];
   // round 8
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[16];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[17];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[18];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[19];
   // round 9
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[12];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[13];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[14];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[15];
   // round 10
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[8];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[9];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[10];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[11];
   // round 11
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[4];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[5];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[6];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[7];
   // last round of transformations
-  W0 := LastInverseTable[byte(T1[0])];
-  W1 := LastInverseTable[byte(T1[3] shr 8)];
-  W2 := LastInverseTable[byte(T1[2] shr 16)];
-  W3 := LastInverseTable[byte(T1[1] shr 24)];
+  W0 := LastInverseTable[Byte(T1[0])];
+  W1 := LastInverseTable[Byte(T1[3] shr 8)];
+  W2 := LastInverseTable[Byte(T1[2] shr 16)];
+  W3 := LastInverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[0];
-  W0 := LastInverseTable[byte(T1[1])];
-  W1 := LastInverseTable[byte(T1[0] shr 8)];
-  W2 := LastInverseTable[byte(T1[3] shr 16)];
-  W3 := LastInverseTable[byte(T1[2] shr 24)];
+  W0 := LastInverseTable[Byte(T1[1])];
+  W1 := LastInverseTable[Byte(T1[0] shr 8)];
+  W2 := LastInverseTable[Byte(T1[3] shr 16)];
+  W3 := LastInverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[1];
-  W0 := LastInverseTable[byte(T1[2])];
-  W1 := LastInverseTable[byte(T1[1] shr 8)];
-  W2 := LastInverseTable[byte(T1[0] shr 16)];
-  W3 := LastInverseTable[byte(T1[3] shr 24)];
+  W0 := LastInverseTable[Byte(T1[2])];
+  W1 := LastInverseTable[Byte(T1[1] shr 8)];
+  W2 := LastInverseTable[Byte(T1[0] shr 16)];
+  W3 := LastInverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[2];
-  W0 := LastInverseTable[byte(T1[3])];
-  W1 := LastInverseTable[byte(T1[2] shr 8)];
-  W2 := LastInverseTable[byte(T1[1] shr 16)];
-  W3 := LastInverseTable[byte(T1[0] shr 24)];
+  W0 := LastInverseTable[Byte(T1[3])];
+  W1 := LastInverseTable[Byte(T1[2] shr 8)];
+  W2 := LastInverseTable[Byte(T1[1] shr 16)];
+  W3 := LastInverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[3];
   // finalizing
@@ -2090,353 +2201,353 @@ begin
   T0[3] := PCardinal(@InBuf[12])^ xor Key[59];
   // performing transformations 13 times
   // round 1
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[52];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[53];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[54];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[55];
   // round 2
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[48];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[49];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[50];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[51];
   // round 3
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[44];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[45];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[46];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[47];
   // round 4
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[40];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[41];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[42];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[43];
   // round 5
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[36];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[37];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[38];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[39];
   // round 6
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[32];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[33];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[34];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[35];
   // round 7
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[28];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[29];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[30];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[31];
   // round 8
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[24];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[25];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[26];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[27];
   // round 9
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[20];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[21];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[22];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[23];
   // round 10
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[16];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[17];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[18];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[19];
   // round 11
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[12];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[13];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[14];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[15];
   // round 12
-  W0 := InverseTable[byte(T1[0])];
-  W1 := InverseTable[byte(T1[3] shr 8)];
-  W2 := InverseTable[byte(T1[2] shr 16)];
-  W3 := InverseTable[byte(T1[1] shr 24)];
+  W0 := InverseTable[Byte(T1[0])];
+  W1 := InverseTable[Byte(T1[3] shr 8)];
+  W2 := InverseTable[Byte(T1[2] shr 16)];
+  W3 := InverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[8];
-  W0 := InverseTable[byte(T1[1])];
-  W1 := InverseTable[byte(T1[0] shr 8)];
-  W2 := InverseTable[byte(T1[3] shr 16)];
-  W3 := InverseTable[byte(T1[2] shr 24)];
+  W0 := InverseTable[Byte(T1[1])];
+  W1 := InverseTable[Byte(T1[0] shr 8)];
+  W2 := InverseTable[Byte(T1[3] shr 16)];
+  W3 := InverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[9];
-  W0 := InverseTable[byte(T1[2])];
-  W1 := InverseTable[byte(T1[1] shr 8)];
-  W2 := InverseTable[byte(T1[0] shr 16)];
-  W3 := InverseTable[byte(T1[3] shr 24)];
+  W0 := InverseTable[Byte(T1[2])];
+  W1 := InverseTable[Byte(T1[1] shr 8)];
+  W2 := InverseTable[Byte(T1[0] shr 16)];
+  W3 := InverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[10];
-  W0 := InverseTable[byte(T1[3])];
-  W1 := InverseTable[byte(T1[2] shr 8)];
-  W2 := InverseTable[byte(T1[1] shr 16)];
-  W3 := InverseTable[byte(T1[0] shr 24)];
+  W0 := InverseTable[Byte(T1[3])];
+  W1 := InverseTable[Byte(T1[2] shr 8)];
+  W2 := InverseTable[Byte(T1[1] shr 16)];
+  W3 := InverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[11];
   // round 13
-  W0 := InverseTable[byte(T0[0])];
-  W1 := InverseTable[byte(T0[3] shr 8)];
-  W2 := InverseTable[byte(T0[2] shr 16)];
-  W3 := InverseTable[byte(T0[1] shr 24)];
+  W0 := InverseTable[Byte(T0[0])];
+  W1 := InverseTable[Byte(T0[3] shr 8)];
+  W2 := InverseTable[Byte(T0[2] shr 16)];
+  W3 := InverseTable[Byte(T0[1] shr 24)];
   T1[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[4];
-  W0 := InverseTable[byte(T0[1])];
-  W1 := InverseTable[byte(T0[0] shr 8)];
-  W2 := InverseTable[byte(T0[3] shr 16)];
-  W3 := InverseTable[byte(T0[2] shr 24)];
+  W0 := InverseTable[Byte(T0[1])];
+  W1 := InverseTable[Byte(T0[0] shr 8)];
+  W2 := InverseTable[Byte(T0[3] shr 16)];
+  W3 := InverseTable[Byte(T0[2] shr 24)];
   T1[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[5];
-  W0 := InverseTable[byte(T0[2])];
-  W1 := InverseTable[byte(T0[1] shr 8)];
-  W2 := InverseTable[byte(T0[0] shr 16)];
-  W3 := InverseTable[byte(T0[3] shr 24)];
+  W0 := InverseTable[Byte(T0[2])];
+  W1 := InverseTable[Byte(T0[1] shr 8)];
+  W2 := InverseTable[Byte(T0[0] shr 16)];
+  W3 := InverseTable[Byte(T0[3] shr 24)];
   T1[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[6];
-  W0 := InverseTable[byte(T0[3])];
-  W1 := InverseTable[byte(T0[2] shr 8)];
-  W2 := InverseTable[byte(T0[1] shr 16)];
-  W3 := InverseTable[byte(T0[0] shr 24)];
+  W0 := InverseTable[Byte(T0[3])];
+  W1 := InverseTable[Byte(T0[2] shr 8)];
+  W2 := InverseTable[Byte(T0[1] shr 16)];
+  W3 := InverseTable[Byte(T0[0] shr 24)];
   T1[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[7];
   // last round of transformations
-  W0 := LastInverseTable[byte(T1[0])];
-  W1 := LastInverseTable[byte(T1[3] shr 8)];
-  W2 := LastInverseTable[byte(T1[2] shr 16)];
-  W3 := LastInverseTable[byte(T1[1] shr 24)];
+  W0 := LastInverseTable[Byte(T1[0])];
+  W1 := LastInverseTable[Byte(T1[3] shr 8)];
+  W2 := LastInverseTable[Byte(T1[2] shr 16)];
+  W3 := LastInverseTable[Byte(T1[1] shr 24)];
   T0[0] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[0];
-  W0 := LastInverseTable[byte(T1[1])];
-  W1 := LastInverseTable[byte(T1[0] shr 8)];
-  W2 := LastInverseTable[byte(T1[3] shr 16)];
-  W3 := LastInverseTable[byte(T1[2] shr 24)];
+  W0 := LastInverseTable[Byte(T1[1])];
+  W1 := LastInverseTable[Byte(T1[0] shr 8)];
+  W2 := LastInverseTable[Byte(T1[3] shr 16)];
+  W3 := LastInverseTable[Byte(T1[2] shr 24)];
   T0[1] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[1];
-  W0 := LastInverseTable[byte(T1[2])];
-  W1 := LastInverseTable[byte(T1[1] shr 8)];
-  W2 := LastInverseTable[byte(T1[0] shr 16)];
-  W3 := LastInverseTable[byte(T1[3] shr 24)];
+  W0 := LastInverseTable[Byte(T1[2])];
+  W1 := LastInverseTable[Byte(T1[1] shr 8)];
+  W2 := LastInverseTable[Byte(T1[0] shr 16)];
+  W3 := LastInverseTable[Byte(T1[3] shr 24)];
   T0[2] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[2];
-  W0 := LastInverseTable[byte(T1[3])];
-  W1 := LastInverseTable[byte(T1[2] shr 8)];
-  W2 := LastInverseTable[byte(T1[1] shr 16)];
-  W3 := LastInverseTable[byte(T1[0] shr 24)];
+  W0 := LastInverseTable[Byte(T1[3])];
+  W1 := LastInverseTable[Byte(T1[2] shr 8)];
+  W2 := LastInverseTable[Byte(T1[1] shr 16)];
+  W3 := LastInverseTable[Byte(T1[0] shr 24)];
   T0[3] := (W0 xor ((W1 shl 8) or (W1 shr 24)) xor ((W2 shl 16) or (W2 shr 16))
       xor ((W3 shl 24) or (W3 shr 8))) xor Key[3];
   // finalizing
@@ -2448,31 +2559,31 @@ end;
 
 // Stream encryption routines (ECB mode)
 
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; Dest: TCore_Stream);
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey128;
 begin
   ExpandAESKeyForEncryption(Key, ExpandedKey);
-  EncryptAESStreamECB(Source, Count, ExpandedKey, Dest);
+  EncryptAESStreamECB(Source, Count, ExpandedKey, dest);
 end;
 
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; Dest: TCore_Stream);
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey192;
 begin
   ExpandAESKeyForEncryption(Key, ExpandedKey);
-  EncryptAESStreamECB(Source, Count, ExpandedKey, Dest);
+  EncryptAESStreamECB(Source, Count, ExpandedKey, dest);
 end;
 
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; Dest: TCore_Stream);
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey256;
 begin
   ExpandAESKeyForEncryption(Key, ExpandedKey);
-  EncryptAESStreamECB(Source, Count, ExpandedKey, Dest);
+  EncryptAESStreamECB(Source, Count, ExpandedKey, dest);
 end;
 
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; Dest: TCore_Stream);
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; dest: TCore_Stream);
 var
   TempIn, TempOut: TAESBuffer;
   Done: Cardinal;
@@ -2492,7 +2603,7 @@ begin
       if Done < SizeOf(TempIn) then
           RaiseInfo(SReadError);
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Dec(Count, SizeOf(TAESBuffer));
@@ -2504,13 +2615,13 @@ begin
           RaiseInfo(SReadError);
       FillPtr(@TempIn[Count], SizeOf(TempIn) - Count, 0);
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
     end;
 end;
 
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; Dest: TCore_Stream);
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; dest: TCore_Stream);
 var
   TempIn, TempOut: TAESBuffer;
   Done: Cardinal;
@@ -2530,7 +2641,7 @@ begin
       if Done < SizeOf(TempIn) then
           RaiseInfo(SReadError);
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Dec(Count, SizeOf(TAESBuffer));
@@ -2542,13 +2653,13 @@ begin
           RaiseInfo(SReadError);
       FillPtr(@TempIn[Count], SizeOf(TempIn) - Count, 0);
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
     end;
 end;
 
-procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; Dest: TCore_Stream);
+procedure EncryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; dest: TCore_Stream);
 var
   TempIn, TempOut: TAESBuffer;
   Done: Cardinal;
@@ -2568,7 +2679,7 @@ begin
       if Done < SizeOf(TempIn) then
           RaiseInfo(SReadError);
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Dec(Count, SizeOf(TAESBuffer));
@@ -2580,7 +2691,7 @@ begin
           RaiseInfo(SReadError);
       FillPtr(@TempIn[Count], SizeOf(TempIn) - Count, 0);
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
     end;
@@ -2588,15 +2699,15 @@ end;
 
 // Stream decryption routines (ECB mode)
 
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; Dest: TCore_Stream);
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey128;
 begin
   ExpandAESKeyForDecryption(Key, ExpandedKey);
-  DecryptAESStreamECB(Source, Count, ExpandedKey, Dest);
+  DecryptAESStreamECB(Source, Count, ExpandedKey, dest);
 end;
 
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; Dest: TCore_Stream);
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; dest: TCore_Stream);
 var
   TempIn, TempOut: TAESBuffer;
   Done: Cardinal;
@@ -2618,22 +2729,22 @@ begin
       if Done < SizeOf(TempIn) then
           RaiseInfo(SReadError);
       DecryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Dec(Count, SizeOf(TAESBuffer));
     end;
 end;
 
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; Dest: TCore_Stream);
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey192;
 begin
   ExpandAESKeyForDecryption(Key, ExpandedKey);
-  DecryptAESStreamECB(Source, Count, ExpandedKey, Dest);
+  DecryptAESStreamECB(Source, Count, ExpandedKey, dest);
 end;
 
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; Dest: TCore_Stream);
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; dest: TCore_Stream);
 var
   TempIn, TempOut: TAESBuffer;
   Done: Cardinal;
@@ -2655,22 +2766,22 @@ begin
       if Done < SizeOf(TempIn) then
           RaiseInfo(SReadError);
       DecryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Dec(Count, SizeOf(TAESBuffer));
     end;
 end;
 
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; Dest: TCore_Stream);
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey256;
 begin
   ExpandAESKeyForDecryption(Key, ExpandedKey);
-  DecryptAESStreamECB(Source, Count, ExpandedKey, Dest);
+  DecryptAESStreamECB(Source, Count, ExpandedKey, dest);
 end;
 
-procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; Dest: TCore_Stream);
+procedure DecryptAESStreamECB(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; dest: TCore_Stream);
 var
   TempIn, TempOut: TAESBuffer;
   Done: Cardinal;
@@ -2692,7 +2803,7 @@ begin
       if Done < SizeOf(TempIn) then
           RaiseInfo(SReadError);
       DecryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Dec(Count, SizeOf(TAESBuffer));
@@ -2701,15 +2812,15 @@ end;
 
 // Stream encryption routines (CBC mode)
 
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey128;
 begin
   ExpandAESKeyForEncryption(Key, ExpandedKey);
-  EncryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, Dest);
+  EncryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, dest);
 end;
 
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   TempIn, TempOut, Vector: TAESBuffer;
   Done: Cardinal;
@@ -2734,7 +2845,7 @@ begin
       PCardinal(@TempIn[8])^ := PCardinal(@TempIn[8])^ xor PCardinal(@Vector[8])^;
       PCardinal(@TempIn[12])^ := PCardinal(@TempIn[12])^ xor PCardinal(@Vector[12])^;
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Vector := TempOut;
@@ -2751,21 +2862,21 @@ begin
       PCardinal(@TempIn[8])^ := PCardinal(@TempIn[8])^ xor PCardinal(@Vector[8])^;
       PCardinal(@TempIn[12])^ := PCardinal(@TempIn[12])^ xor PCardinal(@Vector[12])^;
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
     end;
 end;
 
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey192;
 begin
   ExpandAESKeyForEncryption(Key, ExpandedKey);
-  EncryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, Dest);
+  EncryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, dest);
 end;
 
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   TempIn, TempOut, Vector: TAESBuffer;
   Done: Cardinal;
@@ -2790,7 +2901,7 @@ begin
       PCardinal(@TempIn[8])^ := PCardinal(@TempIn[8])^ xor PCardinal(@Vector[8])^;
       PCardinal(@TempIn[12])^ := PCardinal(@TempIn[12])^ xor PCardinal(@Vector[12])^;
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Vector := TempOut;
@@ -2807,21 +2918,21 @@ begin
       PCardinal(@TempIn[8])^ := PCardinal(@TempIn[8])^ xor PCardinal(@Vector[8])^;
       PCardinal(@TempIn[12])^ := PCardinal(@TempIn[12])^ xor PCardinal(@Vector[12])^;
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
     end;
 end;
 
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey256;
 begin
   ExpandAESKeyForEncryption(Key, ExpandedKey);
-  EncryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, Dest);
+  EncryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, dest);
 end;
 
-procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure EncryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   TempIn, TempOut, Vector: TAESBuffer;
   Done: Cardinal;
@@ -2846,7 +2957,7 @@ begin
       PCardinal(@TempIn[8])^ := PCardinal(@TempIn[8])^ xor PCardinal(@Vector[8])^;
       PCardinal(@TempIn[12])^ := PCardinal(@TempIn[12])^ xor PCardinal(@Vector[12])^;
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Vector := TempOut;
@@ -2863,7 +2974,7 @@ begin
       PCardinal(@TempIn[8])^ := PCardinal(@TempIn[8])^ xor PCardinal(@Vector[8])^;
       PCardinal(@TempIn[12])^ := PCardinal(@TempIn[12])^ xor PCardinal(@Vector[12])^;
       EncryptAES(TempIn, ExpandedKey, TempOut);
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
     end;
@@ -2871,15 +2982,15 @@ end;
 
 // Stream decryption routines (CBC mode)
 
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey128; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey128;
 begin
   ExpandAESKeyForDecryption(Key, ExpandedKey);
-  DecryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, Dest);
+  DecryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, dest);
 end;
 
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey128; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   TempIn, TempOut: TAESBuffer;
   Vector1, Vector2: TAESBuffer;
@@ -2908,7 +3019,7 @@ begin
       PCardinal(@TempOut[4])^ := PCardinal(@TempOut[4])^ xor PCardinal(@Vector1[4])^;
       PCardinal(@TempOut[8])^ := PCardinal(@TempOut[8])^ xor PCardinal(@Vector1[8])^;
       PCardinal(@TempOut[12])^ := PCardinal(@TempOut[12])^ xor PCardinal(@Vector1[12])^;
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Vector1 := Vector2;
@@ -2916,15 +3027,15 @@ begin
     end;
 end;
 
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey192; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey192;
 begin
   ExpandAESKeyForDecryption(Key, ExpandedKey);
-  DecryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, Dest);
+  DecryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, dest);
 end;
 
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey192; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   TempIn, TempOut: TAESBuffer;
   Vector1, Vector2: TAESBuffer;
@@ -2953,7 +3064,7 @@ begin
       PCardinal(@TempOut[4])^ := PCardinal(@TempOut[4])^ xor PCardinal(@Vector1[4])^;
       PCardinal(@TempOut[8])^ := PCardinal(@TempOut[8])^ xor PCardinal(@Vector1[8])^;
       PCardinal(@TempOut[12])^ := PCardinal(@TempOut[12])^ xor PCardinal(@Vector1[12])^;
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Vector1 := Vector2;
@@ -2961,15 +3072,15 @@ begin
     end;
 end;
 
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const Key: TAESKey256; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   ExpandedKey: TAESExpandedKey256;
 begin
   ExpandAESKeyForDecryption(Key, ExpandedKey);
-  DecryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, Dest);
+  DecryptAESStreamCBC(Source, Count, ExpandedKey, InitVector, dest);
 end;
 
-procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; const InitVector: TAESBuffer; Dest: TCore_Stream);
+procedure DecryptAESStreamCBC(Source: TCore_Stream; Count: Cardinal; const ExpandedKey: TAESExpandedKey256; const InitVector: TAESBuffer; dest: TCore_Stream);
 var
   TempIn, TempOut: TAESBuffer;
   Vector1, Vector2: TAESBuffer;
@@ -2998,7 +3109,7 @@ begin
       PCardinal(@TempOut[4])^ := PCardinal(@TempOut[4])^ xor PCardinal(@Vector1[4])^;
       PCardinal(@TempOut[8])^ := PCardinal(@TempOut[8])^ xor PCardinal(@Vector1[8])^;
       PCardinal(@TempOut[12])^ := PCardinal(@TempOut[12])^ xor PCardinal(@Vector1[12])^;
-      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      Done := dest.Write(TempOut, SizeOf(TempOut));
       if Done < SizeOf(TempOut) then
           RaiseInfo(SWriteError);
       Vector1 := Vector2;

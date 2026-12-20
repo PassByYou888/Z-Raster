@@ -12,9 +12,18 @@ uses
 {$IFDEF FPC}
   ZR.FPC.GenericList,
 {$ENDIF FPC}
-  TypInfo, Variants,
+  TypInfo, Variants, SysUtils,
   ZR.PascalStrings, ZR.UPascalStrings, ZR.Core, ZR.UnicodeMixedLib, ZR.ListEngine, ZR.Status, ZR.Parsing, ZR.DFE, ZR.MemoryStream,
-  ZR.Expression, ZR.OpCode, ZR.Geometry2D, ZR.Geometry3D, ZR.MemoryRaster, ZR.DrawEngine;
+  ZR.Expression, ZR.OpCode, ZR.Geometry2D, ZR.Geometry3D, ZR.MemoryRaster, ZR.DrawEngine,
+  { CV toolset bridge. The expression layer used to stop at the morphology
+    operators of Z.MemoryRaster; the CV() family below exposes the OpenCV style
+    operators of Z.MemoryRaster.CVTOOL.* to scripts. Only the units actually
+    wrapped are listed, so the link set stays explicit and reviewable. }
+  ZR.MemoryRaster.CVTOOL.Base, ZR.MemoryRaster.CVTOOL.Blur, ZR.MemoryRaster.CVTOOL.Gaussian,
+  ZR.MemoryRaster.CVTOOL.Threshold, ZR.MemoryRaster.CVTOOL.Deriv, ZR.MemoryRaster.CVTOOL.Canny,
+  ZR.MemoryRaster.CVTOOL.Resize, ZR.MemoryRaster.CVTOOL.Pyr, ZR.MemoryRaster.CVTOOL.Histogram,
+  ZR.MemoryRaster.CVTOOL.Clahe, ZR.MemoryRaster.CVTOOL.DistanceTransform, ZR.MemoryRaster.CVTOOL.Color,
+  ZR.MemoryRaster.CVTOOL.Morph, ZR.MemoryRaster.CVTOOL.ConnectedComponents, ZR.MemoryRaster.CVTOOL.Stats;
 
 type
   TMorphExpStep = class;
@@ -128,6 +137,43 @@ type
     // output
     function MorphExp_SetOutput(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
     function MorphExp_ViewHistogram(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+
+    // modern segmentation: convolution pre-pass and pool merging
+    function MorphExp_SegEx(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_SegMerge(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+
+    // morphomatics to morphomatics arithmetic (Morph.Add_/Sub_/Mul_/Div_)
+    function MorphExp_MorphCombine(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+
+    // generic filter dispatcher (TMorphFilter)
+    function MorphExp_MorphFilter(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+
+    { CV toolset handlers. Grouped by the payload they produce:
+      raster in -> raster out (filters, edges, geometry, colour),
+      raster in -> binaryzation out (threshold, canny, in-range),
+      raster in -> segmentation out (connected components),
+      raster in -> no payload change (statistics). }
+    function MorphExp_CVBox(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVMedian(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVGaussian(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVSobel(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVLaplacian(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVCanny(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVThreshold(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVOtsu(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVTriangle(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVAdaptive(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVEqualize(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVClahe(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVResize(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVPyrDown(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVPyrUp(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVDistance(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVHSV(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVInRange(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVMorph(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVComponents(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+    function MorphExp_CVStats(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
   end;
 
   TMorphExpRunTime = class(TOpCustomRunTime)
@@ -140,12 +186,22 @@ type
   end;
 
   TMorphData = class(TCore_Object_Intermediate)
-  public
-    Raster: TMZR;
-    Segmentation: TMorphologySegmentation;
-    Binaryzation: TMorphologyBinaryzation;
-    Morphomatics: TMorphomatics;
+  private
+    FZR: TMZR;
+    FSegmentation: TMorphologySegmentation;
+    FBinaryzation: TMorphologyBinaryzation;
+    FMorphomatics: TMorphomatics;
 
+    { Payload channels are exposed as properties with a releasing setter.
+      A step usually begins with "Inherited", which deep-copies the previous
+      stage into OutData; the following operation then replaces one channel.
+      A plain field write would orphan the copied payload, so every write goes
+      through these setters and the previous instance is freed first. }
+    procedure SetZR(const Value: TMZR);
+    procedure SetSegmentation(const Value: TMorphologySegmentation);
+    procedure SetBinaryzation(const Value: TMorphologyBinaryzation);
+    procedure SetMorphomatics(const Value: TMorphomatics);
+  public
     DebugViewer: TMZR; // debug used
 
     constructor Create; virtual;
@@ -154,6 +210,11 @@ type
     function FoundData: Integer;
     function Assign(sour: TMorphData): Integer;
     procedure BuildDebugViewer;
+
+    property Raster: TMZR read FZR write SetZR;
+    property Segmentation: TMorphologySegmentation read FSegmentation write SetSegmentation;
+    property Binaryzation: TMorphologyBinaryzation read FBinaryzation write SetBinaryzation;
+    property Morphomatics: TMorphomatics read FMorphomatics write SetMorphomatics;
   end;
 
   TMorphExpStep = class(TCore_Object_Intermediate)
@@ -187,7 +248,12 @@ type
   private
     FSteps: TMorphExpSteps;
     FInData, FOutData: TMorphData;
+    { FOutData is owned by the step that called SetOutput, never by this class.
+      FOutStep keeps the owner identity so a stale link can be detected after
+      the step list was cleared, without dereferencing freed memory. }
+    FOutStep: TMorphExpStep;
     FShowLog: Boolean;
+    FLastError: SystemString;
   public
     // custom const define for expression
     VL_Const: THashVariantList;
@@ -216,8 +282,13 @@ type
 
     // output data
     property OutData: TMorphData read FOutData;
+    property OutStep: TMorphExpStep read FOutStep;
+    { Marks "step" as the producer of the final output. Called by SetOutput. }
+    procedure SetOutputStep(Step: TMorphExpStep);
     function CheckOutData: Boolean;
     property ShowLog: Boolean read FShowLog write FShowLog;
+    { Text of the last failure (expression error or raised exception). }
+    property LastError: SystemString read FLastError;
 
     class procedure Test();
   end;
@@ -461,6 +532,67 @@ begin
   Exp.Reg_RT_OpM('IsOut', 'IsOut(): set output data from this step. ', MorphExp_SetOutput)^.Category := 'Morphology';
   Exp.Reg_RT_OpM('SetOutput', 'SetOutput(): set output data from this step. ', MorphExp_SetOutput)^.Category := 'Morphology';
   Exp.Reg_RT_OpM('Output', 'Output(): set output data from this step. ', MorphExp_SetOutput)^.Category := 'Morphology';
+
+  { Modern library surface. These entries expose capabilities that were added to
+    Z.MemoryRaster after this unit was written; the older entries above remain
+    untouched so existing scripts keep working. }
+
+  { Advanced segmentation uses the convolution overload of
+    TMorphologySegmentation.BuildSegmentation: a convolution pass on the class
+    map removes speckle before pools are linked, which the plain Seg() path
+    cannot do. OpMask is a bit set of TBinaryzationOperation:
+      bit0 dilatation, bit1 erosion, bit2 opening, bit3 closing,
+      bit4 opening+closing, bit5 closing+opening. }
+  Exp.Reg_RT_OpM('SegEx', 'SegEx(GradientLevel, ConvW, ConvH, MaxClassify, MinGranularity, OpMask): segmentation with convolution pre-pass', MorphExp_SegEx)^.Category := 'Morphology';
+  Exp.Reg_RT_OpM('SegConvolution', 'SegConvolution(GradientLevel, ConvW, ConvH, MaxClassify, MinGranularity, OpMask): see SegEx', MorphExp_SegEx)^.Category := 'Morphology';
+  Exp.Reg_RT_OpM('SegMerge', 'SegMerge(): merge overlapping segmentation pools', MorphExp_SegMerge)^.Category := 'Morphology';
+  Exp.Reg_RT_OpM('MergeSeg', 'MergeSeg(): merge overlapping segmentation pools', MorphExp_SegMerge)^.Category := 'Morphology';
+
+  { Morphomatics to morphomatics arithmetic. The scalar variants (Transform_Add
+    and friends) stay available; these use TMorphomatics.ADD_/SUB_/MUL_/DIV_
+    which operate on a second raster-sized field. }
+  Exp.Reg_RT_OpM('MorphAdd', 'MorphAdd(step): this Morphomatics + Morphomatics of step', MorphExp_MorphCombine)^.Category := 'Morphology';
+  Exp.Reg_RT_OpM('MorphSub', 'MorphSub(step): this Morphomatics - Morphomatics of step', MorphExp_MorphCombine)^.Category := 'Morphology';
+  Exp.Reg_RT_OpM('MorphMul', 'MorphMul(step): this Morphomatics * Morphomatics of step', MorphExp_MorphCombine)^.Category := 'Morphology';
+  Exp.Reg_RT_OpM('MorphDiv', 'MorphDiv(step): this Morphomatics / Morphomatics of step', MorphExp_MorphCombine)^.Category := 'Morphology';
+
+  { Generic filter dispatcher driven by the TMorphFilter enum. }
+  Exp.Reg_RT_OpM('Filter', 'Filter(TMorphFilter): quick 5x5 filter, e.g. Filter(mfMedian)', MorphExp_MorphFilter)^.Category := 'Morphology';
+  Exp.Reg_RT_OpM('ProcessFilter', 'ProcessFilter(TMorphFilter): see Filter', MorphExp_MorphFilter)^.Category := 'Morphology';
+
+  { CV toolset, category 'CV'. Names are prefixed with CV because the plain
+    morphology names (Sobel, Median, Laplace) are already taken by the
+    Morphomatics operators above and the two are not interchangeable:
+    Morphomatics works on the morphology class map, CV works on pixels. }
+  Exp.Reg_RT_OpM('CVBox', 'CVBox(kw, kh): box filter, kh defaults to kw', MorphExp_CVBox)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVMedian', 'CVMedian(k): median blur, k odd >= 3', MorphExp_CVMedian)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVGaussian', 'CVGaussian(k, sigma): separable gaussian blur', MorphExp_CVGaussian)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVSobel', 'CVSobel(dx, dy, k): sobel derivative, k = 1,3,5,7', MorphExp_CVSobel)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVLaplacian', 'CVLaplacian(k): absolute laplacian, k = 1 or 3', MorphExp_CVLaplacian)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVLaplace', 'CVLaplace(k): see CVLaplacian', MorphExp_CVLaplacian)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVCanny', 'CVCanny(low, high, aperture): canny edges as Binaryzation', MorphExp_CVCanny)^.Category := 'CV';
+  Exp.Reg_RT_OpM('Canny', 'Canny(low, high, aperture): see CVCanny', MorphExp_CVCanny)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVThreshold', 'CVThreshold(t): fixed binary threshold as Binaryzation', MorphExp_CVThreshold)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVBin', 'CVBin(t): see CVThreshold', MorphExp_CVThreshold)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVOtsu', 'CVOtsu(): otsu binary threshold, level published as cv_otsu', MorphExp_CVOtsu)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVTriangle', 'CVTriangle(): triangle binary threshold, level published as cv_triangle', MorphExp_CVTriangle)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVAdaptive', 'CVAdaptive(block, delta, method): adaptive threshold, method = mean|gaussian', MorphExp_CVAdaptive)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVEqualize', 'CVEqualize(): histogram equalization', MorphExp_CVEqualize)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVHistEq', 'CVHistEq(): see CVEqualize', MorphExp_CVEqualize)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVClahe', 'CVClahe(clip, tiles): contrast limited adaptive equalization', MorphExp_CVClahe)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVResize', 'CVResize(w, h, method): method = nearest|linear|area|cubic', MorphExp_CVResize)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVPyrDown', 'CVPyrDown(): half size pyramid step', MorphExp_CVPyrDown)^.Category := 'CV';
+  Exp.Reg_RT_OpM('PyrDown', 'PyrDown(): see CVPyrDown', MorphExp_CVPyrDown)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVPyrUp', 'CVPyrUp(): double size pyramid step', MorphExp_CVPyrUp)^.Category := 'CV';
+  Exp.Reg_RT_OpM('PyrUp', 'PyrUp(): see CVPyrUp', MorphExp_CVPyrUp)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVDistance', 'CVDistance(type): distance transform normalized to 0..255, type = l1|l2|c', MorphExp_CVDistance)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVDist', 'CVDist(type): see CVDistance', MorphExp_CVDistance)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVHSV', 'CVHSV(): convert rgb raster to hsv raster', MorphExp_CVHSV)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVInRange', 'CVInRange(r0,g0,b0, r1,g1,b1): colour range mask as Binaryzation', MorphExp_CVInRange)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVMorph', 'CVMorph(op, shape, w, h, iter): morphologyEx with rect|cross|ellipse element', MorphExp_CVMorph)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVComponents', 'CVComponents(minArea, conn8, threshold): connected components as Segmentation', MorphExp_CVComponents)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVConn', 'CVConn(minArea, conn8, threshold): see CVComponents', MorphExp_CVComponents)^.Category := 'CV';
+  Exp.Reg_RT_OpM('CVStats', 'CVStats(): mean/stddev/min/max published as cv_* constants, payload unchanged', MorphExp_CVStats)^.Category := 'CV';
 end;
 
 function TExp_API.FindStep(meRT: TMorphExpRunTime; token: U_String): TMorphExpStep;
@@ -506,7 +638,8 @@ begin
   if length(Param) = 1 then
     begin
       token := umlVarToStr(Param[0], False);
-      while index > 0 do
+      // index 0 is a valid match: a pipeline may label its first step.
+      while index >= 0 do
         begin
           if token.Same(meRT.MorphExp.FSteps[index].token) then
               break
@@ -772,6 +905,8 @@ var
   drawToZRToken: U_String;
   step_: TMorphExpStep;
   i: Integer;
+  out_: TMorphData;
+  viewer_: TMZR;
 begin
   meRT := OpRunTime as TMorphExpRunTime;
   if (meRT.Step.InData = nil) or (meRT.Step.InData.FoundData = 0) then
@@ -780,77 +915,77 @@ begin
       exit;
     end;
 
-  if (meRT.Step.InData.Raster <> nil) then
+  MorphPix_ := mpGrayscale;
+  drawToZRToken := '';
+  { A string argument is a canvas label, a non string argument is the pixel
+    channel: Draw('base') draws onto the canvas of step "base", while
+    Draw(mpYIQ_Y) draws onto a fresh canvas. The old code always parsed the
+    first argument as a label, so a channel-only call was impossible. }
+  if length(Param) >= 1 then
     begin
-      MorphPix_ := mpGrayscale;
-      drawToZRToken := '';
-      case length(Param) of
-        1: drawToZRToken := umlVarToStr(Param[0], False);
-        2:
-          begin
-            drawToZRToken := umlVarToStr(Param[0], False);
-            MorphPix_ := Param[1];
-          end;
-      end;
-      step_ := FindStep(meRT, drawToZRToken);
-      if step_ <> nil then
-          meRT.Step.OutData.Assign(step_.OutData)
+      if VarIsStr(Param[0]) then
+          drawToZRToken := umlVarToStr(Param[0], False)
       else
-        begin
-          meRT.Step.OutData.Raster := NewZR();
-          meRT.Step.OutData.Raster.SetSize(meRT.Step.InData.Raster.Width, meRT.Step.InData.Raster.Height, RColor(0, 0, 0, 0));
-        end;
-
-      meRT.Step.OutData.Raster.Draw(meRT.Step.InData.Raster);
-      Result := OP_RT_Data^.Name + '[ok]';
-    end
-  else if (meRT.Step.InData.Morphomatics <> nil) then
-    begin
-      MorphPix_ := mpGrayscale;
-      drawToZRToken := '';
-      case length(Param) of
-        1: drawToZRToken := umlVarToStr(Param[0], False);
-        2:
-          begin
-            drawToZRToken := umlVarToStr(Param[0], False);
-            MorphPix_ := Param[1];
-          end;
-      end;
-      step_ := FindStep(meRT, drawToZRToken);
-      if step_ <> nil then
-          meRT.Step.OutData.Assign(step_.OutData)
-      else
-          meRT.Step.OutData.Raster := NewZR();
-
-      meRT.Step.OutData.Raster.DrawMorphomatics(MorphPix_, meRT.Step.InData.Morphomatics);
-      for i := 2 to length(Param) - 1 do
-          meRT.Step.OutData.Raster.DrawMorphomatics(Param[i], meRT.Step.InData.Morphomatics);
-
-      Result := OP_RT_Data^.Name + '[ok]';
-    end
-  else if (meRT.Step.InData.Binaryzation <> nil) then
-    begin
-      MorphPix_ := mpGrayscale;
-      drawToZRToken := '';
-      case length(Param) of
-        1: drawToZRToken := umlVarToStr(Param[0], False);
-        2:
-          begin
-            drawToZRToken := umlVarToStr(Param[0], False);
-            MorphPix_ := Param[1];
-          end;
-      end;
-      step_ := FindStep(meRT, drawToZRToken);
-      if step_ <> nil then
-          meRT.Step.OutData.Assign(step_.OutData)
-      else
-          meRT.Step.OutData.Raster := NewZR();
-
-      meRT.Step.OutData.Raster.DrawBinaryzation(MorphPix_, meRT.Step.InData.Binaryzation);
-      for i := 2 to length(Param) - 1 do
-          meRT.Step.OutData.Raster.DrawBinaryzation(Param[i], meRT.Step.InData.Binaryzation);
-      Result := OP_RT_Data^.Name + '[ok]';
+          MorphPix_ := Param[0];
     end;
+  if length(Param) >= 2 then
+      MorphPix_ := Param[1];
+
+  out_ := meRT.Step.OutData;
+
+  { Draw onto the canvas of a previous step when a label was given, otherwise
+    onto a fresh canvas matching the input size. A named step without a raster
+    payload is reported instead of dereferenced (the old code crashed here). }
+  if drawToZRToken.L > 0 then
+    begin
+      step_ := FindStep(meRT, drawToZRToken);
+      if (step_ = nil) or (step_.OutData.Raster = nil) then
+        begin
+          Result := OP_RT_Data^.Name + PFormat('[error: "%s" must be raster input]', [drawToZRToken.Text]);
+          exit;
+        end;
+      out_.Assign(step_.OutData);
+    end
+  else
+    begin
+      out_.Clear;
+      out_.Raster := NewZR();
+      if meRT.Step.InData.Raster <> nil then
+          out_.Raster.SetSize(meRT.Step.InData.Raster.Width, meRT.Step.InData.Raster.Height, RColor(0, 0, 0, 0));
+    end;
+
+  if meRT.Step.InData.Raster <> nil then
+      out_.Raster.Draw(meRT.Step.InData.Raster)
+  else if meRT.Step.InData.Morphomatics <> nil then
+    begin
+      out_.Raster.DrawMorphomatics(MorphPix_, meRT.Step.InData.Morphomatics);
+      for i := 2 to length(Param) - 1 do
+          out_.Raster.DrawMorphomatics(Param[i], meRT.Step.InData.Morphomatics);
+    end
+  else if meRT.Step.InData.Binaryzation <> nil then
+    begin
+      out_.Raster.DrawBinaryzation(MorphPix_, meRT.Step.InData.Binaryzation);
+      for i := 2 to length(Param) - 1 do
+          out_.Raster.DrawBinaryzation(Param[i], meRT.Step.InData.Binaryzation);
+    end
+  else if meRT.Step.InData.Segmentation <> nil then
+    begin
+      { Segmentation has no per channel draw path; blend its viewer raster so a
+        pre-selected canvas keeps its previous content. }
+      viewer_ := meRT.Step.InData.Segmentation.BuildViewer();
+      try
+        out_.Raster.Draw(viewer_);
+      finally
+        DisposeObject(viewer_);
+      end;
+    end
+  else
+    begin
+      Result := OP_RT_Data^.Name + '[error: unsupported input type]';
+      exit;
+    end;
+
+  Result := OP_RT_Data^.Name + '[ok]';
 end;
 
 function TExp_API.MorphExp_LFBlendZR(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
@@ -864,6 +999,13 @@ begin
   meRT := OpRunTime as TMorphExpRunTime;
   w := 0;
   h := 0;
+
+  { An empty parameter list used to build a 0x0 canvas; report it instead. }
+  if length(Param) = 0 then
+    begin
+      Result := OP_RT_Data^.Name + '[error: at least one raster label is required]';
+      exit;
+    end;
 
   // check
   for i := Low(Param) to High(Param) do
@@ -1007,7 +1149,9 @@ begin
   case Round(Ang) of
     90: meRT.Step.OutData.Raster.Rotate90();
     -90, 270: meRT.Step.OutData.Raster.Rotate270();
-    180: meRT.Step.OutData.Raster.Rotate270();
+    // 180 degrees used to call Rotate270, which mirrored the image twice instead
+    // of once and produced a 90 degree result.
+    180, -180: meRT.Step.OutData.Raster.Rotate180();
     else meRT.Step.OutData.Raster.Rotate(Ang, 0, RColor(0, 0, 0, 0));
   end;
   Result := OP_RT_Data^.Name + '[ok]';
@@ -3140,14 +3284,15 @@ begin
       exit;
     end;
 
-  meRT.MorphExp.FOutData := meRT.Step.OutData;
+  meRT.MorphExp.SetOutputStep(meRT.Step);
   Result := OP_RT_Data^.Name + '[ok]';
 end;
 
 function TExp_API.MorphExp_ViewHistogram(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
 var
   meRT: TMorphExpRunTime;
-  Thresold: TMorphomaticsValue;
+  H: Integer;
+  Morph: TMorphMath;
 begin
   meRT := OpRunTime as TMorphExpRunTime;
   if (meRT.Step.InData = nil) or (meRT.Step.InData.FoundData = 0) then
@@ -3156,13 +3301,212 @@ begin
       exit;
     end;
 
-  if meRT.Step.InData.Morphomatics = nil then
+  H := 100;
+  if length(Param) >= 1 then
+      H := Param[0];
+
+  { Histogram is defined on Morphomatics. A raster input is converted through the
+    grayscale channel first, which removes the old restriction to Morphomatics
+    only and matches the behaviour of Binarization and Seg. }
+  if meRT.Step.InData.Morphomatics <> nil then
+      meRT.Step.OutData.Raster := meRT.Step.InData.Morphomatics.BuildHistogram(H, RColorF(1, 1, 1))
+  else if meRT.Step.InData.Raster <> nil then
+    begin
+      Morph := meRT.Step.InData.Raster.BuildMorphomatics(TMorphPixel.mpGrayscale);
+      try
+        meRT.Step.OutData.Raster := Morph.BuildHistogram(H, RColorF(1, 1, 1));
+      finally
+        DisposeObject(Morph);
+      end;
+    end
+  else
+    begin
+      Result := OP_RT_Data^.Name + '[error: must be raster or Morphomatics input]';
+      exit;
+    end;
+
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_SegEx(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+const
+  { Bit order of the OpMask parameter. }
+  COpMaskTable: array [0 .. 5] of TBinaryzationOperation = (
+    boDilatation, boErosion, boOpening, boClosing, boOpeningAndClosing, boClosingAndOpening);
+var
+  meRT: TMorphExpRunTime;
+  ops: array of TBinaryzationOperation;
+  gradientLevel, convW, convH, maxClassify, minGranularity, mask, i: Integer;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  if (meRT.Step.InData = nil) or (meRT.Step.InData.FoundData = 0) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: data is nil]';
+      exit;
+    end;
+
+  { The convolution pre-pass only exists for the raster overload; Morphomatics
+    and Binaryzation keep their plain build path through Seg(). }
+  if meRT.Step.InData.Raster = nil then
+    begin
+      Result := OP_RT_Data^.Name + '[error: must be raster input, use Seg() for other payloads]';
+      exit;
+    end;
+
+  gradientLevel := 3;
+  convW := 3;
+  convH := 3;
+  maxClassify := $FF;
+  minGranularity := 100;
+  mask := 1; { dilatation }
+
+  if length(Param) >= 1 then
+      gradientLevel := Param[0];
+  if length(Param) >= 2 then
+      convW := Param[1];
+  if length(Param) >= 3 then
+      convH := Param[2];
+  if length(Param) >= 4 then
+      maxClassify := Param[3];
+  if length(Param) >= 5 then
+      minGranularity := Param[4];
+  if length(Param) >= 6 then
+      mask := Param[5];
+
+  { Guard against values that would make the class map explode or divide by zero
+    inside the convolution pass. }
+  if gradientLevel < 0 then
+      gradientLevel := 0;
+  if gradientLevel > $FF then
+      gradientLevel := $FF;
+  if convW < 1 then
+      convW := 1;
+  if convH < 1 then
+      convH := 1;
+  if maxClassify < 1 then
+      maxClassify := 1;
+  if minGranularity < 0 then
+      minGranularity := 0;
+
+  SegGradientLevel := Byte(gradientLevel);
+
+  SetLength(ops, 0);
+  for i := Low(COpMaskTable) to High(COpMaskTable) do
+    if (mask and (1 shl i)) <> 0 then
+      begin
+        SetLength(ops, length(ops) + 1);
+        ops[length(ops) - 1] := COpMaskTable[i];
+      end;
+
+  meRT.Step.OutData.Segmentation := TMorphologySegmentation.Create;
+  meRT.Step.OutData.Segmentation.OnGetPixelSegClassify := DoGetPixelSegClassify;
+  meRT.Step.OutData.Segmentation.BuildSegmentation(meRT.Step.InData.Raster,
+    ops, convW, convH, maxClassify, minGranularity);
+  { Same pool level noise control as the plain Seg() path, so the only
+    difference between the two APIs is the convolution pre-pass. }
+  meRT.Step.OutData.Segmentation.RemoveNoise(minGranularity);
+
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_SegMerge(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  if (meRT.Step.InData = nil) or (meRT.Step.InData.Segmentation = nil) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: must be Segmentation input]';
+      exit;
+    end;
+
+  { Merge works in place, so it runs on a copy: a pipeline normally reuses the
+    same Segmentation through several steps and must not lose the original. }
+  meRT.Step.OutData.Assign(meRT.Step.InData);
+  meRT.Step.OutData.Segmentation.MergeOverlapSegmentation();
+
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_MorphCombine(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  step_: TMorphExpStep;
+  token: U_String;
+  x, y: Integer;
+  src, dst: TMorphomatics;
+  a, b: TMorphomaticsValue;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  if (meRT.Step.InData = nil) or (meRT.Step.InData.Morphomatics = nil) then
     begin
       Result := OP_RT_Data^.Name + '[error: must be Morphomatics input]';
       exit;
     end;
 
-  meRT.Step.OutData.Raster := meRT.Step.InData.Morphomatics.BuildHistogram(100, RColorF(1, 1, 1));
+  if length(Param) <> 1 then
+    begin
+      Result := OP_RT_Data^.Name + '[error: expects one step label]';
+      exit;
+    end;
+
+  token := umlVarToStr(Param[0], False);
+  step_ := FindStep(meRT, token);
+  if (step_ = nil) or (step_.OutData.Morphomatics = nil) then
+    begin
+      Result := OP_RT_Data^.Name + PFormat('[error: "%s" must be Morphomatics input]', [token.Text]);
+      exit;
+    end;
+
+  meRT.Step.OutData.Assign(meRT.Step.InData);
+  dst := meRT.Step.OutData.Morphomatics;
+  src := step_.OutData.Morphomatics;
+
+  if SameText(OP_RT_Data^.Name, 'MorphSub') then
+      dst.SUB_(src)
+  else if SameText(OP_RT_Data^.Name, 'MorphMul') then
+      dst.MUL_(src)
+  else if SameText(OP_RT_Data^.Name, 'MorphDiv') then
+    begin
+      { TMorphomatics.DIV_ divides by the raw pixel and returns Inf/NaN for a
+        zero divisor, which then propagates through every later filter. Divide
+        here with a zero guard so a pipeline stays numerically clean. }
+      for y := 0 to umlMin(dst.Height, src.Height) - 1 do
+        for x := 0 to umlMin(dst.Width, src.Width) - 1 do
+          begin
+            a := dst[x, y];
+            b := src[x, y];
+            if b = 0 then
+                dst[x, y] := 0
+            else
+                dst[x, y] := a / b;
+          end;
+    end
+  else
+      dst.ADD_(src);
+
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_MorphFilter(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  filter: TMorphFilter;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  if (meRT.Step.InData = nil) or (meRT.Step.InData.Morphomatics = nil) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: must be Morphomatics input]';
+      exit;
+    end;
+
+  filter := mfAverage;
+  if length(Param) >= 1 then
+      filter := Param[0];
+
+  meRT.Step.OutData.Assign(meRT.Step.InData);
+  meRT.Step.OutData.Morphomatics.ProcessFilter(filter);
+
   Result := OP_RT_Data^.Name + '[ok]';
 end;
 
@@ -3214,25 +3558,57 @@ begin
   inherited Destroy;
 end;
 
+procedure TMorphData.SetZR(const Value: TMZR);
+begin
+  if FZR = Value then
+      exit;
+  DisposeObjectAndNil(FZR);
+  FZR := Value;
+end;
+
+procedure TMorphData.SetSegmentation(const Value: TMorphologySegmentation);
+begin
+  if FSegmentation = Value then
+      exit;
+  DisposeObjectAndNil(FSegmentation);
+  FSegmentation := Value;
+end;
+
+procedure TMorphData.SetBinaryzation(const Value: TMorphologyBinaryzation);
+begin
+  if FBinaryzation = Value then
+      exit;
+  DisposeObjectAndNil(FBinaryzation);
+  FBinaryzation := Value;
+end;
+
+procedure TMorphData.SetMorphomatics(const Value: TMorphomatics);
+begin
+  if FMorphomatics = Value then
+      exit;
+  DisposeObjectAndNil(FMorphomatics);
+  FMorphomatics := Value;
+end;
+
 procedure TMorphData.Clear;
 begin
   try
-      DisposeObjectAndNil(Raster);
+      DisposeObjectAndNil(FZR);
   except
   end;
 
   try
-      DisposeObjectAndNil(Segmentation);
+      DisposeObjectAndNil(FSegmentation);
   except
   end;
 
   try
-      DisposeObjectAndNil(Binaryzation);
+      DisposeObjectAndNil(FBinaryzation);
   except
   end;
 
   try
-      DisposeObjectAndNil(Morphomatics);
+      DisposeObjectAndNil(FMorphomatics);
   except
   end;
 
@@ -3246,13 +3622,13 @@ function TMorphData.FoundData: Integer;
 begin
   Result := 0;
 
-  if Raster <> nil then
+  if FZR <> nil then
       inc(Result);
-  if Segmentation <> nil then
+  if FSegmentation <> nil then
       inc(Result);
-  if Binaryzation <> nil then
+  if FBinaryzation <> nil then
       inc(Result);
-  if Morphomatics <> nil then
+  if FMorphomatics <> nil then
       inc(Result);
 end;
 
@@ -3431,21 +3807,33 @@ end;
 
 constructor TMorphExp.Create;
 var
+  i: Integer;
   MorphPix_: TMorphologyPixel;
+  Filter_: TMorphFilter;
 begin
   inherited Create;
   FSteps := TMorphExpSteps.Create;
   FInData := TMorphData.Create;
   FOutData := nil;
+  FOutStep := nil;
+  FLastError := '';
   FShowLog := True;
   VL_Const := THashVariantList.CustomCreate($FF);
 
-  for MorphPix_ in [mpGrayscale,
-    mpYIQ_Y, mpYIQ_I, mpYIQ_Q,
-    mpHSI_H, mpHSI_S, mpHSI_I,
-    mpCMYK_C, mpCMYK_M, mpCMYK_Y, mpCMYK_K,
-    mpR, mpG, mpB, mpA] do
-      VL_Const[GetEnumName(TypeInfo(TMorphologyPixel), Integer(MorphPix_))] := MorphPix_;
+  { Publish every enum member as an expression constant. Building the table from
+    type information keeps scripts in sync with the library: members such as
+    mpApproximateBlack, mpCyan or mfTruncatedAVG were unreachable while the
+    table was a hand written subset of the enum. }
+  for i := Ord(Low(TMorphologyPixel)) to Ord(High(TMorphologyPixel)) do
+    begin
+      MorphPix_ := TMorphologyPixel(i);
+      VL_Const[GetEnumName(TypeInfo(TMorphologyPixel), i)] := MorphPix_;
+    end;
+  for i := Ord(Low(TMorphFilter)) to Ord(High(TMorphFilter)) do
+    begin
+      Filter_ := TMorphFilter(i);
+      VL_Const[GetEnumName(TypeInfo(TMorphFilter), i)] := Filter_;
+    end;
 end;
 
 destructor TMorphExp.Destroy;
@@ -3460,6 +3848,11 @@ procedure TMorphExp.Reset;
 begin
   FInData.Clear;
   FSteps.Clear;
+  // The output link points into the step list, so it must be dropped together
+  // with the steps, otherwise OutData would reference a destroyed object.
+  FOutStep := nil;
+  FOutData := nil;
+  FLastError := '';
 end;
 
 procedure TMorphExp.InputZR(fileName: SystemString);
@@ -3519,9 +3912,26 @@ var
   n, expr: U_String;
   err: Boolean;
   spec: TPascalStringList;
+
+  { Records a failure without hiding it: the text is kept on the instance so a
+    headless caller can report why a pipeline stopped. }
+  procedure Fail(const Text_: SystemString);
+  begin
+    err := True;
+    FLastError := Text_;
+    if FShowLog then
+        DoStatus('morph expression failure: ' + Text_);
+  end;
+
 begin
   for i := 0 to FSteps.Count - 1 do
       FSteps[i].ResetData();
+
+  // Output selection belongs to the previous run.
+  FOutStep := nil;
+  FOutData := nil;
+  FLastError := '';
+
   rt := TMorphExpRunTime.Create;
   err := False;
   spec := TPascalStringList.Create;
@@ -3535,16 +3945,25 @@ begin
       if n.TrimChar(#32#9).L = 0 then
           n := 'in,Copy';
 
+      r := Null;
       try
           r := EvaluateExpressionValue(False, spec, False, s.ExpStyle, n, rt, VL_Const);
       except
+          { Do not swallow interpreter faults. Previously the exception was
+            dropped and the step silently produced nothing. }
+          on E: Exception do
+            begin
+              s.ExpResult := 'exception: ' + E.Message;
+              Fail(s.ExpStr + ' -> ' + E.Message);
+            end;
       end;
+
+      if err then
+          break;
 
       if VarIsNull(r) then
         begin
-          err := True;
-          if FShowLog then
-              DoStatus('fatal error: ' + s.ExpStr);
+          Fail('expression returned no value: ' + s.ExpStr);
           break;
         end
       else
@@ -3563,7 +3982,10 @@ begin
         end;
       err := n.GetPos('error') > 0;
       if err then
+        begin
+          FLastError := s.ExpResult;
           break;
+        end;
     end;
   DisposeObject(rt);
   DisposeObject(spec);
@@ -3585,9 +4007,1047 @@ begin
   Result := Run();
 end;
 
+procedure TMorphExp.SetOutputStep(Step: TMorphExpStep);
+begin
+  if Step = nil then
+    begin
+      FOutStep := nil;
+      FOutData := nil;
+      exit;
+    end;
+  // FOutData stays a borrowed reference: TMorphExp never frees step payloads.
+  FOutStep := Step;
+  FOutData := Step.OutData;
+end;
+
 function TMorphExp.CheckOutData: Boolean;
 begin
+  { A step list may be cleared through Steps.Clear while OutData was pointing at
+    one of its members. Pointer comparison with IndexOf stays valid even when the
+    object is already gone, and the stale link is dropped without dereferencing. }
+  if (FOutStep <> nil) and (FSteps.IndexOf(FOutStep) < 0) then
+    begin
+      FOutStep := nil;
+      FOutData := nil;
+    end;
+
   Result := (FInData.FoundData > 0) and (FOutData <> nil) and (FOutData.FoundData > 0);
+end;
+
+{ ==== CV toolset bridge ================================================== }
+{ Contract shared by every CV() handler:
+    - the working payload is the current step's OutData once it holds something,
+      otherwise the step input. A single script line may call several operators
+      ("Inherited,CVThreshold(200),CVComponents(50)"), and each call must see the
+      channel the previous call in the same line just produced. Reading InData
+      only would make such chains silently operate on the pre-line image;
+    - CVTOOL works on pixels, so a payload without a raster channel is reported
+      instead of being converted silently. The binary channel is used directly
+      where one exists (CVComponents), because re-deriving it would discard the
+      decision the script already made;
+    - handlers replace one channel and leave the inherited channels alone, which
+      is why a binary step keeps the raster it was derived from;
+    - parameters are optional and clamped, so a short script still runs and an
+      out of range value cannot turn into an out of bounds kernel. }
+
+{ The data a handler should read: the step buffer if it already has content,
+  else the link that Inherited/Raster() installed. }
+function CVApiData(meRT: TMorphExpRunTime): TMorphData;
+begin
+  Result := nil;
+  if (meRT.Step.OutData <> nil) and (meRT.Step.OutData.FoundData > 0) then
+      Result := meRT.Step.OutData;
+  if Result = nil then
+      Result := meRT.Step.InData;
+end;
+
+{ Channel resolution: whatever this line produced most recently, otherwise what
+  it inherited. Both are needed - "CVBox(3),CVCanny()" adds a binary channel to
+  a raster the line itself made, while "CVCanny(),CVBox(3)" has to reach back to
+  the inherited raster because the binary step did not carry one forward. }
+function CVApiRaster(meRT: TMorphExpRunTime): TMZR;
+begin
+  Result := nil;
+  if (meRT.Step.OutData <> nil) and (meRT.Step.OutData.Raster <> nil) then
+      Result := meRT.Step.OutData.Raster
+  else if meRT.Step.InData <> nil then
+      Result := meRT.Step.InData.Raster;
+end;
+
+function CVApiBinary(meRT: TMorphExpRunTime): TMorphologyBinaryzation;
+begin
+  Result := nil;
+  if (meRT.Step.OutData <> nil) and (meRT.Step.OutData.Binaryzation <> nil) then
+      Result := meRT.Step.OutData.Binaryzation
+  else if meRT.Step.InData <> nil then
+      Result := meRT.Step.InData.Binaryzation;
+end;
+
+function CVApiFloat(const Param: TOpParam; const Index: Integer; const Def: Double): Double;
+var
+  v: Variant;
+  t: Integer;
+begin
+  Result := Def;
+  if (Index < 0) or (Index >= length(Param)) then
+      exit;
+  v := Param[Index];
+  if VarIsNull(v) or VarIsEmpty(v) then
+      exit;
+  { Only numeric variants are accepted. Feeding a string into a Double raises
+    on FPC and silently zeroes on some Delphi builds, so the type is tested
+    first and a wrong type keeps the documented default. }
+  t := VarType(v) and varTypeMask;
+  if not(t in [varSmallint, varInteger, varSingle, varDouble, varCurrency,
+    varShortInt, varByte, varWord, varLongWord, varInt64]) then
+      exit;
+  Result := VarAsType(v, varDouble);
+end;
+
+function CVApiInt(const Param: TOpParam; const Index: Integer; const Def: Integer): Integer;
+begin
+  Result := Round(CVApiFloat(Param, Index, Def));
+end;
+
+function CVApiStr(const Param: TOpParam; const Index: Integer; const Def: SystemString): SystemString;
+var
+  v: Variant;
+begin
+  Result := Def;
+  if (Index < 0) or (Index >= length(Param)) then
+      exit;
+  v := Param[Index];
+  if VarIsStr(v) then
+      Result := VarToStr(v);
+end;
+
+function CVApiOddAtLeast(const Value, MinValue: Integer): Integer;
+begin
+  Result := Value;
+  if Result < MinValue then
+      Result := MinValue;
+  if (Result and 1) = 0 then
+      inc(Result);
+end;
+
+{ Returns '' when the step owns a raster payload, otherwise the text the
+  handler should return unchanged. Keeping the guard in one place is what makes
+  twenty wrappers readable. }
+function CVApiNeedRaster(const meRT: TMorphExpRunTime; const OpName: SystemString; out Src: TMZR): SystemString;
+var
+  d: TMorphData;
+begin
+  Src := nil;
+  Result := '';
+  d := CVApiData(meRT);
+  if (d = nil) or (d.FoundData = 0) then
+      Result := OpName + '[error: data is nil]'
+  else
+    begin
+      Src := CVApiRaster(meRT);
+      if Src = nil then
+          Result := OpName + '[error: must be raster input]';
+    end;
+end;
+
+{ Text or ordinal parsers. Scripts may use readable names ('gradient') while
+  generated scripts may pass the enum ordinal; both end up in the same enum. }
+function CVApiParseMorphOp(const S: SystemString; out Op: TCVTOOLMorphOp): Boolean;
+var
+  n: SystemString;
+begin
+  n := LowerCase(Trim(S));
+  Result := True;
+  if (n = '') or (n = 'erode') or (n = 'erosion') or (n = '0') then
+      Op := moErode
+  else if (n = 'dilate') or (n = 'dilatation') or (n = '1') then
+      Op := moDilate
+  else if (n = 'open') or (n = 'opening') or (n = '2') then
+      Op := moOpen
+  else if (n = 'close') or (n = 'closing') or (n = '3') then
+      Op := moClose
+  else if (n = 'gradient') or (n = '4') then
+      Op := moGradient
+  else if (n = 'tophat') or (n = 'top') or (n = '5') then
+      Op := moTophat
+  else if (n = 'blackhat') or (n = 'black') or (n = '6') then
+      Op := moBlackhat
+  else
+      Result := False;
+end;
+
+function CVApiParseStructShape(const S: SystemString; out Shape: TCVTOOLStructShape): Boolean;
+var
+  n: SystemString;
+begin
+  n := LowerCase(Trim(S));
+  Result := True;
+  if (n = '') or (n = 'rect') or (n = '0') then
+      Shape := ssRect
+  else if (n = 'cross') or (n = '1') then
+      Shape := ssCross
+  else if (n = 'ellipse') or (n = 'ell') or (n = '2') then
+      Shape := ssEllipse
+  else
+      Result := False;
+end;
+
+function CVApiParseResizeMethod(const S: SystemString; out Method: TCVTOOLResizeMethod): Boolean;
+var
+  n: SystemString;
+begin
+  n := LowerCase(Trim(S));
+  Result := True;
+  if (n = '') or (n = 'linear') or (n = '1') then
+      Method := rmLinear
+  else if (n = 'nearest') or (n = '0') then
+      Method := rmNearest
+  else if (n = 'area') or (n = '2') then
+      Method := rmArea
+  else if (n = 'cubic') or (n = '3') then
+      Method := rmCubic
+  else
+      Result := False;
+end;
+
+function CVApiParseDistanceType(const S: SystemString; out DType: TCVTOOLDistanceType): Boolean;
+var
+  n: SystemString;
+begin
+  n := LowerCase(Trim(S));
+  Result := True;
+  if (n = '') or (n = 'l2') or (n = '1') then
+      DType := dtL2
+  else if (n = 'l1') or (n = '0') then
+      DType := dtL1
+  else if (n = 'c') or (n = '2') then
+      DType := dtC
+  else
+      Result := False;
+end;
+
+function CVApiParseAdaptiveMethod(const S: SystemString; out Method: TCVTOOLAdaptiveMethod): Boolean;
+var
+  n: SystemString;
+begin
+  n := LowerCase(Trim(S));
+  Result := True;
+  if (n = '') or (n = 'mean') or (n = 'meanc') or (n = '0') then
+      Method := amMeanC
+  else if (n = 'gaussian') or (n = 'gaussianc') or (n = '1') then
+      Method := amGaussianC
+  else
+      Result := False;
+end;
+
+function TExp_API.MorphExp_CVBox(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  kw, kh: Integer;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  kw := CVApiInt(Param, 0, 3);
+  kh := CVApiInt(Param, 1, kw);
+  if kw < 1 then
+      kw := 1;
+  if kh < 1 then
+      kh := 1;
+
+  meRT.Step.OutData.Raster := BoxFilterRaster(src, kw, kh, True);
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVMedian(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  k: Integer;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  { Upstream requires an odd kernel greater than one; an even value would
+    silently change the filter centre, so it is rounded up instead. }
+  k := CVApiOddAtLeast(CVApiInt(Param, 0, 3), 3);
+
+  meRT.Step.OutData.Raster := MedianBlurRaster(src, k);
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVGaussian(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  k: Integer;
+  sigma: Double;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  k := CVApiOddAtLeast(CVApiInt(Param, 0, 5), 1);
+  sigma := CVApiFloat(Param, 1, 0);
+  if sigma < 0 then
+      sigma := 0;
+
+  meRT.Step.OutData.Raster := GaussianBlurRaster(src, k, k, sigma, sigma);
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVSobel(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  dx, dy, k: Integer;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  dx := CVApiInt(Param, 0, 1);
+  dy := CVApiInt(Param, 1, 0);
+  { Upstream only defines the ksize 1,3,5,7 apertures. }
+  k := CVApiOddAtLeast(CVApiInt(Param, 2, 3), 1);
+  if k > 7 then
+      k := 7;
+  if (dx < 0) or (dx > 2) then
+      dx := 1;
+  if (dy < 0) or (dy > 2) then
+      dy := 0;
+  if (dx + dy) = 0 then
+      dx := 1;
+
+  meRT.Step.OutData.Raster := SobelRaster(src, dx, dy, k, 1, 0);
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVLaplacian(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  plane, res: TRasterPlane8;
+  k: Integer;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  k := CVApiInt(Param, 0, 1);
+  if k <> 1 then
+      k := 3; { the 3x3 aperture is the only one with a distinct kernel }
+
+  plane := TRasterPlane8.Create;
+  try
+    plane.BuildFromRaster(src);
+    res := LaplacianAbsPlane(plane, 1, 0);
+    try
+      meRT.Step.OutData.Raster := res.ToRaster();
+    finally
+      DisposeObject(res);
+    end;
+  finally
+    DisposeObject(plane);
+  end;
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVCanny(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  bin: TMorphologyBinaryzation;
+  lo, hi: Double;
+  aperture: Integer;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  lo := CVApiFloat(Param, 0, 50);
+  hi := CVApiFloat(Param, 1, 150);
+  aperture := CVApiOddAtLeast(CVApiInt(Param, 2, 3), 3);
+  if aperture > 7 then
+      aperture := 7;
+  { Canny compares with high >= low; swapping keeps the operator defined
+    instead of returning an empty edge map. }
+  if hi < lo then
+    begin
+      lo := lo + hi;
+      hi := lo - hi;
+      lo := lo - hi;
+    end;
+
+  bin := TMorphologyBinaryzation.Create;
+  CannyEdgeRaster(src, bin, lo, hi, aperture);
+  meRT.Step.OutData.Binaryzation := bin;
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVThreshold(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  plane: TRasterPlane8;
+  bin: TMorphologyBinaryzation;
+  t: Integer;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  t := CVApiInt(Param, 0, 128);
+  if t < 0 then
+      t := 0;
+  if t > 255 then
+      t := 255;
+
+  plane := ThresholdRaster(src, Byte(t), 255, ttBinary);
+  try
+    bin := plane.ToBinaryzation(1);
+  finally
+    DisposeObject(plane);
+  end;
+  meRT.Step.OutData.Binaryzation := bin;
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVOtsu(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  plane, res: TRasterPlane8;
+  bin: TMorphologyBinaryzation;
+  thresh: Integer;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  plane := TRasterPlane8.Create;
+  try
+    plane.BuildFromRaster(src);
+    thresh := 0;
+    res := ThresholdAutoPlane(plane, thresh, atOtsu, 255, False);
+    try
+      bin := res.ToBinaryzation(1);
+    finally
+      DisposeObject(res);
+    end;
+  finally
+    DisposeObject(plane);
+  end;
+
+  { The level is worth keeping: tuning a pipeline usually starts by looking at
+    what the automatic threshold actually chose. }
+  meRT.MorphExp.VL_Const['cv_otsu'] := thresh;
+  meRT.Step.OutData.Binaryzation := bin;
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVTriangle(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  plane, res: TRasterPlane8;
+  bin: TMorphologyBinaryzation;
+  thresh: Integer;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  plane := TRasterPlane8.Create;
+  try
+    plane.BuildFromRaster(src);
+    thresh := 0;
+    res := ThresholdAutoPlane(plane, thresh, atTriangle, 255, False);
+    try
+      bin := res.ToBinaryzation(1);
+    finally
+      DisposeObject(res);
+    end;
+  finally
+    DisposeObject(plane);
+  end;
+
+  meRT.MorphExp.VL_Const['cv_triangle'] := thresh;
+  meRT.Step.OutData.Binaryzation := bin;
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVAdaptive(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  bin: TMorphologyBinaryzation;
+  method: TCVTOOLAdaptiveMethod;
+  block: Integer;
+  delta: Double;
+  methodStr: SystemString;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  methodStr := CVApiStr(Param, 2, 'mean');
+  if not CVApiParseAdaptiveMethod(methodStr, method) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: unknown adaptive method "' + methodStr + '"]';
+      exit;
+    end;
+
+  { Upstream needs an odd block size greater than one. }
+  block := CVApiOddAtLeast(CVApiInt(Param, 0, 15), 3);
+  if block > 127 then
+      block := 127;
+  delta := CVApiFloat(Param, 1, 5);
+
+  bin := TMorphologyBinaryzation.Create;
+  AdaptiveThresholdRaster(src, bin, method, block, delta, False);
+  meRT.Step.OutData.Binaryzation := bin;
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVEqualize(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  plane, res: TRasterPlane8;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  plane := TRasterPlane8.Create;
+  try
+    plane.BuildFromRaster(src);
+    res := EqualizeHistPlane(plane);
+    try
+      meRT.Step.OutData.Raster := res.ToRaster();
+    finally
+      DisposeObject(res);
+    end;
+  finally
+    DisposeObject(plane);
+  end;
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVClahe(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  clip: Double;
+  tiles: Integer;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  clip := CVApiFloat(Param, 0, 2);
+  if clip < 0 then
+      clip := 0;
+  tiles := CVApiInt(Param, 1, 8);
+  if tiles < 1 then
+      tiles := 1;
+  if tiles > 64 then
+      tiles := 64;
+
+  meRT.Step.OutData.Raster := CLAHERaster(src, clip, tiles, tiles);
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVResize(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  w, h: Integer;
+  method: TCVTOOLResizeMethod;
+  methodStr: SystemString;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  w := CVApiInt(Param, 0, src.Width);
+  h := CVApiInt(Param, 1, src.Height);
+  if w < 1 then
+      w := 1;
+  if h < 1 then
+      h := 1;
+  if w > 32768 then
+      w := 32768;
+  if h > 32768 then
+      h := 32768;
+
+  methodStr := CVApiStr(Param, 2, 'linear');
+  if not CVApiParseResizeMethod(methodStr, method) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: unknown resize method "' + methodStr + '"]';
+      exit;
+    end;
+
+  meRT.Step.OutData.Raster := ResizeRaster(src, w, h, method);
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVPyrDown(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  { A pyramid step halves both axes; below 2 pixels the result would be empty. }
+  if (src.Width < 2) or (src.Height < 2) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: image smaller than 2x2]';
+      exit;
+    end;
+
+  meRT.Step.OutData.Raster := PyrDownRaster(src);
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVPyrUp(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  if (src.Width < 1) or (src.Height < 1) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: empty image]';
+      exit;
+    end;
+
+  meRT.Step.OutData.Raster := PyrUpRaster(src);
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVDistance(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  dist: TCVTOOLFloatMap;
+  dst: TMZR;
+  mask: TMZR;
+  srcBin: TMorphologyBinaryzation;
+  dtype: TCVTOOLDistanceType;
+  typeStr: SystemString;
+  x, y: Integer;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  typeStr := CVApiStr(Param, 0, 'l2');
+  if not CVApiParseDistanceType(typeStr, dtype) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: unknown distance type "' + typeStr + '"]';
+      exit;
+    end;
+
+  { The usual chain is Threshold -> Distance, and the distance that matters is
+    the one to the blobs just decided. Computing it on the raw raster instead
+    would measure distances to arbitrary dark pixels, which looks plausible and
+    is almost never what the script asked for. }
+  srcBin := CVApiBinary(meRT);
+  mask := nil;
+  try
+    if srcBin <> nil then
+      begin
+        mask := NewZR();
+        mask.SetSize(srcBin.Width, srcBin.Height, RColor(0, 0, 0));
+        for y := 0 to srcBin.Height - 1 do
+          for x := 0 to srcBin.Width - 1 do
+            if srcBin[x, y] then
+                mask[x, y] := RColor(255, 255, 255);
+        dist := DistanceTransformRaster(mask, dtype, 3, 128);
+      end
+    else
+        dist := DistanceTransformRaster(src, dtype, 3, 1);
+  finally
+    DisposeObject(mask);
+  end;
+
+  try
+    dst := TMZR.Create;
+    try
+      { MaxDistance 0 asks the helper to scale by the observed maximum, so the
+        result is a viewable 0..255 map rather than raw distances. }
+      NormalizeDistanceToRaster(dist, dst, 0);
+    except
+      DisposeObject(dst);
+      raise;
+    end;
+    meRT.Step.OutData.Raster := dst;
+  finally
+    DisposeObject(dist);
+  end;
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVHSV(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  meRT.Step.OutData.Raster := RasterToHSV(src, 180);
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVInRange(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  plane: TRasterPlane8;
+  bin: TMorphologyBinaryzation;
+  r0, g0, b0, r1, g1, b1: Integer;
+
+  function ClampByte(const V: Integer): Byte;
+  begin
+    if V < 0 then
+        Result := 0
+    else if V > 255 then
+        Result := 255
+    else
+        Result := V;
+  end;
+
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  r0 := CVApiInt(Param, 0, 0);
+  g0 := CVApiInt(Param, 1, 0);
+  b0 := CVApiInt(Param, 2, 0);
+  r1 := CVApiInt(Param, 3, 255);
+  g1 := CVApiInt(Param, 4, 255);
+  b1 := CVApiInt(Param, 5, 255);
+
+  plane := InRangeRaster(src,
+    RColor(ClampByte(r0), ClampByte(g0), ClampByte(b0)),
+    RColor(ClampByte(r1), ClampByte(g1), ClampByte(b1)));
+  try
+    bin := plane.ToBinaryzation(1);
+  finally
+    DisposeObject(plane);
+  end;
+  meRT.Step.OutData.Binaryzation := bin;
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVMorph(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  op: TCVTOOLMorphOp;
+  shape: TCVTOOLStructShape;
+  opStr, shapeStr: SystemString;
+  w, h, iter: Integer;
+  elem: TCVTOOLStructElement;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  opStr := CVApiStr(Param, 0, 'dilate');
+  if not CVApiParseMorphOp(opStr, op) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: unknown morphology op "' + opStr + '"]';
+      exit;
+    end;
+
+  shapeStr := CVApiStr(Param, 1, 'rect');
+  if not CVApiParseStructShape(shapeStr, shape) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: unknown struct shape "' + shapeStr + '"]';
+      exit;
+    end;
+
+  w := CVApiInt(Param, 2, 3);
+  h := CVApiInt(Param, 3, w);
+  iter := CVApiInt(Param, 4, 1);
+  if w < 1 then
+      w := 1;
+  if w > 63 then
+      w := 63;
+  if h < 1 then
+      h := 1;
+  if h > 63 then
+      h := 63;
+  if iter < 1 then
+      iter := 1;
+  if iter > 16 then
+      iter := 16;
+
+  { Negative anchors mean "centre of the element"; StructElement raises for an
+    anchor outside the element, so the centre is the only safe default. }
+  elem := StructElement(shape, w, h, -1, -1);
+  meRT.Step.OutData.Raster := MorphologyExRaster(src, op, elem, iter);
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVComponents(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  cc: TCVTOOLConnectedComponents;
+  bin, srcBin: TMorphologyBinaryzation;
+  seg: TMorphologySegmentation;
+  mask: TMZR;
+  accepted: array of Boolean;
+  minArea, thresh, i, x, y, lbl: Integer;
+  conn8: Boolean;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+
+  { This operator is the one exception to the raster-only rule: a binary payload
+    is a fully formed decision and counting it is the common case. }
+  srcBin := CVApiBinary(meRT);
+  src := CVApiRaster(meRT);
+  if (CVApiData(meRT) = nil) or (CVApiData(meRT).FoundData = 0) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: data is nil]';
+      exit;
+    end;
+  if (srcBin = nil) and (src = nil) then
+    begin
+      Result := OP_RT_Data^.Name + '[error: must be raster or binaryzation input]';
+      exit;
+    end;
+
+  minArea := CVApiInt(Param, 0, 1);
+  conn8 := CVApiInt(Param, 1, 1) <> 0;
+  thresh := CVApiInt(Param, 2, 1);
+  if minArea < 0 then
+      minArea := 0;
+  if thresh < 1 then
+      thresh := 1;
+  if thresh > 255 then
+      thresh := 255;
+
+  { If this line already produced a binary decision (CVThreshold, CVOtsu, Canny,
+    CVInRange...), that decision is what the script means to count.
+    Re-thresholding the raster would silently discard it - and with the default
+    level of 1 it would label almost every pixel, which is the trap this branch
+    exists to avoid. }
+  if srcBin <> nil then
+    begin
+      mask := NewZR();
+      try
+        mask.SetSize(srcBin.Width, srcBin.Height, RColor(0, 0, 0));
+        for y := 0 to srcBin.Height - 1 do
+          for x := 0 to srcBin.Width - 1 do
+            if srcBin[x, y] then
+                mask[x, y] := RColor(255, 255, 255);
+        cc := ConnectedComponentsRaster(mask, 128, conn8);
+      finally
+        DisposeObject(mask);
+      end;
+    end
+  else
+      cc := ConnectedComponentsRaster(src, Byte(thresh), conn8);
+
+  try
+    { Area filtering happens on the label map, then the kept labels are turned
+      into one binary mask. Building the segmentation from the mask keeps the
+      result inside the Z pipeline instead of introducing a second geometry
+      model: Draw/SegMerge/RemoveNoise keep working afterwards. }
+    SetLength(accepted, cc.Count + 1);
+    for i := 1 to cc.Count do
+        accepted[i] := cc.Stat(i).Area >= minArea;
+
+    bin := TMorphologyBinaryzation.Create;
+    try
+      { The label map dimensions follow whichever channel was counted, so a
+        binary-only payload works exactly like a raster one. }
+      if srcBin <> nil then
+          bin.SetSize(srcBin.Width, srcBin.Height, False)
+      else
+          bin.SetSize(src.Width, src.Height, False);
+      for y := 0 to bin.Height - 1 do
+        for x := 0 to bin.Width - 1 do
+          begin
+            lbl := cc.Labels[x, y];
+            if (lbl > 0) and (lbl <= cc.Count) and accepted[lbl] then
+                bin.Pixel[x, y] := True;
+          end;
+
+      seg := TMorphologySegmentation.Create;
+      seg.OnGetPixelSegClassify := DoGetPixelSegClassify;
+      seg.BuildSegmentation(bin);
+
+      meRT.MorphExp.VL_Const['cv_components'] := cc.Count;
+      meRT.MorphExp.VL_Const['cv_components_kept'] := seg.Count;
+      meRT.Step.OutData.Segmentation := seg;
+    finally
+      DisposeObject(bin);
+    end;
+  finally
+    DisposeObject(cc);
+  end;
+  Result := OP_RT_Data^.Name + '[ok]';
+end;
+
+function TExp_API.MorphExp_CVStats(OpRunTime: TOpCustomRunTime; OP_RT_Data: POpRTData; var Param: TOpParam): Variant;
+var
+  meRT: TMorphExpRunTime;
+  src: TMZR;
+  err: SystemString;
+  plane: TRasterPlane8;
+  mm: TCVTOOLMinMaxLoc;
+  mean, stddev: Double;
+  samples: Int64;
+  d: TMorphData;
+begin
+  meRT := OpRunTime as TMorphExpRunTime;
+  err := CVApiNeedRaster(meRT, OP_RT_Data^.Name, src);
+  if err <> '' then
+    begin
+      Result := err;
+      exit;
+    end;
+
+  plane := TRasterPlane8.Create;
+  try
+    plane.BuildFromRaster(src);
+    FillChar(mm, SizeOf(mm), 0);
+    MinMaxLocPlane(plane, mm);
+    samples := MeanStdDevPlane(plane, mean, stddev);
+  finally
+    DisposeObject(plane);
+  end;
+
+  { Statistics do not touch the payload: the numbers are published as ordinary
+    constants so the next step can branch on them, e.g. CVGaussian(5, cv_stddev). }
+  meRT.MorphExp.VL_Const['cv_mean'] := mean;
+  meRT.MorphExp.VL_Const['cv_stddev'] := stddev;
+  meRT.MorphExp.VL_Const['cv_samples'] := samples;
+  meRT.MorphExp.VL_Const['cv_min'] := mm.MinValue;
+  meRT.MorphExp.VL_Const['cv_max'] := mm.MaxValue;
+  meRT.MorphExp.VL_Const['cv_min_x'] := mm.MinX;
+  meRT.MorphExp.VL_Const['cv_min_y'] := mm.MinY;
+  meRT.MorphExp.VL_Const['cv_max_x'] := mm.MaxX;
+  meRT.MorphExp.VL_Const['cv_max_y'] := mm.MaxY;
+
+  { The payload is carried forward unchanged. Inside a line the data may already
+    be the step buffer, in which case there is nothing to copy. }
+  d := CVApiData(meRT);
+  if (d <> nil) and (d <> meRT.Step.OutData) then
+      meRT.Step.OutData.Assign(d);
+  Result := OP_RT_Data^.Name + '[ok]';
 end;
 
 class procedure TMorphExp.Test;

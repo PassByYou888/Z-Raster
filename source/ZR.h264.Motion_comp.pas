@@ -1,10 +1,12 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Luma and chroma motion compensation.
+  Converts quarter-pel motion vectors into padded frame coordinates, using the
+  precomputed half-pel planes for even subpels and the interpolation path for
+  odd subpels. Destination blocks are 16x16 luma or 8x8 chroma, tightly packed. }
 unit ZR.h264.Motion_comp;
 
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
+{$I ZR.h264.Platform.inc}
 
 interface
 
@@ -66,7 +68,7 @@ const
     );
 var
   stride: int32_t;
-  fx, fy: int32_t; // fullpel
+  fx, fy: int32_t;
   dx, dy: int8_t; // delta: qpelx/y - fpelx/y * 4
   p1, p2: uint8_p;
   i: int32_t;
@@ -139,16 +141,15 @@ begin
     end;
 end;
 
-{$IF Defined(WIN64)}
+{$IF Defined(H264_X64_SIMD)}
 {$L motion_comp_x64.obj}
 procedure mc_chroma_8x8_sse2(Src, Dst: pbyte; const stride: integer; coef: pbyte); external name 'mc_chroma_8x8_sse2';
 {$IFEND}
 
-
 procedure motion_compensate_init;
 begin
   mc_chroma_8x8 := @mc_chroma_8x8_pas;
-{$IF Defined(WIN64)}
+{$IF Defined(H264_X64_SIMD)}
   mc_chroma_8x8 := @mc_chroma_8x8_sse2;
 {$IFEND}
 end;

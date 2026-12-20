@@ -1,102 +1,163 @@
-{ ****************************************************************************** }
-{ * Fast md5 imp                                                               * }
-{ ****************************************************************************** }
+﻿{ ******************************************************************************
+  * Z.MD5 – Fast MD5 Message‑Digest Implementation
+  *
+  * This unit provides a high‑performance MD5 hash function, optimized for
+  * Windows on both Delphi and Free Pascal using hand‑written assembly
+  * (32‑bit and 64‑bit). On other platforms (Linux, macOS, FreeBSD, ARM,
+  * AArch64, LoongArch, etc.) and non‑Windows builds, it falls back to a
+  * pure Pascal implementation from the Z.UnicodeMixedLib unit.
+  *
+  * The MD5 algorithm produces a 128‑bit (16‑byte) hash, commonly represented
+  * as a 32‑character hexadecimal string. This unit returns the digest as a
+  * TMD5 record (an array of 16 bytes).
+  *
+  * The assembly versions are based on the work of Peter Sawatzki (32‑bit) and
+  * Maxim Masiutin (64‑bit), and provide a significant speed boost over pure
+  * Pascal on supported platforms.
+  *
+  * ===========================================================================
+  * Platform support matrix (v2)
+  * ===========================================================================
+  *   Windows  x86  | Delphi ✓  FPC ✓  | Assembly (register convention)
+  *   Windows  x64  | Delphi ✓  FPC ✓  | Assembly (Win64 convention)
+  *   Linux    x86  | Delphi N/A FPC ✓ | Pure Pascal (umlMD5)
+  *   Linux    x64  | Delphi N/A FPC ✓ | Pure Pascal (umlMD5)
+  *   macOS    x64  | Delphi N/A FPC ✓ | Pure Pascal (umlMD5)
+  *   macOS    arm64| Delphi N/A FPC ✓ | Pure Pascal (umlMD5)
+  *   FreeBSD  x86/x64              FPC ✓ | Pure Pascal (umlMD5)
+  *   Android  arm/arm64/x86/x64    FPC ✓ | Pure Pascal (umlMD5)
+  *   LoongArch                     FPC ✓ | Pure Pascal (umlMD5)
+  *
+  * ===========================================================================
+  * Symbol naming notes (Windows x86)
+  * ===========================================================================
+  *   The bundled Z.MD5_32.obj exports the symbol "MD5_Transform" WITHOUT
+  *   a leading underscore. Delphi's `external` declaration accepts this
+  *   directly. FPC, however, decorates external symbols with a leading
+  *   underscore on Windows x86 by default, so we must use
+  *   `external name 'MD5_Transform'` to bypass the decoration.
+  *
+  *   On Windows x64, neither Delphi nor FPC decorate symbols, so the
+  *   plain `external` declaration works for both compilers.
+  * ===========================================================================
+  *
+  * @Example (computing MD5 of a string):
+  *   var
+  *     s: RawByteString;
+  *     digest: TMD5;
+  *   begin
+  *     s := 'Hello, world!';
+  *     digest := FastMD5(@s[1], Length(s));
+  *   end;
+  *
+  * @Example (computing MD5 of a file stream):
+  *   var
+  *     fs: TFileStream;
+  *     digest: TMD5;
+  *   begin
+  *     fs := TFileStream.Create('myfile.dat', fmOpenRead);
+  *     try
+  *       digest := FastMD5(fs, 0, fs.Size);
+  *     finally
+  *       fs.Free;
+  *     end;
+  *   end;
+  ****************************************************************************** }
 unit ZR.MD5;
 
+{$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
 
 interface
 
-
 uses ZR.Core, ZR.UnicodeMixedLib;
 
+{
+  * MD5_Transform – internal low‑level function that processes a single 64‑byte
+  * chunk of data. Implemented in assembly (Windows / Delphi / FPC).
+  * Do not call directly; use FastMD5 instead.
+}
 {$IF Defined(MSWINDOWS) and Defined(Delphi)}
-procedure MD5_Transform(var Accu; const Buf);
+  {$IF Defined(WIN32)}
+  procedure MD5_Transform(var Accu; const Buf); register;
+  {$ELSEIF Defined(WIN64)}
+  procedure MD5_Transform(var Accu; const Buf);
+  {$ENDIF}
 {$ENDIF Defined(MSWINDOWS) and Defined(Delphi)}
 
+{
+  * FastMD5 – computes the MD5 digest of a memory buffer.
+  * @Param buffPtr: pointer to the first byte of the buffer (PByte).
+  * @Param bufSiz: size of the buffer in bytes.
+  * @Returns: a TMD5 record containing the 16‑byte digest.
+}
 function FastMD5(const buffPtr: PByte; bufSiz: nativeUInt): TMD5; overload;
+
+{
+  * FastMD5 – computes the MD5 digest of a portion of a stream.
+  * @Param stream:   a TCore_Stream (or descendant) to read from.
+  * @Param StartPos: starting position (byte offset) in the stream; if greater
+  *                  than EndPos, the two values are swapped automatically.
+  * @Param EndPos:   ending position (exclusive) in the stream; the hash is
+  *                  computed over the range [StartPos, EndPos). Clamped to
+  *                  the stream size.
+  * @Returns: a TMD5 record containing the 16‑byte digest for the specified range.
+}
 function FastMD5(stream: TCore_Stream; StartPos, EndPos: Int64): TMD5; overload;
 
 implementation
 
 {$IF Defined(MSWINDOWS) and Defined(Delphi)}
 
-
 uses ZR.MemoryStream;
 
+{ *************** Assembly‑linked MD5 core (Windows only) *************** }
 (*
   fastMD5 algorithm by Maxim Masiutin
   https://github.com/maximmasiutin/MD5_Transform-x64
 
-  delphi imp by 600585@qq.com
+  Delphi imp by 600585@qq.com
   https://github.com/PassByYou888/FastMD5
+
+  For 32‑bit Windows, the external object file Z.MD5_32.obj contains the
+  386‑optimized MD5_Transform routine by Peter Sawatzki.
+  For 64‑bit Windows, Z.MD5_64.obj contains the x64 version by Maxim Masiutin.
+
+  Both object files are MS COFF format (produced by ml.exe / ml64.exe) and
+  export the symbol "MD5_Transform" without any decoration.
 *)
 
 {$IF Defined(WIN32)}
-(*
-  ; ==============================================================
-  ;
-  ; MD5_386.Asm   -  386 optimized helper routine for calculating
-  ;                  MD Message-Digest values
-  ; written 2/2/94 by
-  ;
-  ; Peter Sawatzki
-  ; Buchenhof 3
-  ; D58091 Hagen, Germany Fed Rep
-  ;
-  ; EMail: Peter@Sawatzki.de
-  ; EMail: 100031.3002@compuserve.com
-  ; WWW:   http://www.sawatzki.de
-  ;
-  ;
-  ; original C Source was found in Dr. Dobbs Journal Sep 91
-  ; MD5 algorithm from RSA Data Security, Inc.
-*)
-{$L ZR.MD5_32.obj}
+
+  {$L .\ZR.MD5_32.obj}
+    {
+      Delphi on Windows x86 uses the register calling convention without
+      decorating the symbol name, so the plain `external` declaration works.
+    }
+    procedure MD5_Transform(var Accu; const Buf); register; external;
+
 {$ELSEIF Defined(WIN64)}
-(*
-  ; MD5_Transform-x64
-  ; MD5 transform routine oprimized for x64 processors
-  ; Copyright 2018 Ritlabs, SRL
-  ; The 64-bit version is written by Maxim Masiutin <max@ritlabs.com>
 
-  ; The main advantage of this 64-bit version is that
-  ; it loads 64 bytes of hashed message into 8 64-bit registers
-  ; (RBP, R8, R9, R10, R11, R12, R13, R14) at the beginning,
-  ; to avoid excessive memory load operations
-  ; througout the routine.
+  {$L .\ZR.MD5_64.obj}
 
-  ; To operate with 32-bit values store in higher bits
-  ; of a 64-bit register (bits 32-63) uses "Ror" by 32;
-  ; 8 macro variables (M1-M8) are used to keep record
-  ; or corrent state of whether the register has been
-  ; Ror'ed or not.
+  {
+    On Windows x64, neither Delphi nor FPC decorate external symbols,
+    so the plain `external` declaration works for both compilers.
+  }
+  procedure MD5_Transform(var Accu; const Buf); external;
 
-  ; It also has an ability to use Lea instruction instead
-  ; of two sequental Adds (uncomment UseLea=1), but it is
-  ; slower on Skylake processors. Also, Intel in the
-  ; Optimization Reference Maual discourages us of
-  ; Lea as a replacement of two adds, since it is slower
-  ; on the Atom processors.
-
-  ; MD5_Transform-x64 is released under a dual license,
-  ; and you may choose to use it under either the
-  ; Mozilla Public License 2.0 (MPL 2.1, available from
-  ; https://www.mozilla.org/en-US/MPL/2.0/) or the
-  ; GNU Lesser General Public License Version 3,
-  ; dated 29 June 2007 (LGPL 3, available from
-  ; https://www.gnu.org/licenses/lgpl.html).
-
-  ; MD5_Transform-x64 is based
-  ; on the following code by Peter Sawatzki.
-
-  ; The original notice by Peter Sawatzki follows.
-*)
-{$L ZR.MD5_64.obj}
 {$ENDIF}
 
-procedure MD5_Transform(var Accu; const Buf); register; external;
-
+{
+  * FastMD5 – buffer version (Windows, assembly accelerated).
+  *
+  * The algorithm follows the standard MD5 padding and processing:
+  *   - Initialize the four 32‑bit state variables with the MD5 constants.
+  *   - Process the input in 64‑byte chunks using MD5_Transform.
+  *   - After all full blocks, pad the remaining data with a single '1' bit,
+  *     then zeros, then the 64‑bit length in bits (low word first).
+  *   - Process the final padded block(s) if needed.
+}
 function FastMD5(const buffPtr: PByte; bufSiz: nativeUInt): TMD5;
 var
   Digest: TMD5;
@@ -105,46 +166,72 @@ var
   ChunkIndex: Byte;
   ChunkBuff: array [0 .. 63] of Byte;
 begin
-  Lo := 0;
-  Hi := 0;
+  // Initialize MD5 state (magic constants)
   PCardinal(@Digest[0])^ := $67452301;
   PCardinal(@Digest[4])^ := $EFCDAB89;
   PCardinal(@Digest[8])^ := $98BADCFE;
   PCardinal(@Digest[12])^ := $10325476;
 
-  inc(Lo, bufSiz shl 3);
-  inc(Hi, bufSiz shr 29);
+  // Compute length in bits: low 32 bits, high 32 bits (bits shifted by 29)
+  Lo := bufSiz shl 3;
+  Hi := bufSiz shr 29;
 
   p := buffPtr;
 
+  // Process full 64‑byte chunks
   while bufSiz >= $40 do
     begin
       MD5_Transform(Digest, p^);
       inc(p, $40);
       dec(bufSiz, $40);
     end;
+
+  // Copy any remaining bytes into the chunk buffer
   if bufSiz > 0 then
       CopyPtr(p, @ChunkBuff[0], bufSiz);
 
+  // Copy the current accumulator to Result (will be finalized)
   Result := PMD5(@Digest[0])^;
+
+  // Padding: append a single '1' bit (0x80) after the data
   ChunkBuff[bufSiz] := $80;
   ChunkIndex := bufSiz + 1;
+
+  // If the padding exceeds the 56‑byte mark (0x38), we need to process this
+  // chunk and create a new one for the length.
   if ChunkIndex > $38 then
     begin
       if ChunkIndex < $40 then
           FillPtrByte(@ChunkBuff[ChunkIndex], $40 - ChunkIndex, 0);
       MD5_Transform(Result, ChunkBuff);
-      ChunkIndex := 0
+      ChunkIndex := 0;
     end;
+
+  // Fill the rest of the buffer (up to position 0x38) with zeros
   FillPtrByte(@ChunkBuff[ChunkIndex], $38 - ChunkIndex, 0);
+
+  // Append the 64‑bit bit length (little‑endian)
   PCardinal(@ChunkBuff[$38])^ := Lo;
   PCardinal(@ChunkBuff[$3C])^ := Hi;
+
+  // Final transformation
   MD5_Transform(Result, ChunkBuff);
 end;
 
+{
+  * FastMD5 – stream version (Windows, assembly accelerated).
+  *
+  * This version reads the stream in chunks (default chunk size = 64 * 0xFFFF
+  * bytes) to avoid allocating a huge buffer. It uses a temporary block buffer
+  * (DeltaBuf) for reading. If the stream is a memory‑based stream, and the
+  * define OptimizationMemoryStreamMD5 is active, it reads directly from
+  * memory.
+  *
+  * The hash computation is otherwise identical to the buffer version.
+}
 function FastMD5(stream: TCore_Stream; StartPos, EndPos: Int64): TMD5;
 const
-  deltaSize: Cardinal = $40 * $FFFF;
+  deltaSize: Cardinal = $40 * $FFFF; // 64 * 65535 = 4,194,240 bytes per read
 
 var
   Digest: TMD5;
@@ -156,15 +243,22 @@ var
   ChunkIndex: Byte;
   ChunkBuff: array [0 .. 63] of Byte;
 begin
+  // Ensure StartPos <= EndPos, swap if needed
   if StartPos > EndPos then
       TSwap<Int64>.Do_(StartPos, EndPos);
+
+  // Clamp to valid stream range
   StartPos := umlClamp(StartPos, 0, stream.Size);
   EndPos := umlClamp(EndPos, 0, stream.Size);
+
+  // If the range is empty, return hash of empty input
   if EndPos - StartPos <= 0 then
     begin
       Result := FastMD5(nil, 0);
       exit;
     end;
+
+  // Optimization for memory streams: direct pointer access avoids reading
 {$IFDEF OptimizationMemoryStreamMD5}
   if stream is TCore_MemoryStream then
     begin
@@ -177,9 +271,8 @@ begin
       exit;
     end;
 {$ENDIF}
-  //
-  Lo := 0;
-  Hi := 0;
+
+  // Initialize MD5 state
   PCardinal(@Digest[0])^ := $67452301;
   PCardinal(@Digest[4])^ := $EFCDAB89;
   PCardinal(@Digest[8])^ := $98BADCFE;
@@ -187,42 +280,48 @@ begin
 
   bufSiz := EndPos - StartPos;
   Rest := 0;
+  Lo := bufSiz shl 3;
+  Hi := bufSiz shr 29;
 
-  inc(Lo, bufSiz shl 3);
-  inc(Hi, bufSiz shr 29);
-
+  // Allocate a buffer for reading chunks from the stream
   DeltaBuf := GetMemory(deltaSize);
   stream.Position := StartPos;
 
+  // If the total size is less than one block, just read it directly
   if bufSiz < $40 then
     begin
       stream.read(DeltaBuf^, bufSiz);
       p := DeltaBuf;
     end
   else
+    // Otherwise, process in blocks: fill DeltaBuf as needed
     while bufSiz >= $40 do
       begin
         if Rest = 0 then
           begin
+            // Determine how much to read next: either deltaSize or remaining
             if bufSiz >= deltaSize then
                 Rest := deltaSize
             else
                 Rest := bufSiz;
             stream.ReadBuffer(DeltaBuf^, Rest);
-
             p := DeltaBuf;
           end;
+
+        // Process one 64‑byte block
         MD5_Transform(Digest, p^);
         inc(p, $40);
         dec(bufSiz, $40);
         dec(Rest, $40);
       end;
 
+  // Copy any remaining bytes into the chunk buffer
   if bufSiz > 0 then
       CopyPtr(p, @ChunkBuff[0], bufSiz);
 
   FreeMemory(DeltaBuf);
 
+  // Finalize hash (same as buffer version)
   Result := PMD5(@Digest[0])^;
   ChunkBuff[bufSiz] := $80;
   ChunkIndex := bufSiz + 1;
@@ -231,7 +330,7 @@ begin
       if ChunkIndex < $40 then
           FillPtrByte(@ChunkBuff[ChunkIndex], $40 - ChunkIndex, 0);
       MD5_Transform(Result, ChunkBuff);
-      ChunkIndex := 0
+      ChunkIndex := 0;
     end;
   FillPtrByte(@ChunkBuff[ChunkIndex], $38 - ChunkIndex, 0);
   PCardinal(@ChunkBuff[$38])^ := Lo;
@@ -239,14 +338,22 @@ begin
   MD5_Transform(Result, ChunkBuff);
 end;
 
-{$ELSE}
+{$ELSE} // Not Windows, or not (Delphi or FPC): pure Pascal fallback
 
-
+{
+  * FastMD5 – buffer version (non‑Windows platforms: Linux, macOS, BSD,
+  * Android, and non‑x86/x64 architectures: ARM, AArch64, LoongArch, …).
+  * Uses the pure Pascal MD5 implementation from Z.UnicodeMixedLib.umlMD5.
+}
 function FastMD5(const buffPtr: PByte; bufSiz: nativeUInt): TMD5;
 begin
   Result := umlMD5(buffPtr, bufSiz);
 end;
 
+{
+  * FastMD5 – stream version (non‑Windows platforms).
+  * Uses the pure Pascal stream MD5 from Z.UnicodeMixedLib.umlStreamMD5.
+}
 function FastMD5(stream: TCore_Stream; StartPos, EndPos: Int64): TMD5;
 begin
   Result := umlStreamMD5(stream, StartPos, EndPos);

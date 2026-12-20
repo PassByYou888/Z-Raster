@@ -1,6 +1,27 @@
-{ ****************************************************************************** }
-{ * Expression Imp                                                             * }
-{ ****************************************************************************** }
+{ ******************************************************************************
+  * Z.Expression - Dynamic Expression Parser and Evaluation Engine
+  *
+  * This unit provides a complete infrastructure for parsing, compiling, and
+  * executing runtime string-based expressions. It transforms human-readable
+  * formulas (e.g., 'sin(x) * 10 + 5') into executable OpCodes.
+  *
+  * Architecture Overview:
+  *   1. Lexical Analysis & Parsing: Converts raw text into a flat list of
+  *      symbols, values, and identifiers using a recursive descent parser.
+  *   2. Precedence Rebuilding: Re-organizes the flat list into a hierarchical
+  *      AST by injecting virtual parentheses based on operator priorities.
+  *   3. Code Generation: Maps the AST to native TOpCode objects (Add, Sub,
+  *      Proc, etc.) which are executable by the Z.OpCode runtime.
+  *   4. Caching: Compiled OpCodes are cached by the expression string to avoid
+  *      redundant parsing and compilation for repeated calls.
+  *
+  * Callback Styles:
+  *   The parser supports three styles of callbacks for resolving unknown
+  *   identifiers (variables/functions):
+  *     - _C: Plain procedural/global function pointers.
+  *     - _M: Object methods (of object).
+  *     - _P: Anonymous methods / nested procedures / references.
+  ****************************************************************************** }
 unit ZR.Expression;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -8,7 +29,8 @@ unit ZR.Expression;
 
 interface
 
-uses SysUtils, Variants,
+uses
+  SysUtils, Variants,
 {$IFDEF FPC}
   ZR.FPC.GenericList,
 {$ENDIF FPC}
@@ -17,42 +39,95 @@ uses SysUtils, Variants,
 
 type
 {$REGION 'internal define'}
+  {
+    TSymbolOperation enumerates all possible operators and structural tokens
+    supported by the expression engine.
+    @value soAdd            Addition operator (+)
+    @value soSub            Subtraction operator (-)
+    @value soMul            Multiplication operator (*)
+    @value soDiv            Floating-point division operator (/)
+    @value soMod            Modulo operator (mod or %)
+    @value soIntDiv         Integer division operator (div or idiv)
+    @value soPow            Power operator (^)
+    @value soOr             Logical OR (or or ||)
+    @value soAnd            Logical AND (and or &&)
+    @value soXor            Logical XOR (xor)
+    @value soEqual          Equality comparison (== or =)
+    @value soLessThan       Less than comparison (<)
+    @value soEqualOrLessThan Less than or equal to comparison (<=)
+    @value soGreaterThan    Greater than comparison (>)
+    @value soEqualOrGreaterThan Greater than or equal to comparison (=> or >=)
+    @value soNotEqual       Inequality comparison (<> or !=)
+    @value soShl            Bitwise shift left (shl or <<)
+    @value soShr            Bitwise shift right (shr or >>)
+    @value soBlockIndentBegin Left parenthesis for expression grouping
+    @value soBlockIndentEnd Right parenthesis for expression grouping
+    @value soPropIndentBegin Left bracket for property/index grouping
+    @value soPropIndentEnd Right bracket for property/index grouping
+    @value soDotSymbol      Dot operator for member access
+    @value soCommaSymbol    Comma used for separating parameters or vector elements
+    @value soEolSymbol      End-of-line marker (semicolon)
+    @value soProc           Marker indicating a procedure/function call
+    @value soParameter      Marker for parameter separation inside function calls
+    @value soUnknow         Unknown or invalid symbol
+  }
   TSymbolOperation = (
-    soAdd, soSub, soMul, soDiv, soMod, soIntDiv, soPow, soOr, soAnd, soXor, { math }
-    soEqual, soLessThan, soEqualOrLessThan, soGreaterThan, soEqualOrGreaterThan, soNotEqual, { logic }
-    soShl, soShr, { bit }
-    soBlockIndentBegin, soBlockIndentEnd, { block indent }
-    soPropIndentBegin, soPropIndentEnd, { property indent }
-    soDotSymbol, soCommaSymbol, { dot and comma }
-    soEolSymbol, { eol }
-    soProc, soParameter, { proc }
-    soUnknow);
+    soAdd, soSub, soMul, soDiv, soMod, soIntDiv, soPow, soOr, soAnd, soXor,
+    soEqual, soLessThan, soEqualOrLessThan, soGreaterThan, soEqualOrGreaterThan,
+    soNotEqual,
+    soShl, soShr,
+    soBlockIndentBegin, soBlockIndentEnd,
+    soPropIndentBegin, soPropIndentEnd,
+    soDotSymbol, soCommaSymbol,
+    soEolSymbol,
+    soProc, soParameter,
+    soUnknow
+    );
+
   TSymbolOperations = set of TSymbolOperation;
 
+  {
+    TExpressionDeclType defines the data type of a parsed value or identifier.
+    This is used internally to determine how to store the variant and which
+    OpCode value type to generate.
+  }
   TExpressionDeclType = (
-    edtSymbol, { symbol }
-    edtBool, edtInt, edtInt64, edtUInt64, edtWord, edtByte, edtSmallInt, edtShortInt, edtUInt, { build-in byte type }
-    edtSingle, edtDouble, edtCurrency, { build-in float type }
-    edtString, { string }
-    edtProcExp, { proc }
-    edtExpressionAsValue, { expression }
-    edtUnknow);
-
+    edtSymbol, { Purely a structural symbol (e.g., operator) }
+    edtBool, edtInt, edtInt64, edtUInt64, edtWord, edtByte, edtSmallInt,
+    edtShortInt, edtUInt, { Integer/Fixed-size numeric types }
+    edtSingle, edtDouble, edtCurrency, { Floating-point and currency types }
+    edtString, { String literal }
+    edtProcExp, { Function/Procedure call }
+    edtExpressionAsValue, { A sub-expression treated as a value (parentheses) }
+    edtUnknow { Unknown or unresolved type }
+    );
   TExpressionDeclTypes = set of TExpressionDeclType;
 
+  { Forward declaration for recursive expression structures }
   TSymbolExpression = class;
 
+  {
+    TExpressionListData represents a single node in the flat parsed expression list.
+    It holds the token type, its position in the source string, the associated
+    symbol (if any), the raw variant value, and a reference to any nested
+    sub-expression (e.g., for function arguments or parenthesis groups).
+  }
   TExpressionListData = record
-    dType: TExpressionDeclType; { declaration }
-    cPos: Integer; { char pos }
-    Symbol: TSymbolOperation; { symbol }
-    Value: Variant; { value }
-    Expression: TSymbolExpression; { expression }
-    ExpressionAutoFree: Boolean; { autofree }
+    dType: TExpressionDeclType; { The classified type of this token }
+    cPos: Integer; { Character position in the original text }
+    Symbol: TSymbolOperation; { The operator/symbol if this node is a symbol }
+    Value: Variant; { The actual value (number, string, or function name) }
+    Expression: TSymbolExpression; { Sub-expression (e.g., inside parentheses or function params) }
+    ExpressionAutoFree: Boolean; { Indicates if the sub-expression should be auto-freed }
   end;
 
   PExpressionListData = ^TExpressionListData;
 
+  {
+    TNumTextType is used internally by the lexer to automatically detect the
+    most appropriate numeric type from a string representation (e.g., '255' ->
+    Byte, '3.14' -> Single/Double).
+  }
   TNumTextType = (nttBool, nttInt, nttInt64, nttUInt64, nttWord, nttByte,
     nttSmallInt, nttShortInt, nttUInt,
     nttSingle, nttDouble, nttCurrency,
@@ -60,28 +135,46 @@ type
 
   TExpressionData_Pool = TGenericsList<PExpressionListData>;
 
-  TSymbolExpression = class sealed(TCore_Object_Intermediate)
+  {
+    TSymbolExpression is the core container for a parsed expression.
+    It holds a list of tokens (TExpressionListData) and serves as the
+    intermediate representation (IR) between the parser and the code generator.
+    It can represent a simple value, a complex formula, or a function call tree.
+  }
+  TSymbolExpression = class sealed(TCore_Object)
   protected
     FList: TExpressionData_Pool;
-    FTextStyle: TTextStyle;
+    FTextStyle: TTextStyle; { Defines string quoting and comment styles }
   public
     constructor Create(const TextStyle_: TTextStyle);
     destructor Destroy; override;
 
     property TextStyle: TTextStyle read FTextStyle;
+
+    { Clears all data and frees any owned sub-expressions }
     procedure Clear;
+
+    { Debug utilities: prints the structure and tokens to the status output }
     procedure PrintDebug(const detail: Boolean; const prefix: SystemString); overload;
     procedure PrintDebug(const detail: Boolean); overload;
+
+    { Reconstructs the original source string from the parsed tree }
     function Decl(): SystemString;
 
+    { Queries statistics about the contained tokens }
     function GetCount(t: TExpressionDeclTypes): Integer;
     function GetSymbolCount(Operations: TSymbolOperations): Integer;
-    function AvailValueCount: Integer;
+    function AvailValueCount: Integer; { Count of actual data tokens }
     function Count: Integer;
 
+    { Insertion methods for building the expression tree }
     function InsertSymbol(const idx: Integer; v: TSymbolOperation; cPos: Integer): PExpressionListData;
     function Insert(const idx: Integer; v: TExpressionListData): PExpressionListData;
+
+    { Appends the entire content of another expression to this one }
     procedure AddExpression(const exp_: TSymbolExpression);
+
+    { Concrete value/symbol appenders }
     function AddSymbol(const v: TSymbolOperation; cPos: Integer): PExpressionListData;
     function AddBool(const v: Boolean; cPos: Integer): PExpressionListData;
     function AddInt(const v: Integer; cPos: Integer): PExpressionListData;
@@ -96,23 +189,40 @@ type
     function AddDouble(const v: Double; cPos: Integer): PExpressionListData;
     function AddCurrency(const v: Currency; cPos: Integer): PExpressionListData;
     function AddString(const v: SystemString; cPos: Integer): PExpressionListData;
+
+    { Add a function/procedure identifier }
     function AddFunc(const v: SystemString; cPos: Integer): PExpressionListData;
-    function AddExpressionAsValue(AutoFree: Boolean; Expression: TSymbolExpression; Symbol: TSymbolOperation; Value: Variant; cPos: Integer): PExpressionListData;
+
+    { Add a sub-expression as a value (typically wrapped in parentheses or brackets) }
+    function AddExpressionAsValue(AutoFree: Boolean; Expression: TSymbolExpression;
+      Symbol: TSymbolOperation; Value: Variant; cPos: Integer): PExpressionListData;
+
     function Add(var v: TExpressionListData): PExpressionListData;
     function AddCopy(var v: TExpressionListData): PExpressionListData;
 
+    { Deletion utilities }
     procedure Delete(const idx: Integer);
     procedure DeleteLast;
 
     function Last: PExpressionListData;
     function First: PExpressionListData;
 
+    { Finds the index of a specific node pointer }
     function IndexOf(p: PExpressionListData): Integer;
 
+    { Indexed access to the underlying list }
     function GetItems(index: Integer): PExpressionListData;
     property Items[index: Integer]: PExpressionListData read GetItems; default;
   end;
 
+  {
+    Callback definitions for resolving unknown identifiers during parsing.
+    These delegates are invoked when the parser encounters a variable or
+    function name that is not a built-in literal.
+    @param Decl  The identifier string (e.g., "PlayerHealth", "Sin")
+    @param ValType  Must be set to the detected data type (edtInt, edtString, etc.)
+    @param Value   Must be set to the actual variant value.
+  }
   TOnDeclValue_C = procedure(const Decl: SystemString; var ValType: TExpressionDeclType; var Value: Variant);
   TOnDeclValue_M = procedure(const Decl: SystemString; var ValType: TExpressionDeclType; var Value: Variant) of object;
 {$IFDEF FPC}
@@ -120,166 +230,257 @@ type
 {$ELSE FPC}
   TOnDeclValue_P = reference to procedure(const Decl: SystemString; var ValType: TExpressionDeclType; var Value: Variant);
 {$ENDIF FPC}
-  { text parse support }
+  { State flags used during the parsing state machine }
   TExpressionParsingState = set of (esFirst, esWaitOp, esWaitIndentEnd, esWaitPropParamIndentEnd, esWaitValue);
   PExpressionParsingState = ^TExpressionParsingState;
 
-  { variant array vector }
+  { Array and Matrix types for vectorized expression evaluation }
   TExpressionValueVector = array of Variant;
   PExpressionValueVector = ^TExpressionValueVector;
-
-  { aligned variant matrix }
   TExpressionValueMatrix = array of TExpressionValueVector;
   PExpressionValueMatrix = ^TExpressionValueMatrix;
 
+  {
+    Determines the most accurate numeric data type from a string representation.
+    Used internally to select the smallest possible storage type (Byte, Word,
+    Integer, Single, etc.) based on the text content.
+  }
 function NumTextType(s: TPascalString): TNumTextType;
+
+{ Initializes an empty expression list record }
 procedure InitExp(var v: TExpressionListData);
+
+{ Converts an expression declaration type to the corresponding OpCode value type }
 function dt2op(const v: TExpressionDeclType): TOpValueType;
+
+{ Infers the expression declaration type from a variant's internal type }
 function VariantToExpressionDeclType(var v: Variant): TExpressionDeclType;
 
+{ Helper to parse a logical operation state from the text parser }
 function ParseOperationState(ParsingTool_: TTextParsing;
-  var cPos, bPos, ePos, BlockIndent, PropIndent: Integer; var pStates: TExpressionParsingState): TSymbolOperation;
+  var cPos, bPos, ePos, BlockIndent, PropIndent: Integer;
+  var pStates: TExpressionParsingState): TSymbolOperation;
 
+{ Main procedural parser that populates a TSymbolExpression }
 function ParseSymbol(ParsingTool_: TTextParsing; WorkSym: TSymbolExpression;
-  var cPos, bPos, ePos, BlockIndent, PropIndent: Integer; pStates: PExpressionParsingState): Boolean;
+  var cPos, bPos, ePos, BlockIndent, PropIndent: Integer;
+  pStates: PExpressionParsingState): Boolean;
 
+{ Overloaded entry points for parsing text into a TSymbolExpression.
+  These use the anonymous internal parser and accept different callback styles. }
 function ParseTextExpressionAsSymbol__(ParsingTool_: TTextParsing; const uName: SystemString;
-  const OnDeclValue_C: TOnDeclValue_C; const OnDeclValue_M: TOnDeclValue_M; const OnDeclValue_P: TOnDeclValue_P;
-  RefrenceOpRT: TOpCustomRunTime): TSymbolExpression;
+  const OnDeclValue_C: TOnDeclValue_C; const OnDeclValue_M: TOnDeclValue_M;
+  const OnDeclValue_P: TOnDeclValue_P; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression;
 
-{ parsing text as expression structor, backcall is TOnDeclValue_C }
+{ Public API: Parse text into Symbol Expression (Callback C style) }
 function ParseTextExpressionAsSymbol_C(ParsingTool_: TTextParsing; const uName: SystemString;
   const OnGetValue: TOnDeclValue_C; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
 
-{ parsing text as expression structor, backcall is TOnDeclValue_M }
+{ Public API: Parse text into Symbol Expression (Callback M style) }
 function ParseTextExpressionAsSymbol_M(ParsingTool_: TTextParsing; const uName: SystemString;
   const OnGetValue: TOnDeclValue_M; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
 
-{ parsing text as expression structor, backcall is TOnDeclValue_P }
+{ Public API: Parse text into Symbol Expression (Callback P style) }
 function ParseTextExpressionAsSymbol_P(ParsingTool_: TTextParsing; const uName: SystemString;
   const OnGetValue: TOnDeclValue_P; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
 
-{ parsing text as expression structor }
+{ Overloaded convenience wrappers for parsing with different parameter sets }
 function ParseTextExpressionAsSymbol(Special_ASCII_: TListPascalString;
   TextStyle: TTextStyle; const uName, ExpressionText: SystemString;
   const OnGetValue: TOnDeclValue_M; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
-
-{ parsing text as expression structor }
 function ParseTextExpressionAsSymbol(TextStyle: TTextStyle; const uName, ExpressionText: SystemString;
   const OnGetValue: TOnDeclValue_M; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
-
-{ parsing text as expression structor }
-function ParseTextExpressionAsSymbol(Special_ASCII_: TListPascalString; ExpressionText: SystemString; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
+function ParseTextExpressionAsSymbol(Special_ASCII_: TListPascalString; ExpressionText: SystemString;
+  RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
 function ParseTextExpressionAsSymbol(ExpressionText: SystemString; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
-
-{ parsing text as expression structor }
 function ParseTextExpressionAsSymbol(Special_ASCII_: TListPascalString; ExpressionText: SystemString): TSymbolExpression; overload;
 function ParseTextExpressionAsSymbol(ExpressionText: SystemString): TSymbolExpression; overload;
 
-{ parsing text as expression structor }
+{ More overloaded versions allowing specification of the TextParsing class }
 function ParseTextExpressionAsSymbol_M(Special_ASCII_: TListPascalString;
   TextEngClass: TTextParsingClass; TextStyle: TTextStyle; const uName, ExpressionText: SystemString;
   const OnGetValue: TOnDeclValue_M; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
-function ParseTextExpressionAsSymbol_M(TextEngClass: TTextParsingClass; TextStyle: TTextStyle; const uName, ExpressionText: SystemString;
-  const OnGetValue: TOnDeclValue_M; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
-
-{ parsing text as expression structor }
+function ParseTextExpressionAsSymbol_M(TextEngClass: TTextParsingClass; TextStyle: TTextStyle;
+  const uName, ExpressionText: SystemString; const OnGetValue: TOnDeclValue_M;
+  RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
 function ParseTextExpressionAsSymbol_C(Special_ASCII_: TListPascalString;
   TextEngClass: TTextParsingClass; TextStyle: TTextStyle; const uName, ExpressionText: SystemString;
   const OnGetValue: TOnDeclValue_C; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
-{ parsing text as expression structor }
-function ParseTextExpressionAsSymbol_C(TextEngClass: TTextParsingClass; TextStyle: TTextStyle; const uName, ExpressionText: SystemString;
-  const OnGetValue: TOnDeclValue_C; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
-
-{ parsing text as expression structor }
+function ParseTextExpressionAsSymbol_C(TextEngClass: TTextParsingClass; TextStyle: TTextStyle;
+  const uName, ExpressionText: SystemString; const OnGetValue: TOnDeclValue_C;
+  RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
 function ParseTextExpressionAsSymbol_P(Special_ASCII_: TListPascalString;
   TextEngClass: TTextParsingClass; TextStyle: TTextStyle; const uName, ExpressionText: SystemString;
   const OnGetValue: TOnDeclValue_P; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
-{ parsing text as expression structor }
-function ParseTextExpressionAsSymbol_P(TextEngClass: TTextParsingClass; TextStyle: TTextStyle; const uName, ExpressionText: SystemString;
-  const OnGetValue: TOnDeclValue_P; RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
+function ParseTextExpressionAsSymbol_P(TextEngClass: TTextParsingClass; TextStyle: TTextStyle;
+  const uName, ExpressionText: SystemString; const OnGetValue: TOnDeclValue_P;
+  RefrenceOpRT: TOpCustomRunTime): TSymbolExpression; overload;
 
-{ symbol priority }
+{
+  Applies standard mathematical precedence to a flat symbol list.
+  This is the first step of code optimization. It analyzes the list and inserts
+  virtual parentheses based on the priority table (e.g., multiplication before
+  addition).
+}
 function RebuildLogicalPrioritySymbol(Exps: TSymbolExpression): TSymbolExpression;
 
-{ format symbol }
+{
+  Full structural rebuild of the expression.
+  Handles nested parentheses, function arguments, and then delegates to
+  RebuildLogicalPrioritySymbol to resolve precedence. This produces a fully
+  hierarchical tree ready for OpCode generation.
+}
 function RebuildAllSymbol(Exps: TSymbolExpression): TSymbolExpression;
 
-{ build Z.OpCode }
-function BuildAsOpCode(DebugMode: Boolean; SymbExps: TSymbolExpression; const uName: SystemString; LineNo: Integer): TOpCode; overload;
+{
+  Converts a TSymbolExpression into a compiled TOpCode object.
+  This is the core code generation phase. It walks the hierarchical symbol tree
+  and instantiates corresponding operator/procedure OpCode classes.
+}
+function BuildAsOpCode(DebugMode: Boolean; SymbExps: TSymbolExpression;
+  const uName: SystemString; LineNo: Integer): TOpCode; overload;
 function BuildAsOpCode(SymbExps: TSymbolExpression): TOpCode; overload;
 function BuildAsOpCode(DebugMode: Boolean; SymbExps: TSymbolExpression): TOpCode; overload;
-function BuildAsOpCode(DebugMode: Boolean; TextStyle: TTextStyle; ExpressionText: SystemString): TOpCode; overload;
+function BuildAsOpCode(DebugMode: Boolean; TextStyle: TTextStyle;
+  ExpressionText: SystemString): TOpCode; overload;
 function BuildAsOpCode(TextStyle: TTextStyle; ExpressionText: SystemString): TOpCode; overload;
 function BuildAsOpCode(ExpressionText: SystemString): TOpCode; overload;
-function BuildAsOpCode(DebugMode: Boolean; TextStyle: TTextStyle; ExpressionText: SystemString; RefrenceOpRT: TOpCustomRunTime): TOpCode; overload;
-function BuildAsOpCode(TextStyle: TTextStyle; ExpressionText: SystemString; RefrenceOpRT: TOpCustomRunTime): TOpCode; overload;
+function BuildAsOpCode(DebugMode: Boolean; TextStyle: TTextStyle;
+  ExpressionText: SystemString; RefrenceOpRT: TOpCustomRunTime): TOpCode; overload;
+function BuildAsOpCode(TextStyle: TTextStyle; ExpressionText: SystemString;
+  RefrenceOpRT: TOpCustomRunTime): TOpCode; overload;
 function BuildAsOpCode(ExpressionText: SystemString; RefrenceOpRT: TOpCustomRunTime): TOpCode; overload;
 
-{ Evaluate Expression }
+{
+  Evaluates a text expression and returns the computed Variant result.
+  These functions combine parsing, rebuilding, compilation, and execution
+  into a single call. They utilize a global cache to skip recompilation.
+}
 function EvaluateExpressionValue_M(UsedCache: Boolean; Special_ASCII_: TListPascalString;
-  TextEngClass: TTextParsingClass; TextStyle: TTextStyle; ExpressionText: SystemString; const OnGetValue: TOnDeclValue_M): Variant;
+  TextEngClass: TTextParsingClass; TextStyle: TTextStyle; ExpressionText: SystemString;
+  const OnGetValue: TOnDeclValue_M): Variant;
 function EvaluateExpressionValue_C(UsedCache: Boolean; Special_ASCII_: TListPascalString;
-  TextEngClass: TTextParsingClass; TextStyle: TTextStyle; ExpressionText: SystemString; const OnGetValue: TOnDeclValue_C): Variant;
+  TextEngClass: TTextParsingClass; TextStyle: TTextStyle; ExpressionText: SystemString;
+  const OnGetValue: TOnDeclValue_C): Variant;
 function EvaluateExpressionValue_P(UsedCache: Boolean; Special_ASCII_: TListPascalString;
-  TextEngClass: TTextParsingClass; TextStyle: TTextStyle; ExpressionText: SystemString; const OnGetValue: TOnDeclValue_P): Variant;
+  TextEngClass: TTextParsingClass; TextStyle: TTextStyle; ExpressionText: SystemString;
+  const OnGetValue: TOnDeclValue_P): Variant;
 {$ENDREGION 'internal define'}
 
+{
+  Returns the global OpCode cache pool instance.
+  This cache stores compiled TOpCode objects keyed by their source string,
+  dramatically improving performance for repeated expressions.
+}
 function OpCache: TOpCode_Pool;
+
+{ Clears all items from the global OpCode cache. Useful for freeing memory. }
 procedure CleanOpCache();
 
-{ prototype: EvaluateExpressionValue }
+{
+  ----------------------------------------------------------------------------
+  High-Level Public API for Expression Evaluation
+  ----------------------------------------------------------------------------
+}
+
+{ Checks if an expression string is effectively empty or contains only whitespace/comments }
 function IsNullExpression(ExpressionText: SystemString; TextStyle: TTextStyle): Boolean;
-function IsSymbolVectorExpression(ExpressionText: SystemString; TextStyle: TTextStyle; Special_ASCII_: TListPascalString): Boolean; overload;
+
+{ Checks if the expression is a vector (contains commas or semicolons as top-level delimiters) }
+function IsSymbolVectorExpression(ExpressionText: SystemString; TextStyle: TTextStyle;
+  Special_ASCII_: TListPascalString): Boolean; overload;
 function IsSymbolVectorExpression(ExpressionText: SystemString; TextStyle: TTextStyle): Boolean; overload;
+
+{
+  The main workhorse evaluation function.
+  Supports optional OpCode caching, custom ASCII symbol lists, debug output,
+  text styles, custom runtime contexts, and constant variant lists.
+}
 function EvaluateExpressionValue(UsedCache: Boolean;
-  Special_ASCII_: TListPascalString; DebugMode: Boolean; TextStyle: TTextStyle; ExpressionText: SystemString;
-  opRT: TOpCustomRunTime; const_vl: THashVariantList): Variant; overload;
-function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString; DebugMode: Boolean; TextStyle: TTextStyle; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
+  Special_ASCII_: TListPascalString; DebugMode: Boolean; TextStyle: TTextStyle;
+  ExpressionText: SystemString; opRT: TOpCustomRunTime; const_vl: THashVariantList): Variant; overload;
 
-{ select used Cache }
-function EvaluateExpressionValue(UsedCache: Boolean; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
+function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString;
+  DebugMode: Boolean; TextStyle: TTextStyle; ExpressionText: SystemString;
+  opRT: TOpCustomRunTime): Variant; overload;
+
+{ Simplified overloads assuming default Pascal style and system runtime }
+function EvaluateExpressionValue(UsedCache: Boolean; ExpressionText: SystemString;
+  opRT: TOpCustomRunTime): Variant; overload;
 function EvaluateExpressionValue(UsedCache: Boolean; ExpressionText: SystemString): Variant; overload;
-function EvaluateExpressionValue(UsedCache: Boolean; TextStyle: TTextStyle; ExpressionText: SystemString): Variant; overload;
-function EvaluateExpressionValue(UsedCache: Boolean; TextStyle: TTextStyle; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
-function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString; DebugMode: Boolean; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
-function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
-function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString; DebugMode: Boolean; ExpressionText: SystemString): Variant; overload;
-function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString; ExpressionText: SystemString): Variant; overload;
-function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString; TextStyle: TTextStyle; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
+function EvaluateExpressionValue(UsedCache: Boolean; TextStyle: TTextStyle;
+  ExpressionText: SystemString): Variant; overload;
+function EvaluateExpressionValue(UsedCache: Boolean; TextStyle: TTextStyle;
+  ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
+function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString;
+  DebugMode: Boolean; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
+function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString;
+  ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
+function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString;
+  DebugMode: Boolean; ExpressionText: SystemString): Variant; overload;
+function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString;
+  ExpressionText: SystemString): Variant; overload;
+function EvaluateExpressionValue(UsedCache: Boolean; Special_ASCII_: TListPascalString;
+  TextStyle: TTextStyle; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
 
-{ used Cache }
+{ Non-cached default calls (UsedCache is implicitly True in most overloads below) }
 function EvaluateExpressionValue(ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
 function EvaluateExpressionValue(ExpressionText: SystemString): Variant; overload;
 function EvaluateExpressionValue(TextStyle: TTextStyle; ExpressionText: SystemString): Variant; overload;
-function EvaluateExpressionValue(TextStyle: TTextStyle; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
-function EvaluateExpressionValue(Special_ASCII_: TListPascalString; DebugMode: Boolean; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
-function EvaluateExpressionValue(Special_ASCII_: TListPascalString; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
-function EvaluateExpressionValue(Special_ASCII_: TListPascalString; DebugMode: Boolean; ExpressionText: SystemString): Variant; overload;
+function EvaluateExpressionValue(TextStyle: TTextStyle; ExpressionText: SystemString;
+  opRT: TOpCustomRunTime): Variant; overload;
+function EvaluateExpressionValue(Special_ASCII_: TListPascalString; DebugMode: Boolean;
+  ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
+function EvaluateExpressionValue(Special_ASCII_: TListPascalString; ExpressionText: SystemString;
+  opRT: TOpCustomRunTime): Variant; overload;
+function EvaluateExpressionValue(Special_ASCII_: TListPascalString; DebugMode: Boolean;
+  ExpressionText: SystemString): Variant; overload;
 function EvaluateExpressionValue(Special_ASCII_: TListPascalString; ExpressionText: SystemString): Variant; overload;
-function EvaluateExpressionValue(Special_ASCII_: TListPascalString; TextStyle: TTextStyle; ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
+function EvaluateExpressionValue(Special_ASCII_: TListPascalString; TextStyle: TTextStyle;
+  ExpressionText: SystemString; opRT: TOpCustomRunTime): Variant; overload;
 
-{ Evaluate multi Expression as variant Vector }
-function EvaluateExpressionVector(DebugMode, UsedCache: Boolean; Special_ASCII_: TListPascalString; TextStyle: TTextStyle; ExpressionText: SystemString;
+{
+  Vector Evaluation: Splits the input text by comma/semicolon and evaluates
+  each segment separately, returning an array of Variants.
+}
+function EvaluateExpressionVector(DebugMode, UsedCache: Boolean;
+  Special_ASCII_: TListPascalString; TextStyle: TTextStyle; ExpressionText: SystemString;
   opRT: TOpCustomRunTime; const_vl: THashVariantList): TExpressionValueVector; overload;
-function EvaluateExpressionVector(UsedCache: Boolean; Special_ASCII_: TListPascalString; TextStyle: TTextStyle; ExpressionText: SystemString;
-  opRT: TOpCustomRunTime; const_vl: THashVariantList): TExpressionValueVector; overload;
-function EvaluateExpressionVector(Special_ASCII_: TListPascalString; TextStyle: TTextStyle; ExpressionText: SystemString;
-  opRT: TOpCustomRunTime; const_vl: THashVariantList): TExpressionValueVector; overload;
-function EvaluateExpressionVector(ExpressionText: SystemString; opRT: TOpCustomRunTime; const_vl: THashVariantList): TExpressionValueVector; overload;
-function EvaluateExpressionVector(ExpressionText: SystemString; const_vl: THashVariantList): TExpressionValueVector; overload;
-function EvaluateExpressionVector(ExpressionText: SystemString; TextStyle: TTextStyle): TExpressionValueVector; overload;
+function EvaluateExpressionVector(UsedCache: Boolean; Special_ASCII_: TListPascalString;
+  TextStyle: TTextStyle; ExpressionText: SystemString; opRT: TOpCustomRunTime;
+  const_vl: THashVariantList): TExpressionValueVector; overload;
+function EvaluateExpressionVector(Special_ASCII_: TListPascalString; TextStyle: TTextStyle;
+  ExpressionText: SystemString; opRT: TOpCustomRunTime;
+  const_vl: THashVariantList): TExpressionValueVector; overload;
+function EvaluateExpressionVector(ExpressionText: SystemString; opRT: TOpCustomRunTime;
+  const_vl: THashVariantList): TExpressionValueVector; overload;
+function EvaluateExpressionVector(ExpressionText: SystemString;
+  const_vl: THashVariantList): TExpressionValueVector; overload;
+function EvaluateExpressionVector(ExpressionText: SystemString;
+  TextStyle: TTextStyle): TExpressionValueVector; overload;
 function EvaluateExpressionVector(ExpressionText: SystemString): TExpressionValueVector; overload;
 
-{ Evaluate multi Expression as variant matrix }
-function EvaluateExpressionMatrix(W, H: Integer; Special_ASCII_: TListPascalString; TextStyle: TTextStyle; ExpressionText: SystemString;
+{
+  Matrix Evaluation: Extracts a flat vector from the expression and re-shapes
+  it into a 2D matrix of size Width x Height.
+}
+function EvaluateExpressionMatrix(W, H: Integer; Special_ASCII_: TListPascalString;
+  TextStyle: TTextStyle; ExpressionText: SystemString; opRT: TOpCustomRunTime;
+  const_vl: THashVariantList): TExpressionValueMatrix; overload;
+function EvaluateExpressionMatrix(W, H: Integer; ExpressionText: SystemString;
   opRT: TOpCustomRunTime; const_vl: THashVariantList): TExpressionValueMatrix; overload;
-function EvaluateExpressionMatrix(W, H: Integer; ExpressionText: SystemString; opRT: TOpCustomRunTime; const_vl: THashVariantList): TExpressionValueMatrix; overload;
-function EvaluateExpressionMatrix(W, H: Integer; ExpressionText: SystemString; const_vl: THashVariantList): TExpressionValueMatrix; overload;
-function EvaluateExpressionMatrix(W, H: Integer; ExpressionText: SystemString; TextStyle: TTextStyle): TExpressionValueMatrix; overload;
+function EvaluateExpressionMatrix(W, H: Integer; ExpressionText: SystemString;
+  const_vl: THashVariantList): TExpressionValueMatrix; overload;
+function EvaluateExpressionMatrix(W, H: Integer; ExpressionText: SystemString;
+  TextStyle: TTextStyle): TExpressionValueMatrix; overload;
 function EvaluateExpressionMatrix(W, H: Integer; ExpressionText: SystemString): TExpressionValueMatrix; overload;
 
-{ easy API }
+{
+  ----------------------------------------------------------------------------
+  Ultra-simple Helper Functions (EStr = Expression String)
+  These provide one-liner evaluation for common data types with default fallbacks.
+  ----------------------------------------------------------------------------
+}
 function EStr(s: U_String): U_String;
 function EStrToBool(s: U_String; default: Boolean): Boolean; overload;
 function EStrToBool(s: U_String): Boolean; overload;
@@ -295,15 +496,21 @@ function EStrToSingle(s: U_String; default: Single): Single; overload;
 function EStrToSingle(s: U_String): Single; overload;
 function EStrToDouble(s: U_String; default: Double): Double; overload;
 function EStrToDouble(s: U_String): Double; overload;
+
+{ Checks if a variant result is null/error }
 function ExpressionValueIsError(v: Variant): Boolean;
+
+{ Checks if any element in a vector is null/error }
 function ExpressionValueVectorIsError(v: TExpressionValueVector): Boolean;
 
-{ print }
+{ Converts a variant vector back to a readable string }
 function ExpressionValueVectorToStr(v: TExpressionValueVector): TPascalString;
+
+{ Outputs vector/matrix results to the status console (debugging) }
 procedure DoStatusE(v: TExpressionValueVector); overload;
 procedure DoStatusE(v: TExpressionValueMatrix); overload;
 
-{ test }
+{ Unit test procedure for validating vector and matrix evaluation }
 procedure EvaluateExpressionVectorAndMatrix_test_;
 
 implementation

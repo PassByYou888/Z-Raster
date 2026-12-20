@@ -30,10 +30,20 @@ end;
 function Vertex_ComputeNearest(const Sender: TZRVertex; const Sampler: TMZR; const X, Y: TGeoFloat): TRColor;
 var
   tu0, tv0: Integer;
+  cX, cY: TGeoFloat;
 begin
   if Sender.LockSamplerCoord and ((X < 0) or (X > 1) or (Y < 0) or (Y > 1)) then
     begin
-      Result := RColor(0, 0, 0, $FF);
+      { Out-of-range interpolation fringe (rotation / affine projection): clamp the
+        coordinate to the source edge texel.  The old fallback returned opaque black,
+        which painted a dark fringe along every rotated raster. }
+      cX := X;
+      cY := Y;
+      if cX < 0 then cX := 0 else if cX > 1 then cX := 1;
+      if cY < 0 then cY := 0 else if cY > 1 then cY := 1;
+      tu0 := ClampInt(Trunc(cX * Sampler.Width0), 0, Sampler.Width0i);
+      tv0 := ClampInt(Trunc(cY * Sampler.Height0), 0, Sampler.Height0i);
+      Result := Sampler.FastPixel[tu0, tv0];
       exit;
     end;
   tu0 := ClampInt(Trunc(TexCoordWrapRepeat(X) * (Sampler.Width0)), 0, Sampler.Width0i);
@@ -41,11 +51,58 @@ begin
   Result := Sampler.FastPixel[tu0, tv0];
 end;
 
+{ Area reconstruction of a minified fragment.
+
+  Sender.FilterSigmaX/Y is the residual footprint in texels of Sampler: the
+  projection is already reduced by 2^level, and this many level texels are
+  left per destination pixel.  Integrating a box of exactly that width over
+  the level gives one area filter of the whole footprint, instead of the
+  bilinear kernel used before, which added a full level texel of blur on top
+  of the reduction (1.7 to 3 times too wide, the foggy look).
+  Sigma is 1 whenever no reduction happened, and the caller then uses plain
+  bilinear, which is the same set of weights - the two paths are continuous.
+  Colour is accumulated premultiplied: a transparent neighbour must not pull
+  the mean towards black. }
+function Vertex_ComputeArea(const Sender: TZRVertex; const Sampler: TMZR; const cX, cY: TGeoFloat): TRColor;
+const
+  C_FF: Single = $FF;
+var
+  wx, wy: TAreaWeights;
+  kx, ky: Integer;
+  ce: TRColorEntry;
+  w: TGeoFloat;
+  aR, aG, aB, aA: TGeoFloat;
+begin
+  Area_Filter_Weights(TexCoordWrapRepeat(cX) * Sampler.Width0, Sender.FilterSigmaX, Sampler.Width0i, wx);
+  Area_Filter_Weights(TexCoordWrapRepeat(cY) * Sampler.Height0, Sender.FilterSigmaY, Sampler.Height0i, wy);
+
+  aR := 0;
+  aG := 0;
+  aB := 0;
+  aA := 0;
+  for kx := 0 to wx.Count - 1 do
+    for ky := 0 to wy.Count - 1 do
+      begin
+        ce.BGRA := Sampler.FastPixel[wx.Index[kx], wy.Index[ky]];
+        w := wx.Weight[kx] * wy.Weight[ky];
+        aR := aR + (ce.R / C_FF) * (ce.A / C_FF) * w;
+        aG := aG + (ce.G / C_FF) * (ce.A / C_FF) * w;
+        aB := aB + (ce.B / C_FF) * (ce.A / C_FF) * w;
+        aA := aA + (ce.A / C_FF) * w;
+      end;
+
+  if aA > 0 then
+      Result := RColorF(aR / aA, aG / aA, aB / aA, aA)
+  else
+      Result := RColor(0, 0, 0, 0);
+end;
+
 function Vertex_ComputeLinear(const Sender: TZRVertex; const Sampler: TMZR; const X, Y: TGeoFloat): TRColor;
 const
   C_FF: Single = $FF;
 var
   fx, fy: TGeoFloat;
+  cX, cY: TGeoFloat;
   i_x, i_y: Integer;
   i_x2, i_y2: Integer;
   delta_x, delta_y: TGeoFloat;
@@ -53,13 +110,23 @@ var
   c1, c2, c3, c4: TRColorEntry;
   R, G, B, A: TGeoFloat;
 begin
-  if Sender.LockSamplerCoord and ((X < 0) or (X > 1) or (Y < 0) or (Y > 1)) then
+  cX := X;
+  cY := Y;
+  if Sender.LockSamplerCoord and ((cX < 0) or (cX > 1) or (cY < 0) or (cY > 1)) then
     begin
-      Result := RColor(0, 0, 0, $FF);
+      { clamp-to-edge instead of the old opaque-black fringe; see the nearest variant }
+      if cX < 0 then cX := 0 else if cX > 1 then cX := 1;
+      if cY < 0 then cY := 0 else if cY > 1 then cY := 1;
+    end;
+  if (Sender.FilterSigmaX > 1) or (Sender.FilterSigmaY > 1) then
+    begin
+      { minified: the footprint is wider than one texel, gather it }
+      Result := Vertex_ComputeArea(Sender, Sampler, cX, cY);
       exit;
     end;
-  fx := TexCoordWrapRepeat(X) * Sampler.Width0;
-  fy := TexCoordWrapRepeat(Y) * Sampler.Height0;
+
+  fx := TexCoordWrapRepeat(cX) * Sampler.Width0;
+  fy := TexCoordWrapRepeat(cY) * Sampler.Height0;
 
   i_x := ClampInt(Trunc(fx), 0, Sampler.Width0i);
   i_y := ClampInt(Trunc(fy), 0, Sampler.Height0i);
@@ -141,6 +208,12 @@ var
   i, j, row_last_x, row_frag_count, bitDst: Int64;
   Determinant: TGeoFloat;
   attr_u, attr_v: TBilerpConsts;
+  // progressive downsampling state
+  ld_tex: TMZR;
+  ld_level_x, ld_level_y: Integer;
+  footprint_x, footprint_y: TGeoFloat;
+  offset_tri: TTriangle;
+  tex_alpha: Cardinal;
 
   // parallel
 {$IFDEF Parallel}
@@ -228,7 +301,7 @@ var
 {$IFDEF FPC}
   procedure Nested_ParallelFor(pass: Integer);
   begin
-    FillFragment(FS, sc, tex,
+    FillFragment(FS, sc, ld_tex, tex_alpha,
       FragmentParamArry[pass].bitDst,
       FragmentParamArry[pass].j,
       FragmentParamArry[pass].start_x,
@@ -248,8 +321,70 @@ begin
   Determinant := ComputeDeterminant;
   if Determinant = 0 then
       exit;
+
+  { Progressive downsampling (mip selection).
+    When one destination pixel covers more than one source texel, a single
+    bilinear footprint walks over the source in jumps and silently drops whole
+    texel rows/columns, which is exactly the aliasing this pass fixes.  The
+    per-axis texel footprint is measured from the UV Jacobian rows and, once an
+    axis exceeds one texel, the sampler is replaced by a pre-reduced level of
+    the same image (repeated 2x2 box averaging, built on demand and cached on
+    the sampler, one halving count per axis).
+    The level keeps the full image extent, so the normalized triangle
+    coordinates stay valid; only the half-texel centre shift follows the
+    resolution that is really sampled. }
   attr_u := ComputeInterpolationConsts(Determinant, SamplerTri[0, 0], SamplerTri[1, 0], SamplerTri[2, 0]);
   attr_v := ComputeInterpolationConsts(Determinant, SamplerTri[0, 1], SamplerTri[1, 1], SamplerTri[2, 1]);
+
+  ld_tex := tex;
+  ld_level_x := 0;
+  ld_level_y := 0;
+  FilterSigmaX := 1.0;
+  FilterSigmaY := 1.0;
+  { LOD is skipped when the sampler is the destination itself: the reduced
+    level would be built from a raster that is being written at this moment,
+    so it could only capture a half drawn image.  Self projection (or any
+    effect that samples its own window) keeps the plain single tap, which
+    cannot be wrong here because source and destination share a texel grid. }
+  if (tex <> nil) and (tex <> Window) and SamplerLOD and (FS <> fsSolid) then
+    begin
+      Texture_Footprint_Axis(attr_u.A, attr_u.B, attr_v.A, attr_v.B, tex.Width0, tex.Height0, footprint_x, footprint_y);
+      ld_level_x := Downsample_SelectLevel(footprint_x);
+      ld_level_y := Downsample_SelectLevel(footprint_y);
+      if (ld_level_x > 0) or (ld_level_y > 0) then
+          ld_tex := tex.Downsample_Level(ld_level_x, ld_level_y);
+
+      { residual footprint in texels of the level that will be sampled; by
+        construction of Downsample_SelectLevel it lies in [1, 2).  The linear
+        sampler integrates a box of exactly this width, so the level reduction
+        and the reconstruction add up to one area filter of the true footprint
+        instead of two filters in series. }
+      FilterSigmaX := footprint_x;
+      FilterSigmaY := footprint_y;
+      if ld_level_x > 0 then
+          FilterSigmaX := footprint_x / (Int64(1) shl ld_level_x);
+      if ld_level_y > 0 then
+          FilterSigmaY := footprint_y / (Int64(1) shl ld_level_y);
+      if FilterSigmaX < 1 then FilterSigmaX := 1;
+      if FilterSigmaY < 1 then FilterSigmaY := 1;
+      // five taps per axis cover a residual below four texels; a larger value
+      // can only come from a degenerate level request, clamp it
+      if FilterSigmaX > 4 then FilterSigmaX := 4;
+      if FilterSigmaY > 4 then FilterSigmaY := 4;
+    end;
+
+  tex_alpha := $FF;
+  if tex <> nil then
+      tex_alpha := tex.MasterAlpha;
+
+  // texel centre offset, expressed at the resolution that is actually sampled
+  offset_tri := SamplerTri;
+  if (tex <> nil) and (ld_tex <> nil) then
+    begin
+      offset_tri := TriSub(SamplerTri, Vec2(0.5 / umlMax(1.0, ld_tex.Width0), 0.5 / umlMax(1.0, ld_tex.Height0)));
+      attr_u := ComputeInterpolationConsts(Determinant, offset_tri[0, 0], offset_tri[1, 0], offset_tri[2, 0]);
+      attr_v := ComputeInterpolationConsts(Determinant, offset_tri[0, 1], offset_tri[1, 1], offset_tri[2, 1]);
+    end;
 
   // prepare parallel
 {$IFDEF Parallel}
@@ -299,7 +434,7 @@ begin
                 end
               else
 {$ENDIF Parallel}
-                  FillFragment(FS, sc, tex, bitDst, j, row_last_x + 1 - row_frag_count, row_frag_count, attr_v, attr_u);
+                  FillFragment(FS, sc, ld_tex, tex_alpha, bitDst, j, row_last_x + 1 - row_frag_count, row_frag_count, attr_v, attr_u);
             end;
         end;
       inc(CY1, DX12);
@@ -317,7 +452,7 @@ begin
 {$ELSE FPC}
       DelphiParallelFor(0, FragmentParamNum - 1, procedure(pass: Integer)
         begin
-          FillFragment(FS, sc, tex,
+          FillFragment(FS, sc, ld_tex, tex_alpha,
             FragmentParamArry[pass].bitDst,
             FragmentParamArry[pass].j,
             FragmentParamArry[pass].start_x,
@@ -330,7 +465,7 @@ begin
 {$ENDIF Parallel}
 end;
 
-procedure TZRVertex.FillFragment(const FS: TFragmentSampling; const sc: TRColor; const tex: TMZR;
+procedure TZRVertex.FillFragment(const FS: TFragmentSampling; const sc: TRColor; const tex: TMZR; const texAlpha: Cardinal;
 const bitDst, j, start_x, frag_count: Int64; var attr_v, attr_u: TBilerpConsts);
 var
   i, bitX: Int64;
@@ -353,8 +488,11 @@ begin
                     A := umlMax(A, TRColorEntry(sc).A);
                 BlendMem(sc, Window.FBits^[bitX]);
               end;
-            fsNearest: ComputeBlend(Self, ComputeNearest(Self, tex, X, Y), tex.MasterAlpha, Window.FBits^[bitX]);
-            fsLinear: ComputeBlend(Self, ComputeLinear(Self, tex, X, Y), tex.MasterAlpha, Window.FBits^[bitX]);
+            { texAlpha is the master alpha of the original sampler: when the
+              fragment is read from a downsampled level, tex is that level and
+              must not decide the blend weight }
+            fsNearest: ComputeBlend(Self, ComputeNearest(Self, tex, X, Y), texAlpha, Window.FBits^[bitX]);
+            fsLinear: ComputeBlend(Self, ComputeLinear(Self, tex, X, Y), texAlpha, Window.FBits^[bitX]);
           end;
         end;
 
@@ -365,17 +503,41 @@ begin
     end;
 end;
 
+{ The per pixel writer id map must be as big as the destination raster, and the
+  destination can be resized long after this vertex was built - the glyph
+  capture raster changes size with every font size it meets, and the host
+  re-sizes its page when the window changes.  A stale map is not cosmetic:
+  FillFragment and the axis aligned blit both write one byte per destination
+  pixel, so a short map is a heap overwrite.  Called by every draw path,
+  including the ones that run inside a BeginUpdate batch, because the batch
+  guard in NewWriterBuffer would otherwise skip the check. }
+procedure TZRVertex.EnsureWriterBuffer;
+var
+  n: Int64;
+begin
+  n := Int64(Window.Width) * Window.Height;
+  if (n <= 0) or (length(FNearestWriteBuffer) = n) then
+      exit;
+  SetLength(FNearestWriteBuffer, n);
+  FillPtrByte(@FNearestWriteBuffer[0], n, 0);
+  { a fresh map means the ids of the previous geometry are meaningless }
+  FNearestWriterID := 0;
+  WindowSize := n;
+end;
+
 procedure TZRVertex.NewWriterBuffer;
 var
   old: Byte;
 begin
+  EnsureWriterBuffer;
   if FCurrentUpdate > 0 then
       exit;
   old := FNearestWriterID;
   inc(FNearestWriterID);
   if FNearestWriterID < old then
     begin
-      FillPtrByte(@FNearestWriteBuffer[0], length(FNearestWriteBuffer), FNearestWriterID);
+      if length(FNearestWriteBuffer) > 0 then
+          FillPtrByte(@FNearestWriteBuffer[0], length(FNearestWriteBuffer), FNearestWriterID);
       inc(FNearestWriterID);
     end;
 end;
@@ -421,8 +583,10 @@ begin
       SwapVec2(nSamplerTri[1], nSamplerTri[2]);
     end;
 
-  // offset texel centers
-  nSamplerTri := TriSub(nSamplerTri, Vec2(1.0 / (2.0 * Sampler.Width0), 1.0 / (2.0 * Sampler.Height0)));
+  { No texel-centre offset here: RasterizeTriangle applies it after the
+    downsampling level is known, because the shift is one half texel of the
+    level that is actually sampled, not of the source. }
+
   // scale vertices to pixel grid
   nRenderTri := TriRound(TriMul(nRenderTri, Window.Size0));
 
@@ -468,6 +632,9 @@ begin
   ComputeNearest := Vertex_ComputeNearest;
   ComputeLinear := Vertex_ComputeLinear;
   LockSamplerCoord := True;
+  SamplerLOD := True;
+  FilterSigmaX := 1.0;
+  FilterSigmaY := 1.0;
   LocalParallel := True;
   Window := raster;
   WindowSize := Window.Width * Window.Height;
@@ -534,12 +701,275 @@ begin
   internal_Draw(RenderTri, Sampler);
 end;
 
+{ Axis aligned projection of a bitmap, the common case in these pages.
+
+  The general path splits the quad into two triangles and runs the half space
+  rasterizer: a barycentric setup per triangle and, for every pixel, a 2x2
+  bilinear gather.  Measured on the ported pages that is 69 ns per pixel, six
+  times the price of a plain blend.  It also samples half a texel early, so a
+  1:1 projection does not even come back as the source it was given - the
+  oracle in Temp/bench shows a barcode returned one texel shifted and half a
+  texel blurred.  Both branches below sample at the pixel centre, which is
+  where the half texel belongs:
+
+  - identical sizes: the operation is a row copy wrapped in the ordinary
+    blend, and it reproduces the source pixel for pixel;
+  - a small uniform scale (0.75 to 1.25): one fixed point bilinear tap, which
+    is what the fitted page needs when the client is a little smaller than the
+    design box.  Outside that range the call falls through to the triangles,
+    which is where the downsampling pyramid lives and what keeps heavy
+    minification free of aliasing.  Rotation always falls through. }
+function TZRVertex.TryDrawRectAxis(const SamVec, RenVec: TV2Rect4;
+  const Sampler: TMZR; const alpha: TGeoFloat): Boolean;
+const
+  CEps = 1E-4;
+  CScaleMin = 0.75;
+  CScaleMax = 1.25;
+var
+  sx0, sy0, sx1, sy1: Integer;
+  dx0, dy0, dx1, dy1: Integer;
+  sw, sh, dw, dh: Integer;
+  x, y, ix, iy, ix2, iy2, wx, wy, w0x, w0y: Integer;
+  sIdx, sIdx2, dIdx: Int64;
+  srcBits, dstBits: PRColorArray;
+  wb: PByte;
+  ma: Cardinal;
+  exact: Boolean;
+  stepX, stepY, remX, remY, accX, accY: Int64;
+  fbX, fbY: Int64;
+  c00, c10, c01, c11, out: TRColorEntry;
+  rowA, rowB: PRColorArray;
+
+  { the four corners must form an axis aligned box, in the order the record
+    stores them LT, RT, RB, LB; TVec2 is a plain [0..1] array, 0 is x }
+  function AxisBox(const R: TV2Rect4; out x0, y0, x1, y1: TGeoFloat): Boolean;
+  begin
+    Result := False;
+    if Abs(R.LeftTop[1] - R.RightTop[1]) > CEps then
+        exit;
+    if Abs(R.LeftBottom[1] - R.RightBottom[1]) > CEps then
+        exit;
+    if Abs(R.LeftTop[0] - R.LeftBottom[0]) > CEps then
+        exit;
+    if Abs(R.RightTop[0] - R.RightBottom[0]) > CEps then
+        exit;
+    x0 := R.LeftTop[0];
+    y0 := R.LeftTop[1];
+    x1 := R.RightBottom[0];
+    y1 := R.RightBottom[1];
+    Result := (x1 > x0) and (y1 > y0);
+  end;
+
+  { the sampling coordinate in 16.16 texel units, one texel centre-relative
+    value per destination pixel: subtract half a texel to reach index space,
+    which is what makes the tap land on the texel centre }
+  procedure TapCoord(const acc: Int64; const span: Integer; out i, frac: Integer);
+  var
+    t: Int64;
+  begin
+    t := acc - 32768;
+    if t <= 0 then
+      begin
+        i := 0;
+        frac := 0;
+        exit;
+      end;
+    i := t shr 16;
+    frac := Integer(t and $FFFF);
+    if i >= span - 1 then
+      begin
+        i := span - 1;
+        frac := 0;
+      end;
+  end;
+
+var
+  fx0, fy0, fx1, fy1: TGeoFloat;
+  gx0, gy0, gx1, gy1: TGeoFloat;
+  qx, qy: Int64;
+
+begin
+  Result := False;
+  if not VertexAxisBlitFastPath then
+      exit;
+  if (Sampler = nil) or (Sampler.Width < 1) or (Sampler.Height < 1) then
+      exit;
+  if not AxisBox(SamVec, fx0, fy0, fx1, fy1) then
+      exit;
+  if not AxisBox(RenVec, gx0, gy0, gx1, gy1) then
+      exit;
+
+  { the source rectangle indexes texels, so it has to be integral; the
+    destination is a position on screen and gets rounded, which is what the
+    rasterizer does to its triangle corners as well }
+  sx0 := Round(fx0);
+  sy0 := Round(fy0);
+  sx1 := Round(fx1);
+  sy1 := Round(fy1);
+  if (Abs(fx0 - sx0) > CEps) or (Abs(fy0 - sy0) > CEps) or
+     (Abs(fx1 - sx1) > CEps) or (Abs(fy1 - sy1) > CEps) then
+      exit;
+
+  dx0 := Round(gx0);
+  dy0 := Round(gy0);
+  dx1 := Round(gx1);
+  dy1 := Round(gy1);
+
+  sw := sx1 - sx0;
+  sh := sy1 - sy0;
+  dw := dx1 - dx0;
+  dh := dy1 - dy0;
+  if (sw <= 0) or (sh <= 0) or (dw <= 0) or (dh <= 0) then
+      exit;
+
+  exact := (sw = dw) and (sh = dh);
+  if not exact then
+    begin
+      { only a mild resample: heavier minification belongs to the pyramid }
+      if (dw < sw * CScaleMin) or (dw > sw * CScaleMax) then
+          exit;
+      if (dh < sh * CScaleMin) or (dh > sh * CScaleMax) then
+          exit;
+    end;
+
+  { the triangle path clips to the window and to the source; reproducing those
+    edge rules here would cost more than the two triangles it saves }
+  if (dx0 < 0) or (dy0 < 0) or (dx1 > Window.Width) or (dy1 > Window.Height) then
+      exit;
+  if (sx0 < 0) or (sy0 < 0) or (sx1 > Sampler.Width) or (sy1 > Sampler.Height) then
+      exit;
+  if length(FNearestWriteBuffer) <= 0 then
+      exit;
+
+  Sampler.ReadyBits();
+  srcBits := Sampler.FBits;
+  { A sampler with no pixels of its own must keep using the triangle path: the
+    font rasterizer projects into exactly such a sampler (SetWorkMemory(nil, w,
+    h) sets the coordinate space and leaves the bits nil) and does the real
+    sampling in its own hooks.  Reading texels here would walk a nil buffer. }
+  if srcBits = nil then
+      exit;
+  dstBits := Window.FBits;
+  wb := @FNearestWriteBuffer[0];
+
+  { same master alpha arithmetic as internal_Draw, so a per call alpha means
+    exactly what it meant on the triangle path }
+  ma := Sampler.MasterAlpha;
+  if alpha > 1.0 then
+      Sampler.MasterAlpha := ClampByte(Trunc(alpha))
+  else
+      Sampler.MasterAlpha := ClampByte(Trunc(alpha * $FF));
+  try
+    if exact then
+      begin
+        for y := 0 to dh - 1 do
+          begin
+            sIdx := Int64(sy0 + y) * Sampler.Width + sx0;
+            dIdx := Int64(dy0 + y) * Window.Width + dx0;
+            for x := 0 to dw - 1 do
+              begin
+                { one writer id per quadr, so two overlapping projections in
+                  the same batch do not blend twice; the rule FillFragment
+                  applies }
+                if wb[dIdx] <> FNearestWriterID then
+                  begin
+                    wb[dIdx] := FNearestWriterID;
+                    ComputeBlend(Self, srcBits^[sIdx], Sampler.MasterAlpha, dstBits^[dIdx]);
+                  end;
+                inc(sIdx);
+                inc(dIdx);
+              end;
+          end;
+      end
+    else
+      begin
+        { exact fixed point stepping: stepX is the texels per destination pixel
+          in 16.16 and remX carries the division remainder, so 1500 pixels do
+          not drift by a fraction of a texel }
+        stepX := (Int64(sw) shl 16) div dw;
+        remX := (Int64(sw) shl 16) mod dw;
+        stepY := (Int64(sh) shl 16) div dh;
+        remY := (Int64(sh) shl 16) mod dh;
+        accY := (Int64(sy0) shl 16) + ((Int64(sh) shl 15) div dh);
+        qy := 0;
+        for y := 0 to dh - 1 do
+          begin
+            TapCoord(accY, sh, iy, wy);
+            iy2 := iy + 1;
+            if iy2 > sh - 1 then
+                iy2 := sh - 1;
+            w0y := 256 - (wy shr 8);
+            wy := wy shr 8;
+            { the two source rows are resolved once per row: recomputing
+              sy0 + iy times the stride four times per pixel was the single
+              most expensive thing in this loop }
+            { NativeUInt is the portable spelling: Delphi 13 removed PtrUInt
+              from System, while NativeUInt exists in every Delphi and FPC. }
+            rowA := PRColorArray(NativeUInt(srcBits) + NativeUInt(sy0 + iy) * NativeUInt(Sampler.Width) * SizeOf(TRColor));
+            rowB := PRColorArray(NativeUInt(srcBits) + NativeUInt(sy0 + iy2) * NativeUInt(Sampler.Width) * SizeOf(TRColor));
+
+            accX := (Int64(sx0) shl 16) + ((Int64(sw) shl 15) div dw);
+            qx := 0;
+            dIdx := Int64(dy0 + y) * Window.Width + dx0;
+            for x := 0 to dw - 1 do
+              begin
+                TapCoord(accX, sw, ix, wx);
+                ix2 := ix + 1;
+                if ix2 > sw - 1 then
+                    ix2 := sw - 1;
+                w0x := 256 - (wx shr 8);
+                wx := wx shr 8;
+
+                c00.BGRA := rowA^[ix];
+                c10.BGRA := rowA^[ix2];
+                c01.BGRA := rowB^[ix];
+                c11.BGRA := rowB^[ix2];
+
+                out.R := ((c00.R * w0x + c10.R * wx) * w0y + (c01.R * w0x + c11.R * wx) * wy) shr 16;
+                out.G := ((c00.G * w0x + c10.G * wx) * w0y + (c01.G * w0x + c11.G * wx) * wy) shr 16;
+                out.B := ((c00.B * w0x + c10.B * wx) * w0y + (c01.B * w0x + c11.B * wx) * wy) shr 16;
+                out.A := ((c00.A * w0x + c10.A * wx) * w0y + (c01.A * w0x + c11.A * wx) * wy) shr 16;
+
+                if wb[dIdx] <> FNearestWriterID then
+                  begin
+                    wb[dIdx] := FNearestWriterID;
+                    ComputeBlend(Self, out.BGRA, Sampler.MasterAlpha, dstBits^[dIdx]);
+                  end;
+
+                inc(accX, stepX);
+                inc(qx, remX);
+                while qx >= dw do
+                  begin
+                    dec(qx, dw);
+                    inc(accX);
+                  end;
+                inc(dIdx);
+              end;
+
+            inc(accY, stepY);
+            inc(qy, remY);
+            while qy >= dh do
+              begin
+                dec(qy, dh);
+                inc(accY);
+              end;
+          end;
+      end;
+  finally
+      Sampler.MasterAlpha := ma;
+  end;
+  Result := True;
+end;
+
 procedure TZRVertex.DrawRect(const SamVec, RenVec: TV2Rect4; const Sampler: TMZR; const bilinear_sampling: Boolean; const alpha: TGeoFloat);
 var
   SV, RV: TV2Rect4;
   SamplerTri, RenderTri: TTriangle;
 begin
   NewWriterBuffer;
+  if TryDrawRectAxis(SamVec, RenVec, Sampler, alpha) then
+      exit;
+
   SV := SamVec.Div_(Sampler.Size0);
   RV := RenVec.Div_(Window.Size0);
 

@@ -310,12 +310,17 @@ end;
 
 procedure TAggPixelFormatProcessor.PreMultiply;
 begin
-  ForEachPixel(@Self, @PixelPreMultiply);
+  { Pass the object reference itself, not @Self. The callback signature takes
+    TAggPixelFormatProcessor by value (a reference); @Self would pass the
+    address of the local Self variable, i.e. one extra level of indirection,
+    and the first field access inside Order32ForEachPixel would read garbage. }
+  ForEachPixel(Self, @PixelPreMultiply);
 end;
 
 procedure TAggPixelFormatProcessor.DeMultiply;
 begin
-  ForEachPixel(@Self, @PixelDeMultiply);
+  { Same reasoning as PreMultiply: Self, never @Self. }
+  ForEachPixel(Self, @PixelDeMultiply);
 end;
 
 procedure PixelFormatUndefined(var PixF: TAggPixelFormatProcessor);

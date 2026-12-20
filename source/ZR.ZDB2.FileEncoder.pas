@@ -1,6 +1,57 @@
-{ ****************************************************************************** }
-{ * ZDB 2.0 file support                                                       * }
-{ ****************************************************************************** }
+﻿(*
+  *  ZDB2 File Encoder/Decoder – Archive and Packaging Layer
+  *
+  *  This unit provides a high‑performance file archiving and compression solution
+  *  built on top of the ZDB2 core storage engine. It is designed for packaging
+  *  large numbers of files (e.g., application installers, asset bundles, data
+  *  distribution packages) into a single, compact, and optionally encrypted
+  *  ZDB2 container, with parallel compression and decompression for maximum
+  *  throughput.
+  *
+  *  Architecture Overview
+  *  ---------------------
+  *  – TZDB2_File_Encoder   : Takes input streams, files, or entire directories,
+  *    compresses each file (or chunks thereof) using a selectable compression
+  *    method (ZLib, ZLib_Max, etc.) and writes the compressed blocks into a
+  *    TZDB2_Core_Space. Metadata (file name, MD5, timestamp, size, compressed
+  *    size, and block handle list) is stored in a TZDB2_FI object, and the
+  *    collection of all FI objects is serialized (via DFE) into a dedicated
+  *    ZDB2 block, whose ID is stored in the custom header at offset $F0.
+  *
+  *  – TZDB2_File_Decoder   : Reads the metadata block from the ZDB2 container,
+  *    reconstructs the list of TZDB2_FI objects, and provides methods to
+  *    decompress any file to a stream or to disk, restoring original timestamps
+  *    and verifying MD5 checksums.
+  *
+  *  Key Features
+  *  ------------
+  *  – Parallel compression/decompression using TIO_Thread pools.
+  *  – Flexible input: stream, file, or recursive directory traversal.
+  *  – Supports arbitrary chunk sizes for streaming large files without loading
+  *    the entire file into memory.
+  *  – Metadata stored in a compact DFE‑encoded block, allowing fast listing and
+  *    random access without scanning the whole archive.
+  *  – Built‑in MD5 verification for data integrity.
+  *  – Progress callbacks for both encoding and decoding operations.
+  *  – Optional encryption via IZDB2_Cipher.
+  *
+  *  Workflow
+  *  --------
+  *  1. Create a TZDB2_File_Encoder, optionally with a cipher and thread count.
+  *  2. Encode files using EncodeFromStream, EncodeFromFile, or
+  *     EncodeFromDirectory (recursive). Each call returns a TZDB2_FI object
+  *     (added to the internal pool) and writes compressed data to the ZDB2 space.
+  *  3. Call Flush to finalise the archive: this serialises all FI metadata into
+  *     a single block, stores its ID in the custom header, and flushes the core.
+  *  4. To decode, create a TZDB2_File_Decoder from the same stream/file.
+  *  5. Access the Files property (TZDB2_FI_Pool) to enumerate, or use
+  *     DecodeToStream / DecodeToDirectory to extract files.
+  *  6. Progress and abort controls are available for both encoder and decoder.
+  *
+  *  This unit is the preferred packaging technology for large‑data installation
+  *  programs, game asset bundles, and any scenario requiring high‑speed,
+  *  compressed, and verifiable file archives.
+*)
 unit ZR.ZDB2.FileEncoder;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -17,79 +68,79 @@ uses ZR.Core,
   ZR.HashList.Templet, ZR.DFE, ZR.ZDB2, ZR.IOThread, ZR.Cipher;
 
 type
-  TZDB2_File_HndList = TGenericsList<Integer>;
+  TZDB2_File_HndList = class(TGenericsList<Integer>); // List of ZDB2 block IDs that constitute a compressed file – used internally by TZDB2_FI.
 
-  TZDB2_FI = class(TCore_Object_Intermediate)
+  TZDB2_FI = class(TCore_Object_Intermediate) // File information entry: metadata for a single archived file.
   public
-    FileName: U_String;
-    FileMD5: TMD5;
-    FimeTime: TDateTime;
-    Size: Int64;
-    Compressed: Int64;
-    OwnerPath: U_String;
-    HandleArray: TZDB2_File_HndList;
+    FileName: U_String; // Original file name – set by encoder from source file name.
+    FileMD5: TMD5; // MD5 checksum of the uncompressed file – computed from source stream.
+    FimeTime: TDateTime; // Last modification time of the original file – set from file timestamp, or current time for streams.
+    Size: Int64; // Uncompressed size in bytes – set from source stream.
+    Compressed: Int64; // Total compressed size (sum of all block payloads) – accumulated during encoding.
+    OwnerPath: U_String; // Logical path within the archive (e.g., directory structure) – set by user or derived from source path.
+    HandleArray: TZDB2_File_HndList; // List of block IDs that store the compressed data – populated by WriteStream during encoding.
 
     constructor Create();
     destructor Destroy; override;
-    procedure SaveToStream(stream: TMS64);
-    procedure LoadFromStream(stream: TMS64);
+    procedure SaveToStream(stream: TMS64); // Serialise this FI object to a TMS64 using DFE.
+    procedure LoadFromStream(stream: TMS64); // Deserialise from a TMS64.
   end;
 
-  TZDB2_FI_Pool_Decl = TZR_BL<TZDB2_FI>;
-  TZDB2_FI_Hash_Decl = TPascalString_Big_Hash_Pair_Pool<TZDB2_FI>;
+  TZDB2_FI_Pool_Decl = class(TZR_BL<TZDB2_FI>); // BigList of FI objects (managed pool).
+  TZDB2_FI_Hash_Decl = class(TPascalString_Big_Hash_Pair_Pool<TZDB2_FI>); // Hash pool mapping string keys to FI (for fast lookup).
 
-  TZDB2_FI_Hash = class(TZDB2_FI_Hash_Decl)
+  TZDB2_FI_Hash = class(TZDB2_FI_Hash_Decl) // Specialised hash pool with automatic memory management.
   public
     constructor Create;
-    function Compare_Value(const Value_1, Value_2: TZDB2_FI): Boolean; override;
-    procedure DoFree(var Key: TPascalString; var Value: TZDB2_FI); override;
+    function Compare_Value(const Value_1, Value_2: TZDB2_FI): Boolean; override; // Compares two FI references for equality.
+    procedure DoFree(var Key: TPascalString; var Value: TZDB2_FI); override; // Frees the FI when removed from hash.
   end;
 
-  TZDB2_FI_Pool = class(TZDB2_FI_Pool_Decl)
+  TZDB2_FI_Pool = class(TZDB2_FI_Pool_Decl) // Pool of FI objects, supports search and hash building.
   public
-    AutoFree: Boolean;
+    AutoFree: Boolean; // If True, automatically frees FI objects when removed – set by user (default True).
     constructor Create;
-    procedure DoFree(var Data: TZDB2_FI); override;
-    function CompareData(const Data_1, Data_2: TZDB2_FI): Boolean; override;
-    function FindFile(FileName: U_String): TZDB2_FI;
-    function SearchFile(FileName, OwnerPath: U_String): TZDB2_FI_Pool;
-    function Build_Hash_Pool(OwnerPath_: Boolean): TZDB2_FI_Hash;
+    procedure DoFree(var Data: TZDB2_FI); override; // Frees the FI if AutoFree is True.
+    function CompareData(const Data_1, Data_2: TZDB2_FI): Boolean; override; // Compares two FI references.
+    function FindFile(FileName: U_String): TZDB2_FI; // Finds an FI by exact file name (case‑sensitive? uses Same).
+    function SearchFile(FileName, OwnerPath: U_String): TZDB2_FI_Pool; // Returns a new pool of FI matching wildcard pattern for both file name and path.
+    function Build_Hash_Pool(OwnerPath_: Boolean): TZDB2_FI_Hash; // Builds a hash pool keyed by full path (if OwnerPath_=True) or file name only.
   end;
 
-  TZDB2_FE_IO = class(TIO_Thread_Data)
+  TZDB2_FE_IO = class(TIO_Thread_Data) // IO worker data for encoding: compresses a data chunk.
   public
-    Source: TMS64;
-    Dest: TMS64;
-    CM: TSelectCompressionMethod;
+    Source: TMS64; // Uncompressed chunk – set by encoder thread.
+    Dest: TMS64; // Compressed chunk – filled by Process.
+    CM: TSelectCompressionMethod; // Compression method to use – set by encoder.
     constructor Create; override;
     destructor Destroy; override;
-    procedure Process; override;
+    procedure Process; override; // Compresses Source into Dest.
   end;
 
-  TOn_ZDB2_File_OnProgress = procedure(State_: SystemString; Total, Current1, Current2: Int64) of object;
+  TOn_ZDB2_File_OnProgress = procedure(State_: SystemString; Total, Current1, Current2: Int64) of object; // Progress callback: State string, total bytes, current step1, current step2.
 
-  TZDB2_File_Encoder = class(TCore_Object_Intermediate)
+  TZDB2_File_Encoder = class(TCore_Object_Intermediate) // Main class for creating a compressed archive.
   private
-    FCore: TZDB2_Core_Space;
-    FPlace: TZDB2_Space_Planner;
-    FIO_Thread: TIO_Thread_Base;
-    FEncoderFiles: TZDB2_FI_Pool;
-    FMaxQueue: Integer;
-    FProgressInfo: SystemString;
-    FOnProgress: TOn_ZDB2_File_OnProgress;
-    FAborted: Boolean;
-    FFlushed: Boolean;
+    FCore: TZDB2_Core_Space; // Underlying ZDB2 core space – created by constructor.
+    FPlace: TZDB2_Space_Planner; // Planner for allocating blocks – created by constructor.
+    FIO_Thread: TIO_Thread_Base; // Thread pool for parallel compression – created by constructor.
+    FEncoderFiles: TZDB2_FI_Pool; // Pool of all FI objects built during encoding – created by constructor.
+    FMaxQueue: Integer; // Maximum number of pending IO jobs – set by user (default = ThNum_*5).
+    FProgressInfo: SystemString; // Current progress context string – set by EncodeFromFile/EncodeFromDirectory.
+    FOnProgress: TOn_ZDB2_File_OnProgress; // User progress callback – assigned by user.
+    FAborted: Boolean; // Abort flag – can be set by user to cancel encoding.
+    FFlushed: Boolean; // True after Flush has been called – set by Flush.
   public
-    constructor Create(Cipher_: IZDB2_Cipher; ZDB2_Stream: TCore_Stream; ThNum_: Integer); overload;
-    constructor CreateFile(Cipher_: IZDB2_Cipher; ZDB2_FileName: U_String; ThNum_: Integer); overload;
-    constructor Create(ZDB2_Stream: TCore_Stream; ThNum_: Integer); overload;
-    constructor CreateFile(ZDB2_FileName: U_String; ThNum_: Integer); overload;
+    constructor Create(Cipher_: IZDB2_Cipher; ZDB2_Stream: TCore_Stream; ThNum_: Integer); overload; // Creates encoder with cipher, stream, and thread count.
+    constructor CreateFile(Cipher_: IZDB2_Cipher; ZDB2_FileName: U_String; ThNum_: Integer); overload; // Creates encoder with cipher, file name, and thread count.
+    constructor Create(ZDB2_Stream: TCore_Stream; ThNum_: Integer); overload; // Creates encoder without cipher.
+    constructor CreateFile(ZDB2_FileName: U_String; ThNum_: Integer); overload; // Creates encoder without cipher, using a file.
     destructor Destroy; override;
-    function EncodeFromStream(stream: TCore_Stream; chunkSize_: Int64; CM: TSelectCompressionMethod; BlockSize_: Word): TZDB2_FI;
-    function EncodeFromFile(FileName, OwnerPath: U_String; chunkSize_: Int64; CM: TSelectCompressionMethod; BlockSize_: Word): TZDB2_FI;
-    procedure EncodeFromDirectory(Directory_: U_String; IncludeSub: Boolean; OwnerPath_: U_String; chunkSize_: Int64; CM: TSelectCompressionMethod; BlockSize_: Word);
-    function Flush: Int64;
-    property MaxQueue: Integer read FMaxQueue write FMaxQueue;
+    function EncodeFromStream(stream: TCore_Stream; chunkSize_: Int64; CM: TSelectCompressionMethod; BlockSize_: Word): TZDB2_FI; // Encodes a stream into the archive; returns FI metadata.
+    function EncodeFromFile(FileName, OwnerPath: U_String; chunkSize_: Int64; CM: TSelectCompressionMethod; BlockSize_: Word): TZDB2_FI; // Encodes a file; OwnerPath is logical directory.
+    procedure EncodeFromDirectory(Directory_: U_String; IncludeSub: Boolean; OwnerPath_: U_String; chunkSize_: Int64; CM: TSelectCompressionMethod; BlockSize_: Word); // Recursively encodes all files in a directory.
+    function Flush: Int64; // Finalises archive: writes metadata block, returns total uncompressed size.
+    property MaxQueue: Integer read FMaxQueue write FMaxQueue; // Max pending IO jobs.
     property OnProgress: TOn_ZDB2_File_OnProgress read FOnProgress write FOnProgress;
     property Aborted: Boolean read FAborted write FAborted;
     property Core: TZDB2_Core_Space read FCore;
@@ -97,44 +148,44 @@ type
     class procedure Test;
   end;
 
-  TZDB2_FD_IO = class(TIO_Thread_Data)
+  TZDB2_FD_IO = class(TIO_Thread_Data) // IO worker data for decoding: decompresses a chunk.
   public
-    Source: TMS64;
-    Dest: TMS64;
+    Source: TMS64; // Compressed chunk – read from ZDB2.
+    Dest: TMS64; // Decompressed chunk – filled by Process.
     constructor Create; override;
     destructor Destroy; override;
-    procedure Process; override;
+    procedure Process; override; // Decompresses Source into Dest.
   end;
 
-  TZDB2_File_Decoder = class(TCore_Object_Intermediate)
+  TZDB2_File_Decoder = class(TCore_Object_Intermediate) // Main class for extracting files from an archive.
   private
-    FCore: TZDB2_Core_Space;
-    FIO_Thread: TIO_Thread_Base;
-    FDecoderFiles: TZDB2_FI_Pool;
-    FDecoderFile_Hash: TZDB2_FI_Hash;
-    FDecoderPath_Hash: TZDB2_FI_Hash;
-    FMaxQueue: Integer;
-    FFileLog: TPascalStringList;
-    FProgressInfo: SystemString;
-    FOnProgress: TOn_ZDB2_File_OnProgress;
-    FAborted: Boolean;
+    FCore: TZDB2_Core_Space; // Underlying ZDB2 core space – opened from archive.
+    FIO_Thread: TIO_Thread_Base; // Thread pool for parallel decompression – created by constructor.
+    FDecoderFiles: TZDB2_FI_Pool; // Pool of FI objects read from metadata – populated by constructor.
+    FDecoderFile_Hash: TZDB2_FI_Hash; // Hash pool keyed by file name – built by constructor.
+    FDecoderPath_Hash: TZDB2_FI_Hash; // Hash pool keyed by full path (OwnerPath+FileName) – built by constructor.
+    FMaxQueue: Integer; // Max pending IO jobs – set by user (default = ThNum_*10).
+    FFileLog: TPascalStringList; // List of extracted file paths (for logging) – populated by DecodeToDirectory.
+    FProgressInfo: SystemString; // Current progress context – set by DecodeToDirectory.
+    FOnProgress: TOn_ZDB2_File_OnProgress; // User progress callback – assigned by user.
+    FAborted: Boolean; // Abort flag – can be set by user to cancel decoding.
   public
-    class function Check(Cipher_: IZDB2_Cipher; ZDB2_Stream: TCore_Stream): Boolean; overload;
-    class function CheckFile(Cipher_: IZDB2_Cipher; ZDB2_FileName: U_String): Boolean; overload;
-    class function Check(ZDB2_Stream: TCore_Stream): Boolean; overload;
-    class function CheckFile(ZDB2_FileName: U_String): Boolean; overload;
-    constructor Create(Cipher_: IZDB2_Cipher; ZDB2_Stream: TCore_Stream; ThNum_: Integer); overload;
-    constructor CreateFile(Cipher_: IZDB2_Cipher; ZDB2_FileName: U_String; ThNum_: Integer); overload;
-    constructor Create(ZDB2_Stream: TCore_Stream; ThNum_: Integer); overload;
-    constructor CreateFile(ZDB2_FileName: U_String; ThNum_: Integer); overload;
+    class function Check(Cipher_: IZDB2_Cipher; ZDB2_Stream: TCore_Stream): Boolean; overload; // Checks if a stream is a valid archive.
+    class function CheckFile(Cipher_: IZDB2_Cipher; ZDB2_FileName: U_String): Boolean; overload; // Checks if a file is a valid archive.
+    class function Check(ZDB2_Stream: TCore_Stream): Boolean; overload; // Without cipher.
+    class function CheckFile(ZDB2_FileName: U_String): Boolean; overload; // Without cipher.
+    constructor Create(Cipher_: IZDB2_Cipher; ZDB2_Stream: TCore_Stream; ThNum_: Integer); overload; // Creates decoder from stream, with optional cipher.
+    constructor CreateFile(Cipher_: IZDB2_Cipher; ZDB2_FileName: U_String; ThNum_: Integer); overload; // Creates decoder from file.
+    constructor Create(ZDB2_Stream: TCore_Stream; ThNum_: Integer); overload; // Without cipher.
+    constructor CreateFile(ZDB2_FileName: U_String; ThNum_: Integer); overload; // Without cipher.
     destructor Destroy; override;
-    function CheckFileInfo(FileInfo_: TZDB2_FI): Boolean;
-    function DecodeToStream(source_: TZDB2_FI; Dest_: TCore_Stream): Boolean;
-    function DecodeToDirectory(source_: TZDB2_FI; DestDirectory_: U_String; var dest_file: U_String): Boolean; overload;
-    function DecodeToDirectory(source_: TZDB2_FI; DestDirectory_: U_String): Boolean; overload;
-    property Files: TZDB2_FI_Pool read FDecoderFiles;
-    property FileHash: TZDB2_FI_Hash read FDecoderFile_Hash;
-    property PathHash: TZDB2_FI_Hash read FDecoderPath_Hash;
+    function CheckFileInfo(FileInfo_: TZDB2_FI): Boolean; // Verifies that all block IDs for a file exist and are valid.
+    function DecodeToStream(source_: TZDB2_FI; Dest_: TCore_Stream): Boolean; // Decompresses a file into a stream.
+    function DecodeToDirectory(source_: TZDB2_FI; DestDirectory_: U_String; var dest_file: U_String): Boolean; overload; // Decompresses to a specific file path.
+    function DecodeToDirectory(source_: TZDB2_FI; DestDirectory_: U_String): Boolean; overload; // Decompresses to directory, using stored file name.
+    property Files: TZDB2_FI_Pool read FDecoderFiles; // All file entries in the archive.
+    property FileHash: TZDB2_FI_Hash read FDecoderFile_Hash; // Hash by file name.
+    property PathHash: TZDB2_FI_Hash read FDecoderPath_Hash; // Hash by full path.
     property MaxQueue: Integer read FMaxQueue write FMaxQueue;
     property FileLog: TPascalStringList read FFileLog;
     property OnProgress: TOn_ZDB2_File_OnProgress read FOnProgress write FOnProgress;

@@ -18,7 +18,9 @@ uses ZR.Core,
 type
   TZDB2_List_Raster = class;
   TZDB2_Raster = class;
-  TZDB2_Big_List_Raster_Decl__ = TZR_BL<TZDB2_Raster>;
+
+  TZDB2_Big_List_Raster_Decl__ = class(TZR_BL<TZDB2_Raster>)
+  end;
 
   TZDB2_Raster = class(TCore_Object_Intermediate)
   private
@@ -81,9 +83,9 @@ type
     procedure ExtractTo(Stream_: TCore_Stream);
     procedure Progress;
     procedure Push_To_Recycle_Pool(obj_: TZDB2_Raster; RemoveData_: Boolean); // remove from repeat
-    procedure Free_Recycle_Pool; // remove from repeat
+    procedure Free_Recycle_Pool;                                              // remove from repeat
     function Count: NativeInt;
-    function Repeat_: TZDB2_Big_List_Raster_Decl__.TRepeat___; // flow simulate
+    function Repeat_: TZDB2_Big_List_Raster_Decl__.TRepeat___;               // flow simulate
     function Invert_Repeat_: TZDB2_Big_List_Raster_Decl__.TInvert_Repeat___; // flow simulate
 
     class procedure Test;

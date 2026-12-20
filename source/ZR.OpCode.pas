@@ -1,6 +1,32 @@
-{ ****************************************************************************** }
-{ * Expression OpCode                                                          * }
-{ ****************************************************************************** }
+{ ******************************************************************************
+  * Z.OpCode - Virtual Machine and Executable OpCode Engine
+  *
+  * This unit defines the executable intermediate representation (IR) for the
+  * Z-framework expression system. It transforms the AST from Z.Expression.pas
+  * into a graph of TOpCode objects that can be efficiently executed, cloned,
+  * serialized, and cached.
+  *
+  * Architecture Overview:
+  *   1. OpCode Tree (Composite Pattern):
+  *      Each TOpCode node represents a single operation (e.g., Add, Sub,
+  *      Function Call). Nodes can contain child nodes (parameters), forming
+  *      a hierarchical execution tree.
+  *
+  *   2. Runtime Context (TOpCustomRunTime):
+  *      Acts as a symbol table/registry for external functions and variables.
+  *      Provides three callback styles (C: procedural, M: method, P: anonymous)
+  *      and three execution modes (Direct, Sync, Post) to handle threading.
+  *
+  *   3. Non-Linear Execution (TOpCode_NonLinear):
+  *      Enables asynchronous/coroutine-style execution. The recursive tree is
+  *      linearized into a sequential stack. The execution can be paused at any
+  *      point (Do_Begin) and resumed later (Do_End), allowing non-blocking
+  *      I/O operations within OpCodes (e.g., waiting for a network response).
+  *
+  *   4. Caching & Serialization:
+  *      OpCodes are cacheable by their string representation (TOpCode_Pool)
+  *      and serializable to binary streams for pre-compiled distribution.
+  ****************************************************************************** }
 unit ZR.OpCode;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -8,26 +34,42 @@ unit ZR.OpCode;
 
 interface
 
-uses SysUtils, Variants, Math,
+uses
+  SysUtils, Variants, Math,
 {$IFDEF FPC}
   ZR.FPC.GenericList,
 {$ENDIF FPC}
-  ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.Status, ZR.ListEngine, ZR.UnicodeMixedLib, ZR.HashList.Templet, ZR.Parsing;
+  ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.MemoryStream, ZR.Status,
+  ZR.ListEngine, ZR.UnicodeMixedLib, ZR.HashList.Templet, ZR.Parsing;
 
 type
+  {
+    TOpValueType enumerates the primitive data types that an OpCode can
+    hold or return. This aligns with Delphi's Variant type system but adds
+    explicit categorization for code generation and optimization.
+  }
   TOpValueType = (
-    ovtBool, ovtInt, ovtInt64, ovtUInt64, ovtWord, ovtByte, ovtSmallInt, ovtShortInt, ovtUInt,
+    ovtBool, ovtInt, ovtInt64, ovtUInt64, ovtWord, ovtByte, ovtSmallInt,
+    ovtShortInt, ovtUInt,
     ovtSingle, ovtDouble, ovtCurrency,
     ovtString, ovtProc,
-    ovtUnknow);
+    ovtUnknow
+    );
 
+  { Forward declarations }
   TOpCode = class;
   TOpCustomRunTime = class;
   TOpCode_NonLinear = class;
 
   POpRTData = ^TOpRTData;
+
+  {
+    TOpParam is a dynamic array of Variants used to pass evaluated arguments
+    to a registered function callback.
+  }
   TOpParam = array of Variant;
 
+  { Callback signatures for function registration (C/M/P styles) }
   TOn_Param_Op_C = function(var OP_Param: TOpParam): Variant;
   TOn_Param_Op_M = function(var OP_Param: TOpParam): Variant of object;
   TOn_RT_Op_C = function(Sender: TOpCustomRunTime; OP_RT_Data: POpRTData; var OP_Param: TOpParam): Variant;
@@ -43,25 +85,53 @@ type
   TOn_RT_Op_P = reference to function(Sender: TOpCustomRunTime; OP_RT_Data: POpRTData; var OP_Param: TOpParam): Variant;
   TOn_Code_Op_P = reference to function(Sender: TOpCustomRunTime; OP_RT_Data: POpRTData; OP_Code: TOpCode; var OP_Param: TOpParam): Variant;
 {$ENDIF FPC}
+  {
+    TOpRT_Mode defines how a registered function is invoked in relation to
+    threads.
+    - rtmDirect: Executes immediately on the calling thread.
+    - rtmSync:   Synchronously marshals execution to the main thread
+    (using TCompute.Sync). Safe for UI updates.
+    - rtmPost:   Asynchronously posts the call to the main thread's message
+    queue (non-blocking for the caller).
+  }
   TOpRT_Mode = (rtmDirect, rtmSync, rtmPost);
 
+  {
+    TOpRTData is a record that holds all metadata and callback pointers for
+    a registered function or procedure in the runtime context.
+  }
   TOpRTData = record
   public
-    Name, Description, Category: SystemString;
+    Name: SystemString; { Function identifier (e.g., "Sin", "Print") }
+    Description: SystemString; { Human-readable description for documentation }
+    Category: SystemString; { Grouping category (e.g., "Base Math", "String") }
+
+    { Callbacks receiving only the evaluated parameter array }
     On_Param_Op_C: TOn_Param_Op_C;
     On_Param_Op_M: TOn_Param_Op_M;
     On_Param_Op_P: TOn_Param_Op_P;
+
+    { Callbacks that also receive the runtime context and registration data }
     On_RT_Op_C: TOn_RT_Op_C;
     On_RT_Op_M: TOn_RT_Op_M;
     On_RT_Op_P: TOn_RT_Op_P;
+
+    { Callbacks that additionally receive the calling TOpCode instance itself }
     On_Code_Op_C: TOn_Code_Op_C;
     On_Code_Op_M: TOn_Code_Op_M;
     On_Code_Op_P: TOn_Code_Op_P;
-    Mode: TOpRT_Mode;
+
+    Mode: TOpRT_Mode; { Threading/execution behavior }
     procedure Init;
   end;
 
-  TOpRT_Sync_Bridge = class(TCore_Object_Intermediate)
+  {
+    TOpRT_Sync_Bridge is an internal helper used to marshal function calls
+    from a worker thread to the main thread. It holds the call context
+    (runtime, opcode, data) and invokes it via the thread synchronization
+    mechanism.
+  }
+  TOpRT_Sync_Bridge = class sealed(TCore_Object)
   public
     opRT: TOpCustomRunTime;
     OC: TOpCode;
@@ -72,107 +142,137 @@ type
 
 {$REGION 'OpCode_Runtime'}
 
-  TOpSystemAPI = class(TCore_Object_Intermediate)
+  {
+    TOpSystemAPI is a built-in service class that registers all standard
+    mathematical, string, bitwise, and conversion functions (Sin, Cos, Int,
+    Random, ToHex, etc.) with the global system runtime.
+  }
+  TOpSystemAPI = class(TCore_Object)
   private
-    function DoNop(var OP_Param: TOpParam): Variant;
-    function DoInt(var OP_Param: TOpParam): Variant;
-    function DoFrac(var OP_Param: TOpParam): Variant;
-    function DoExp(var OP_Param: TOpParam): Variant;
-    function DoCos(var OP_Param: TOpParam): Variant;
-    function DoSin(var OP_Param: TOpParam): Variant;
-    function DoLn(var OP_Param: TOpParam): Variant;
-    function DoArcTan(var OP_Param: TOpParam): Variant;
-    function DoSqrt(var OP_Param: TOpParam): Variant;
-    function DoSqr(var OP_Param: TOpParam): Variant;
-    function DoTan(var OP_Param: TOpParam): Variant;
-    function DoRound(var OP_Param: TOpParam): Variant;
-    function DoTrunc(var OP_Param: TOpParam): Variant;
-    function DoDeg(var OP_Param: TOpParam): Variant;
-    function DoPower(var OP_Param: TOpParam): Variant;
-    function DoSingle(var OP_Param: TOpParam): Variant;
-    function DoDouble(var OP_Param: TOpParam): Variant;
-    function DoExtended(var OP_Param: TOpParam): Variant;
-    function DoByte(var OP_Param: TOpParam): Variant;
-    function DoWord(var OP_Param: TOpParam): Variant;
-    function DoCardinal(var OP_Param: TOpParam): Variant;
-    function DoUInt64(var OP_Param: TOpParam): Variant;
-    function DoShortInt(var OP_Param: TOpParam): Variant;
-    function DoSmallInt(var OP_Param: TOpParam): Variant;
-    function DoInteger(var OP_Param: TOpParam): Variant;
-    function DoInt64(var OP_Param: TOpParam): Variant;
-    function DoROL8(var OP_Param: TOpParam): Variant;
-    function DoROL16(var OP_Param: TOpParam): Variant;
-    function DoROL32(var OP_Param: TOpParam): Variant;
-    function DoROL64(var OP_Param: TOpParam): Variant;
-    function DoROR8(var OP_Param: TOpParam): Variant;
-    function DoROR16(var OP_Param: TOpParam): Variant;
-    function DoROR32(var OP_Param: TOpParam): Variant;
-    function DoROR64(var OP_Param: TOpParam): Variant;
-    function DoEndian16(var OP_Param: TOpParam): Variant;
-    function DoEndian32(var OP_Param: TOpParam): Variant;
-    function DoEndian64(var OP_Param: TOpParam): Variant;
-    function DoEndianU16(var OP_Param: TOpParam): Variant;
-    function DoEndianU32(var OP_Param: TOpParam): Variant;
-    function DoEndianU64(var OP_Param: TOpParam): Variant;
-    function DoSAR16(var OP_Param: TOpParam): Variant;
-    function DoSAR32(var OP_Param: TOpParam): Variant;
-    function DoSAR64(var OP_Param: TOpParam): Variant;
-    function DoNot(var OP_Param: TOpParam): Variant;
-    function DoPI(var OP_Param: TOpParam): Variant;
-    function DoBool(var OP_Param: TOpParam): Variant;
-    function DoTrue(var OP_Param: TOpParam): Variant;
-    function DoFalse(var OP_Param: TOpParam): Variant;
-    function DoRColor(var OP_Param: TOpParam): Variant;
-    function DoVec2(var OP_Param: TOpParam): Variant;
-    function DoVec3(var OP_Param: TOpParam): Variant;
-    function DoVec4(var OP_Param: TOpParam): Variant;
-    function DoRandom(var OP_Param: TOpParam): Variant;
-    function DoRandomFloat(var OP_Param: TOpParam): Variant;
-    function DoMax(var OP_Param: TOpParam): Variant;
-    function DoMin(var OP_Param: TOpParam): Variant;
-    function DoClamp(var OP_Param: TOpParam): Variant;
-    function DoIfThen(var OP_Param: TOpParam): Variant;
-    function FitXY(var OP_Param: TOpParam): Variant;
-    function DoStr(var OP_Param: TOpParam): Variant;
-    function DoMultiple(var OP_Param: TOpParam): Variant;
-    function DoSearchStr(var OP_Param: TOpParam): Variant;
-    function DoReplaceStr(var OP_Param: TOpParam): Variant;
-    function DoPrint(var OP_Param: TOpParam): Variant;
-    function ToHex(var OP_Param: TOpParam): Variant;
-    function Hex8(var OP_Param: TOpParam): Variant;
-    function Hex16(var OP_Param: TOpParam): Variant;
-    function Hex32(var OP_Param: TOpParam): Variant;
-    function Hex64(var OP_Param: TOpParam): Variant;
-    function ToBin(var OP_Param: TOpParam): Variant;
-    function Bin8(var OP_Param: TOpParam): Variant;
-    function Bin16(var OP_Param: TOpParam): Variant;
-    function Bin32(var OP_Param: TOpParam): Variant;
-    function Bin64(var OP_Param: TOpParam): Variant;
+    function DoNop(var OP_Param: TOpParam): Variant; // Returns 0 (no operation).
+    function DoInt(var OP_Param: TOpParam): Variant; // Sums all parameters and returns the integer part (truncates toward zero).
+    function DoFrac(var OP_Param: TOpParam): Variant; // Sums all parameters and returns the fractional part.
+    function DoExp(var OP_Param: TOpParam): Variant; // Sums all parameters and returns e^value.
+    function DoCos(var OP_Param: TOpParam): Variant; // Sums all parameters and returns the cosine (radians).
+    function DoSin(var OP_Param: TOpParam): Variant; // Sums all parameters and returns the sine (radians).
+    function DoLn(var OP_Param: TOpParam): Variant; // Sums all parameters and returns the natural logarithm.
+    function DoArcTan(var OP_Param: TOpParam): Variant; // Sums all parameters and returns the arctangent (radians).
+    function DoSqrt(var OP_Param: TOpParam): Variant; // Sums all parameters and returns the square root.
+    function DoSqr(var OP_Param: TOpParam): Variant; // Sums all parameters and returns the square.
+    function DoTan(var OP_Param: TOpParam): Variant; // Sums all parameters and returns the tangent (radians).
+    function DoRound(var OP_Param: TOpParam): Variant; // Sums all parameters and rounds to the nearest integer (banker¡¯s rounding).
+    function DoTrunc(var OP_Param: TOpParam): Variant; // Sums all parameters and truncates toward zero.
+    function DoDeg(var OP_Param: TOpParam): Variant; // Sums all parameters and normalizes angle to [-180, 180] degrees.
+    function DoPower(var OP_Param: TOpParam): Variant; // Raises first parameter to the power of second parameter (requires exactly 2 params).
+    function DoSingle(var OP_Param: TOpParam): Variant; // Converts the first parameter to Single (float).
+    function DoDouble(var OP_Param: TOpParam): Variant; // Converts the first parameter to Double.
+    function DoExtended(var OP_Param: TOpParam): Variant; // Converts the first parameter to Extended.
+    function DoByte(var OP_Param: TOpParam): Variant; // Converts the first parameter to Byte (unsigned 8-bit).
+    function DoWord(var OP_Param: TOpParam): Variant; // Converts the first parameter to Word (unsigned 16-bit).
+    function DoCardinal(var OP_Param: TOpParam): Variant; // Converts the first parameter to Cardinal (unsigned 32-bit).
+    function DoUInt64(var OP_Param: TOpParam): Variant; // Converts the first parameter to UInt64 (unsigned 64-bit).
+    function DoShortInt(var OP_Param: TOpParam): Variant; // Converts the first parameter to ShortInt (signed 8-bit).
+    function DoSmallInt(var OP_Param: TOpParam): Variant; // Converts the first parameter to SmallInt (signed 16-bit).
+    function DoInteger(var OP_Param: TOpParam): Variant; // Converts the first parameter to Integer (signed 32-bit).
+    function DoInt64(var OP_Param: TOpParam): Variant; // Converts the first parameter to Int64 (signed 64-bit).
+    function DoROL8(var OP_Param: TOpParam): Variant; // Rotates left an 8-bit value by the given shift (param0: byte, param1: shift).
+    function DoROL16(var OP_Param: TOpParam): Variant; // Rotates left a 16-bit value.
+    function DoROL32(var OP_Param: TOpParam): Variant; // Rotates left a 32-bit value.
+    function DoROL64(var OP_Param: TOpParam): Variant; // Rotates left a 64-bit value.
+    function DoROR8(var OP_Param: TOpParam): Variant; // Rotates right an 8-bit value.
+    function DoROR16(var OP_Param: TOpParam): Variant; // Rotates right a 16-bit value.
+    function DoROR32(var OP_Param: TOpParam): Variant; // Rotates right a 32-bit value.
+    function DoROR64(var OP_Param: TOpParam): Variant; // Rotates right a 64-bit value.
+    function DoEndian16(var OP_Param: TOpParam): Variant; // Byte-swaps a signed 16-bit value (endian conversion).
+    function DoEndian32(var OP_Param: TOpParam): Variant; // Byte-swaps a signed 32-bit value.
+    function DoEndian64(var OP_Param: TOpParam): Variant; // Byte-swaps a signed 64-bit value.
+    function DoEndianU16(var OP_Param: TOpParam): Variant; // Byte-swaps an unsigned 16-bit value.
+    function DoEndianU32(var OP_Param: TOpParam): Variant; // Byte-swaps an unsigned 32-bit value.
+    function DoEndianU64(var OP_Param: TOpParam): Variant; // Byte-swaps an unsigned 64-bit value.
+    function DoSAR16(var OP_Param: TOpParam): Variant; // Arithmetic right shift of a 16-bit value (signed).
+    function DoSAR32(var OP_Param: TOpParam): Variant; // Arithmetic right shift of a 32-bit value.
+    function DoSAR64(var OP_Param: TOpParam): Variant; // Arithmetic right shift of a 64-bit value.
+    function DoNot(var OP_Param: TOpParam): Variant; // Bitwise NOT of the first parameter (type-dependent).
+    function DoPI(var OP_Param: TOpParam): Variant; // Returns the constant PI (3.14159...).
+    function DoBool(var OP_Param: TOpParam): Variant; // Converts all parameters to Boolean (logical AND across all).
+    function DoTrue(var OP_Param: TOpParam): Variant; // Returns True.
+    function DoFalse(var OP_Param: TOpParam): Variant; // Returns False.
+    function DoRColor(var OP_Param: TOpParam): Variant; // Builds a color string from R,G,B,A values (defaults 0,0,0,1).
+    function DoVec2(var OP_Param: TOpParam): Variant; // Builds a 2D vector string from X,Y (defaults 0.0).
+    function DoVec3(var OP_Param: TOpParam): Variant; // Builds a 3D vector string from X,Y,Z (defaults 0.0).
+    function DoVec4(var OP_Param: TOpParam): Variant; // Builds a 4D vector string from X,Y,Z,W (defaults 0.0,0.0,0.0,1.0).
+    function DoRandom(var OP_Param: TOpParam): Variant; // Returns a random integer in [0, param-1] if param>0, else in [0, MaxInt].
+    function DoRandomFloat(var OP_Param: TOpParam): Variant; // Returns a random float in [0, 1).
+    function DoMax(var OP_Param: TOpParam): Variant; // Returns the maximum value among all parameters.
+    function DoMin(var OP_Param: TOpParam): Variant; // Returns the minimum value among all parameters.
+    function DoClamp(var OP_Param: TOpParam): Variant; // Clamps the first parameter between min and max (params: value, min, max).
+    function DoIfThen(var OP_Param: TOpParam): Variant; // If first param is True, returns second; else returns third (requires 3 params).
+    function FitXY(var OP_Param: TOpParam): Variant; // Fits a rectangle of given width/height into a target size (returns new size string).
+    function DoStr(var OP_Param: TOpParam): Variant; // Concatenates all parameters as strings.
+    function DoMultiple(var OP_Param: TOpParam): Variant; // Checks if the first string matches all subsequent patterns (wildcard matching).
+    function DoSearchStr(var OP_Param: TOpParam): Variant; // Checks if the first string contains any of the subsequent search patterns.
+    function DoReplaceStr(var OP_Param: TOpParam): Variant; // Replaces substrings (params: source, old, new, onlyWord, ignoreCase).
+    function DoPrint(var OP_Param: TOpParam): Variant; // Prints all parameters as a comma-separated string via DoStatus and returns the text.
+    function ToHex(var OP_Param: TOpParam): Variant; // Converts all parameters to hexadecimal strings (comma-separated).
+    function Hex8(var OP_Param: TOpParam): Variant; // Parses a hex string into an 8-bit unsigned integer.
+    function Hex16(var OP_Param: TOpParam): Variant; // Parses a hex string into a 16-bit unsigned integer.
+    function Hex32(var OP_Param: TOpParam): Variant; // Parses a hex string into a 32-bit unsigned integer.
+    function Hex64(var OP_Param: TOpParam): Variant; // Parses a hex string into a 64-bit unsigned integer.
+    function ToBin(var OP_Param: TOpParam): Variant; // Converts all parameters to binary strings (comma-separated).
+    function Bin8(var OP_Param: TOpParam): Variant; // Parses a binary string into an 8-bit unsigned integer.
+    function Bin16(var OP_Param: TOpParam): Variant; // Parses a binary string into a 16-bit unsigned integer.
+    function Bin32(var OP_Param: TOpParam): Variant; // Parses a binary string into a 32-bit unsigned integer.
+    function Bin64(var OP_Param: TOpParam): Variant; // Parses a binary string into a 64-bit unsigned integer.
   public
     procedure RegistationSystemAPI(RunTime: TOpCustomRunTime);
   end;
 
-  TOpCustomRunTime = class(TCore_Object_Intermediate)
+  {
+    TOpCustomRunTime is the core runtime context for the OpCode VM.
+    It serves as a container for registered functions/procedures. Each
+    runtime can have its own set of functions, enabling isolated sandboxes
+    or different execution environments.
+  }
+  TOpCustomRunTime = class(TCore_Object)
   protected
     procedure FreeNotifyProc(p: Pointer);
   public
-    ProcList: THashList;
-    UserObject: TCore_Object;
-    UserData: Pointer;
+    ProcList: THashList; { Hash table mapping function names to POpRTData }
+    UserObject: TCore_Object; { Custom user data (object) }
+    UserData: Pointer; { Custom user data (pointer) }
+
     constructor Create;
     constructor CustomCreate(maxHashSiz_: Integer); virtual;
     destructor Destroy; override;
+
+    { Lifecycle hooks called before and after OpCode execution }
     procedure Begin_Op_Proc(Sender: TOpCode); virtual;
     procedure End_Op_Proc(Sender: TOpCode; var Result_: Variant); virtual;
+
+    { Clears all registered functions }
     procedure Clean; virtual;
+
+    { Override this to register system-specific APIs in descendant classes }
     procedure PrepareRegistation; virtual;
+
+    { Retrieves the description of a registered procedure }
     function GetProcDescription(ProcName: SystemString): SystemString; overload;
+
+    { Retrieves all registered procedure descriptions, optionally filtered by category }
     function GetAllProcDescription(): TPascalStringList; overload;
     function GetAllProcDescription(Category: U_String): TPascalStringList; overload;
     function GetAllProcDescription(InclSys_: Boolean; Category: U_String): TPascalStringList; overload;
+
+    { Returns the registration data for a given procedure name }
     function GetProc(const ProcName: SystemString): POpRTData;
     property Proc_[const ProcName: SystemString]: POpRTData read GetProc;
-    // compatible param-caller
+
+    { Overloaded registration methods for different callback styles.
+      RegOpC/M/P are the primary API; they internally call Reg_Param_Op.
+      The "Param" variants receive only the evaluated parameter list.
+      The "RT" variants additionally receive the runtime context.
+      The "Code" variants additionally receive the calling TOpCode node.
+      These overloads allow maximum flexibility for different use cases. }
     function RegOpC(ProcName: SystemString; On_P: TOn_Param_Op_C): POpRTData; overload;
     function RegOpC(ProcName, ProcDescription: SystemString; On_P: TOn_Param_Op_C): POpRTData; overload;
     function RegOpC(ProcName, ProcDescription: SystemString; On_P: TOn_Param_Op_C; Mode: TOpRT_Mode): POpRTData; overload;
@@ -182,7 +282,7 @@ type
     function RegOpP(ProcName: SystemString; On_P: TOn_Param_Op_P): POpRTData; overload;
     function RegOpP(ProcName, ProcDescription: SystemString; On_P: TOn_Param_Op_P): POpRTData; overload;
     function RegOpP(ProcName, ProcDescription: SystemString; On_P: TOn_Param_Op_P; Mode: TOpRT_Mode): POpRTData; overload;
-    // param-caller
+
     function Reg_Param_OpC(ProcName: SystemString; On_P: TOn_Param_Op_C): POpRTData; overload;
     function Reg_Param_OpC(ProcName, ProcDescription: SystemString; On_P: TOn_Param_Op_C): POpRTData; overload;
     function Reg_Param_OpC(ProcName, ProcDescription: SystemString; On_P: TOn_Param_Op_C; Mode: TOpRT_Mode): POpRTData; overload;
@@ -192,7 +292,7 @@ type
     function Reg_Param_OpP(ProcName: SystemString; On_P: TOn_Param_Op_P): POpRTData; overload;
     function Reg_Param_OpP(ProcName, ProcDescription: SystemString; On_P: TOn_Param_Op_P): POpRTData; overload;
     function Reg_Param_OpP(ProcName, ProcDescription: SystemString; On_P: TOn_Param_Op_P; Mode: TOpRT_Mode): POpRTData; overload;
-    // compatible object-caller
+
     function RegObjectOpC(ProcName: SystemString; On_P: TOn_RT_Op_C): POpRTData; overload;
     function RegObjectOpC(ProcName, ProcDescription: SystemString; On_P: TOn_RT_Op_C): POpRTData; overload;
     function RegObjectOpC(ProcName, ProcDescription: SystemString; On_P: TOn_RT_Op_C; Mode: TOpRT_Mode): POpRTData; overload;
@@ -202,7 +302,7 @@ type
     function RegObjectOpP(ProcName: SystemString; On_P: TOn_RT_Op_P): POpRTData; overload;
     function RegObjectOpP(ProcName, ProcDescription: SystemString; On_P: TOn_RT_Op_P): POpRTData; overload;
     function RegObjectOpP(ProcName, ProcDescription: SystemString; On_P: TOn_RT_Op_P; Mode: TOpRT_Mode): POpRTData; overload;
-    // object-caller
+
     function Reg_RT_OpC(ProcName: SystemString; On_P: TOn_RT_Op_C): POpRTData; overload;
     function Reg_RT_OpC(ProcName, ProcDescription: SystemString; On_P: TOn_RT_Op_C): POpRTData; overload;
     function Reg_RT_OpC(ProcName, ProcDescription: SystemString; On_P: TOn_RT_Op_C; Mode: TOpRT_Mode): POpRTData; overload;
@@ -212,7 +312,7 @@ type
     function Reg_RT_OpP(ProcName: SystemString; On_P: TOn_RT_Op_P): POpRTData; overload;
     function Reg_RT_OpP(ProcName, ProcDescription: SystemString; On_P: TOn_RT_Op_P): POpRTData; overload;
     function Reg_RT_OpP(ProcName, ProcDescription: SystemString; On_P: TOn_RT_Op_P; Mode: TOpRT_Mode): POpRTData; overload;
-    // non-linear caller
+
     function Reg_Code_OpC(ProcName: SystemString; On_P: TOn_Code_Op_C): POpRTData; overload;
     function Reg_Code_OpC(ProcName, ProcDescription: SystemString; On_P: TOn_Code_Op_C): POpRTData; overload;
     function Reg_Code_OpC(ProcName, ProcDescription: SystemString; On_P: TOn_Code_Op_C; Mode: TOpRT_Mode): POpRTData; overload;
@@ -226,10 +326,20 @@ type
 {$ENDREGION 'OpCode_Runtime'}
 {$REGION 'OpCode_Base'}
 
+  { Meta-class for dynamic creation of OpCode instances during deserialization }
   TOp_Class = class of TOpCode;
 
+  {
+    TOpCode_Pool_Decl is the underlying hash map type for caching OpCodes.
+    It maps expression strings to compiled TOpCode instances.
+  }
   TOpCode_Pool_Decl = TCritical_String_Big_Hash_Pair_Pool<TOpCode>;
 
+  {
+    TOpCode_Pool is a thread-safe cache pool for OpCode objects.
+    It automatically frees stored OpCodes when AutoFree_OpCode is True,
+    or simply releases the references when False (allowing external ownership).
+  }
   TOpCode_Pool = class(TOpCode_Pool_Decl)
   public
     AutoFree_OpCode: Boolean;
@@ -237,56 +347,104 @@ type
     procedure DoFree(var Key: SystemString; var Value: TOpCode); override;
   end;
 
+  { Internal structure representing a parameter in an OpCode }
   POpData__ = ^TOpData__;
 
   TOpData__ = record
-    Op: TOpCode;
-    Value: Variant;
-    ValueType: TOpValueType;
+    Op: TOpCode; { Child OpCode node (if this parameter is a sub-expression) }
+    Value: Variant; { Concrete value (if this parameter is a literal) }
+    ValueType: TOpValueType; { Cached type of the value }
   end;
 
   TOpData_List = TGenericsList<POpData__>;
 
-  TOpCode = class(TCore_Object_Intermediate)
+  {
+    TOpCode is the abstract base class for all executable operations.
+    It implements the Composite pattern, where an OpCode can have multiple
+    child parameters (either literals or other OpCodes).
+
+    Execution Flow:
+    1. Evaluate all child parameters recursively (OpCode_EvaluateParam).
+    2. Invoke the abstract DoExecute method to compute the result.
+    3. Return the computed Variant.
+
+    Features:
+    - Clone: Deep-copy the entire OpCode tree.
+    - Serialization: Save/Load to/from a binary stream (using DFE).
+    - AutoFreeLink: Controls whether child nodes are automatically freed.
+  }
+  TOpCode = class(TCore_Object)
   protected
-    FOwner: TOpCode;
-    FParam: TOpData_List;
-    FAutoFreeLink: Boolean;
+    FOwner: TOpCode; { Parent OpCode in the tree }
+    FParam: TOpData_List; { List of parameters (children) }
+    FAutoFreeLink: Boolean; { If True, destructor frees child OpCodes }
+
+    { Core virtual method to be overridden by specific operations.
+      This method is called after all parameters have been evaluated. }
     function DoExecute(opRT: TOpCustomRunTime): Variant; virtual;
   private
-    // TOpCode calling mechanism: call and execute from deep to shallow in a stack manner
+    { Internal parameter evaluation. Recursively computes child values. }
     procedure OpCode_EvaluateParam(opRT: TOpCustomRunTime); overload;
     procedure OpCode_EvaluateParam(printLog: Boolean; opRT: TOpCustomRunTime); overload;
   public
-    NonLinear: TOpCode_NonLinear;
-    Parsed_Info: SystemString;
-    Parsed_Line_Num: Integer;
+    NonLinear: TOpCode_NonLinear; { Link to the non-linear controller if this OpCode is part of an async execution }
+    Parsed_Info: SystemString; { Source info (e.g., file/line) for debugging }
+    Parsed_Line_Num: Integer; { Line number in source }
+
     constructor Create(FreeLink_: Boolean);
     destructor Destroy; override;
+
+    { Serialization: Saves the entire OpCode tree to a stream }
     procedure SaveToStream(stream: TCore_Stream);
+
+    { Deserialization: Loads an OpCode tree from a stream.
+      Returns False if the stream is invalid or the OpCode class is unknown. }
     class function LoadFromStream(stream: TCore_Stream; var LoadedOp: TOpCode): Boolean;
+
+    { Adds a literal value as a parameter }
     function AddValue(v: Variant): Integer; overload;
     function AddValueT(v: Variant; VT: TOpValueType): Integer; overload;
+
+    { Adds a child OpCode as a parameter.
+      Note: If the child already has an owner, it is cloned before linking. }
     function AddLink(Obj: TOpCode): Integer;
-    function Clone(): TOpCode; // fast clone
+
+    { Performs a deep clone of the entire OpCode tree }
+    function Clone(): TOpCode;
+
+    { Parameter access }
     function GetParam(index: Integer): POpData__;
     property Param[index: Integer]: POpData__ read GetParam; default;
     function Count: Integer;
+
+    { Executes this OpCode in the given runtime context.
+      This is the main entry point for evaluation. }
     function OpCode_Execute: Variant; overload;
     function OpCode_Execute(opRT: TOpCustomRunTime): Variant; overload;
+
+    { Alias for OpCode_Execute }
     function Execute: Variant; overload;
     function Execute(opRT: TOpCustomRunTime): Variant; overload;
+
+    { Traverses to the root ancestor of this OpCode tree }
     function Owner_Root: TOpCode;
+
     property Owner: TOpCode read FOwner;
     property AutoFreeLink: Boolean read FAutoFreeLink write FAutoFreeLink;
   end;
 {$ENDREGION 'OpCode_Base'}
 {$REGION 'OpCode_NonLinear'}
 
+  {
+    TOpCode_NonLinear_Pool_ is the underlying list type for managing non-linear
+    execution instances. It uses TBigList for efficient iteration and recycling.
+  }
   TOpCode_NonLinear_Pool_ = TZR_BL<TOpCode_NonLinear>;
 
+  { Stack structure for holding OpCode parameters during linearized execution }
   TOpCode_NonLinear_Stack = TOrderStruct<POpData__>;
 
+  { Callback definitions for non-linear execution events }
   TOn_OpCode_NonLinear_Done_C = procedure(Sender: TOpCode_NonLinear);
   TOn_OpCode_NonLinear_Done_M = procedure(Sender: TOpCode_NonLinear) of object;
   TOn_OpCode_NonLinear_Step_C = procedure(Sender: TOpCode_NonLinear; OpCode_: TOpCode);
@@ -299,8 +457,17 @@ type
   TOn_OpCode_NonLinear_Step_P = reference to procedure(Sender: TOpCode_NonLinear; OpCode_: TOpCode);
 {$ENDIF FPC}
 
+  {
+    TOpCode_NonLinear_Pool is a self-managing pool for non-linear OpCode
+    execution. It processes pending instances in the main loop, recycles
+    completed ones, and supports thread-safe posting of new expressions.
+
+    This pool is integrated with Z.Core's OnCheckThreadSynchronize hook,
+    ensuring that Process is called automatically during main thread idle cycles.
+  }
   TOpCode_NonLinear_Pool = class(TOpCode_NonLinear_Pool_)
   private type
+    { Internal data structure for posting non-linear execution to a thread }
     TPost_Data___ = record
       TS_: TTextStyle;
       Expression_: SystemString;
@@ -312,67 +479,128 @@ type
 
     PPost_Data___ = ^TPost_Data___;
   private
-    FPost___: TThreadPost;
+    FPost___: TThreadPost; { Thread post dispatcher }
     procedure Do_Post_Execute(Data1: Pointer);
   public
     constructor Create;
     destructor Destroy; override;
-    property Post___: TThreadPost read FPost___;
+    property Post___: TThreadPost read FPost___; { Thread post dispatcher }
+
+    { Frees the NonLinear instance and removes it from the pool }
     procedure DoFree(var Data: TOpCode_NonLinear); override;
+
+    { Processes all pending non-linear instances.
+      Should be called regularly (e.g., in the main loop or via CheckThread). }
     procedure Process;
+
+    { Creates a non-linear instance from an expression and adds it to the pool }
     function Prepare(TS_: TTextStyle; Expression_: SystemString; opRT_: TOpCustomRunTime): TOpCode_NonLinear;
+
+    { Executes an expression non-linearly (synchronous from caller's perspective). }
     procedure Execute(TS_: TTextStyle; Expression_: SystemString; opRT_: TOpCustomRunTime);
     procedure Execute_C(TS_: TTextStyle; Expression_: SystemString; opRT_: TOpCustomRunTime; On_Done_C: TOn_OpCode_NonLinear_Done_C);
     procedure Execute_M(TS_: TTextStyle; Expression_: SystemString; opRT_: TOpCustomRunTime; On_Done_M: TOn_OpCode_NonLinear_Done_M);
     procedure Execute_P(TS_: TTextStyle; Expression_: SystemString; opRT_: TOpCustomRunTime; On_Done_P: TOn_OpCode_NonLinear_Done_P);
-    // post to thread
+
+    { Asynchronously posts an expression for non-linear execution.
+      The caller does not block; execution happens on the main thread loop. }
     procedure Post_Execute(TS_: TTextStyle; Expression_: SystemString; opRT_: TOpCustomRunTime);
     procedure Post_Execute_C(TS_: TTextStyle; Expression_: SystemString; opRT_: TOpCustomRunTime; On_Done_C: TOn_OpCode_NonLinear_Done_C);
     procedure Post_Execute_M(TS_: TTextStyle; Expression_: SystemString; opRT_: TOpCustomRunTime; On_Done_M: TOn_OpCode_NonLinear_Done_M);
     procedure Post_Execute_P(TS_: TTextStyle; Expression_: SystemString; opRT_: TOpCustomRunTime; On_Done_P: TOn_OpCode_NonLinear_Done_P);
+
+    { Splits a vector expression (comma/semicolon separated) and posts each part separately }
     procedure Post_Execute_Vector_Expression(TS_: TTextStyle; Expression_: SystemString; opRT_: TOpCustomRunTime);
+
+    { Unit test for the post-execution mechanism }
     class procedure Test_Post_Execute();
   end;
 
-  // TOpCode_NonLinear calling mechanism: no longer call in the stack mode,
-  // the new mechanism is to pave the way for the calling sequence structure from deep to shallow, and then execute the sequence once again
-  // The TOpCode_NonLinear call mechanism can support non-linear processes and accurately identify locations such as exceptions and trackers within the stack model
+  {
+    TOpCode_NonLinear enables asynchronous/coroutine-style execution of OpCodes.
+
+    Standard TOpCode execution is recursive and blocking. TOpCode_NonLinear
+    linearizes the call stack into a sequential queue (FStack___). It allows
+    the execution to be paused mid-way (Do_Begin), yielding control back to
+    the main loop, and resumed later (Do_End) when an asynchronous event
+    (e.g., I/O completion, timer) occurs.
+
+    This is crucial for writing non-blocking game logic, UI flows, or
+    network requests within the expression engine without spawning threads.
+
+    Workflow:
+    1. Create via Create_From_Expression (parses and compiles the expression).
+    2. Call Execute() to start the linearized execution.
+    3. During execution, a custom OpCode can call Do_Begin() to pause.
+    4. The external main loop calls Process() periodically.
+    5. Once the async condition is met, the OpCode calls Do_End(Result).
+    6. Process() resumes execution from the paused point.
+    7. When the stack is fully consumed, On_Done callbacks are fired.
+  }
   TOpCode_NonLinear = class(TCore_Object_Intermediate)
   private
-    FAuto_Free_OpCode: Boolean;
-    FRoot_OpCode: TOpCode;
-    FOpCode_RunTime: TOpCustomRunTime;
-    FOwner_Pool_Ptr: TOpCode_NonLinear_Pool_.PQueueStruct;
-    FStack___: TOpCode_NonLinear_Stack;
-    FFirst_Execute_Done: Boolean;
-    FIs_Running: Boolean;
-    FIs_Wait_End: Boolean;
-    FEnd_Result: Variant;
+    FAuto_Free_OpCode: Boolean; { If True, destroys the root OpCode on destruction }
+    FRoot_OpCode: TOpCode; { The top-level OpCode tree being executed }
+    FOpCode_RunTime: TOpCustomRunTime; { Runtime context for execution }
+    FOwner_Pool_Ptr: TOpCode_NonLinear_Pool_.PQueueStruct; { Back-reference to pool owner for auto-removal }
+    FStack___: TOpCode_NonLinear_Stack; { Linearized execution stack }
+    FFirst_Execute_Done: Boolean; { True after the first Execute call }
+    FIs_Running: Boolean; { True while actively executing steps }
+    FIs_Wait_End: Boolean; { True when paused waiting for Do_End }
+    FEnd_Result: Variant; { The final result of the execution }
+
+    { Event callbacks }
     FOn_Done_C: TOn_OpCode_NonLinear_Done_C;
     FOn_Done_M: TOn_OpCode_NonLinear_Done_M;
     FOn_Done_P: TOn_OpCode_NonLinear_Done_P;
     FOn_Step_C: TOn_OpCode_NonLinear_Step_C;
     FOn_Step_M: TOn_OpCode_NonLinear_Step_M;
     FOn_Step_P: TOn_OpCode_NonLinear_Step_P;
+
   protected
+    { Converts the recursive OpCode tree into a linear stack for sequential processing }
     procedure Build_Stack();
+
+    { Removes the NonLinear link from all OpCode nodes to break circular references }
     procedure Reset_OpCode_None_Linear();
+
+    { Virtual initialization hook for descendants }
     procedure Do_Init(); virtual;
+
   public
+    { Constructor from an already compiled OpCode tree }
     constructor Create_From_OpCode(Auto_Free_OpCode_: Boolean; Root_OpCode_: TOpCode; opRT_: TOpCustomRunTime);
+
+    { Constructor from a raw expression string. Handles parsing and compilation automatically. }
     constructor Create_From_Expression(TS_: TTextStyle; Expression_: SystemString; opRT_: TOpCustomRunTime);
+
     destructor Destroy; override;
+
+    { Re-initializes the execution state, allowing the same instance to be re-run }
     procedure Reinit(); virtual;
+
+    { Starts or resumes the linearized execution }
     procedure Execute(); virtual;
-    procedure Process(); virtual; // main-loop
+
+    { Processes one step of the linearized execution.
+      Should be called in a loop until Is_Running becomes False.
+      If a Do_Begin is encountered, Process will pause and exit early. }
+    procedure Process(); virtual;
+
+    { Blocks the calling thread until the non-linear execution completes.
+      Returns the final result. Useful for synchronous wrappers around async code. }
     function Wait_End(): Variant;
 
-    // The begin+end is a nonlinear process controller in OpCode event
+    { Control methods for asynchronous operations.
+      Call Do_Begin() to pause execution. When the async work is finished,
+      call Do_End() (optionally with a result) to resume. }
     procedure Do_Begin();
     procedure Do_End(); overload;
     property End_Result: Variant read FEnd_Result write FEnd_Result;
     property Result_: Variant read FEnd_Result write FEnd_Result;
     procedure Do_End(Result___: Variant); overload;
+
+    { Signals an error condition, stopping execution with a null result }
     procedure Do_Error();
 
     property First_Execute_Done: Boolean read FFirst_Execute_Done;
@@ -382,6 +610,8 @@ type
     property OpCode: TOpCode read FRoot_OpCode;
     property OpRunTime: TOpCustomRunTime read FOpCode_RunTime;
     property Stack___: TOpCode_NonLinear_Stack read FStack___;
+
+    { Event properties }
     property On_Done: TOn_OpCode_NonLinear_Done_M read FOn_Done_M write FOn_Done_M;
     property On_Done_C: TOn_OpCode_NonLinear_Done_C read FOn_Done_C write FOn_Done_C;
     property On_Done_M: TOn_OpCode_NonLinear_Done_M read FOn_Done_M write FOn_Done_M;
@@ -391,159 +621,118 @@ type
     property On_Step_M: TOn_OpCode_NonLinear_Step_M read FOn_Step_M write FOn_Step_M;
     property On_Step_P: TOn_OpCode_NonLinear_Step_P read FOn_Step_P write FOn_Step_P;
 
+    { Unit test for verifying non-linear execution behavior }
     class procedure Test();
   end;
 
 {$ENDREGION 'OpCode_NonLinear'}
 {$REGION 'OpCode_Operation'}
+  { Concrete OpCode classes for arithmetic, logic, and control operations.
+    Each class implements the specific operation in DoExecute.
+    The naming convention follows: op_<Operation> for binary operations,
+    op_<Operation>_Prefix for unary operations (e.g., op_Add_Prefix for +x).
+  }
 
-  op_Value = class sealed(TOpCode)
-  protected
-    // a
+  op_Value = class sealed(TOpCode) { Returns its single parameter value }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Proc = class sealed(TOpCode)
-  protected
-    // proc(a,b,c...)
+  op_Proc = class sealed(TOpCode) { Calls a registered function by name }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Add_Prefix = class sealed(TOpCode)
-  protected
-    // +proc
+  op_Add_Prefix = class sealed(TOpCode) { Unary plus (returns evaluated value) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Sub_Prefix = class sealed(TOpCode)
-  protected
-    // -proc
+  op_Sub_Prefix = class sealed(TOpCode) { Unary negation (-value) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Add = class sealed(TOpCode)
-  protected
-    // a + b + n...
+  op_Add = class sealed(TOpCode) { Addition (a + b + ...) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Sub = class sealed(TOpCode)
-  protected
-    // a - b - n...
+  op_Sub = class sealed(TOpCode) { Subtraction (a - b - ...) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Mul = class sealed(TOpCode)
-  protected
-    // a * b * n...
+  op_Mul = class sealed(TOpCode) { Multiplication (a * b * ...) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Div = class sealed(TOpCode)
-  protected
-    // a / b / n...
+  op_Div = class sealed(TOpCode) { Floating-point division (a / b / ...) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_IntDiv = class sealed(TOpCode)
-  protected
-    // a div b div n...
+  op_IntDiv = class sealed(TOpCode) { Integer division (a div b) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Pow = class sealed(TOpCode)
-  protected
-    // a pow b
+  op_Pow = class sealed(TOpCode) { Power (a ^ b) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Mod = class sealed(TOpCode)
-  protected
-    // a mod b mod n...
+  op_Mod = class sealed(TOpCode) { Modulo (a mod b) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Or = class sealed(TOpCode)
-  protected
-    // a or b or n...
+  op_Or = class sealed(TOpCode) { Bitwise OR (a or b) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_And = class sealed(TOpCode)
-  protected
-    // a and b and n...
+  op_And = class sealed(TOpCode) { Bitwise AND (a and b) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Xor = class sealed(TOpCode)
-  protected
-    // a xor b xor n...
+  op_Xor = class sealed(TOpCode) { Bitwise XOR (a xor b) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Shl = class sealed(TOpCode)
-  protected
-    // a shl b shl n...
+  op_Shl = class sealed(TOpCode) { Shift left (a shl b) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Shr = class sealed(TOpCode)
-  protected
-    // a shr b shr n...
+  op_Shr = class sealed(TOpCode) { Shift right (a shr b) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Equal = class sealed(TOpCode)
-  protected
-    // a == b
+  op_Equal = class sealed(TOpCode) { Equality test (a == b) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_LessThan = class sealed(TOpCode)
-  protected
-    // a < b
+  op_LessThan = class sealed(TOpCode) { Less than test (a < b) }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_EqualOrLessThan = class sealed(TOpCode)
-  protected
-    // a <= b
+  op_EqualOrLessThan = class sealed(TOpCode) { <= test }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_GreaterThan = class sealed(TOpCode)
-  protected
-    // a > b
+  op_GreaterThan = class sealed(TOpCode) { > test }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_EqualOrGreaterThan = class sealed(TOpCode)
-  protected
-    // a >= b
+  op_EqualOrGreaterThan = class sealed(TOpCode) { >= test }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_NotEqual = class sealed(TOpCode)
-  protected
-    // a <> b
-    // a != b
+  op_NotEqual = class sealed(TOpCode) { != or <> test }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Symbol_Sub = class sealed(TOpCode)
-  protected
-    // -a
+  { Additional unary operators (registered but not directly used by parser logic) }
+  op_Symbol_Sub = class sealed(TOpCode) { Symbolic unary minus }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 
-  op_Symbol_Add = class sealed(TOpCode)
-  protected
-    // +a
+  op_Symbol_Add = class sealed(TOpCode) { Symbolic unary plus }
     function DoExecute(opRT: TOpCustomRunTime): Variant; override;
   end;
 {$ENDREGION 'OpCode_Operation'}
 {$REGION 'OpCode_Reg'}
 
+  { Internal registration data for OpCode classes used during deserialization }
   TOpRegData = record
     opClass: TOp_Class;
     OpName: TPascalString;
@@ -554,13 +743,15 @@ type
   TOpReg_Tool = TGenericsList<POpRegData>;
 {$ENDREGION 'OpCode_Reg'}
 
+  { Helper function to load an OpCode from a stream (external alias for TOpCode.LoadFromStream) }
 function LoadOpFromStream(stream: TCore_Stream; out LoadedOp: TOpCode): Boolean;
 
+{ Global variables provided by the unit }
 var
-  OpRegTool: TOpReg_Tool;
-  OpSystemAPI: TOpSystemAPI;
-  SystemOpRunTime: TOpCustomRunTime;
-  System_NonLinear_Pool: TOpCode_NonLinear_Pool;
+  OpRegTool: TOpReg_Tool; { Registry of all OpCode classes for dynamic creation }
+  OpSystemAPI: TOpSystemAPI; { Singleton containing system API implementations }
+  SystemOpRunTime: TOpCustomRunTime; { The global runtime context with all built-in functions }
+  System_NonLinear_Pool: TOpCode_NonLinear_Pool; { The global pool for non-linear execution }
 
 implementation
 

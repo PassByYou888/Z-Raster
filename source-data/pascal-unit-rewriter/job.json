@@ -1,0 +1,3071 @@
+{
+    "schema":  "pascal-unit-rewrite/v1",
+    "name":  "Z-Raster",
+    "description":  "Rename Z.* namespace to ZR.* across the Z-Raster source tree (Render + h264 + h265 + ffmpeg + Z base closure + MiniAudio/Bass minimal deps)",
+    "source_dir":  "C:\\Temp\\Z-Raster_build\\out\\source",
+    "workspace_output":  "C:\\Temp\\Z-Raster_build\\rewrite\\Z-Raster.OX2",
+    "model_output":  "C:\\Temp\\Z-Raster_build\\rewrite\\Z-Raster_Model.OX2",
+    "units":  [
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.AES.pas",
+                      "new_name":  "ZR.AES.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.AlphaMaskUnpacked8.pas",
+                      "new_name":  "ZR.Agg.AlphaMaskUnpacked8.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.Arc.pas",
+                      "new_name":  "ZR.Agg.Arc.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.Array_LIB.pas",
+                      "new_name":  "ZR.Agg.Array_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ArrowHead.pas",
+                      "new_name":  "ZR.Agg.ArrowHead.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.Basics.pas",
+                      "new_name":  "ZR.Agg.Basics.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.BezierArc.pas",
+                      "new_name":  "ZR.Agg.BezierArc.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.BitsetIterator.pas",
+                      "new_name":  "ZR.Agg.BitsetIterator.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.Blur.pas",
+                      "new_name":  "ZR.Agg.Blur.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.BoundingRect.pas",
+                      "new_name":  "ZR.Agg.BoundingRect.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.BSpline.pas",
+                      "new_name":  "ZR.Agg.BSpline.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ClipLiangBarsky.pas",
+                      "new_name":  "ZR.Agg.ClipLiangBarsky.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.Color32.pas",
+                      "new_name":  "ZR.Agg.Color32.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ColorConversion.pas",
+                      "new_name":  "ZR.Agg.ColorConversion.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.Control.pas",
+                      "new_name":  "ZR.Agg.Control.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvAdaptorVcgen.pas",
+                      "new_name":  "ZR.Agg.ConvAdaptorVcgen.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvAdaptorVpgen.pas",
+                      "new_name":  "ZR.Agg.ConvAdaptorVpgen.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvBSpline.pas",
+                      "new_name":  "ZR.Agg.ConvBSpline.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvClipPolygon.pas",
+                      "new_name":  "ZR.Agg.ConvClipPolygon.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvClipPolyline.pas",
+                      "new_name":  "ZR.Agg.ConvClipPolyline.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvConcat.pas",
+                      "new_name":  "ZR.Agg.ConvConcat.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvContour.pas",
+                      "new_name":  "ZR.Agg.ConvContour.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvCurve.pas",
+                      "new_name":  "ZR.Agg.ConvCurve.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvDash.pas",
+                      "new_name":  "ZR.Agg.ConvDash.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvMarker.pas",
+                      "new_name":  "ZR.Agg.ConvMarker.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvMarkerAdaptor.pas",
+                      "new_name":  "ZR.Agg.ConvMarkerAdaptor.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvSegmentator.pas",
+                      "new_name":  "ZR.Agg.ConvSegmentator.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvShortenPath.pas",
+                      "new_name":  "ZR.Agg.ConvShortenPath.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvSmoothPoly.pas",
+                      "new_name":  "ZR.Agg.ConvSmoothPoly.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvStroke.pas",
+                      "new_name":  "ZR.Agg.ConvStroke.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ConvTransform.pas",
+                      "new_name":  "ZR.Agg.ConvTransform.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.Curves.pas",
+                      "new_name":  "ZR.Agg.Curves.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.DdaLine.pas",
+                      "new_name":  "ZR.Agg.DdaLine.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.Ellipse.pas",
+                      "new_name":  "ZR.Agg.Ellipse.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.EllipseBresenham.pas",
+                      "new_name":  "ZR.Agg.EllipseBresenham.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.GammaFunctions.pas",
+                      "new_name":  "ZR.Agg.GammaFunctions.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.GammaLUT.pas",
+                      "new_name":  "ZR.Agg.GammaLUT.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.GradientLut.pas",
+                      "new_name":  "ZR.Agg.GradientLut.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ImageFilters.pas",
+                      "new_name":  "ZR.Agg.ImageFilters.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.LineAABasics.pas",
+                      "new_name":  "ZR.Agg.LineAABasics.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.Math.pas",
+                      "new_name":  "ZR.Agg.Math.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.MathStroke.pas",
+                      "new_name":  "ZR.Agg.MathStroke.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.pas",
+                      "new_name":  "ZR.Agg.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PathStorage.pas",
+                      "new_name":  "ZR.Agg.PathStorage.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PathStorageInteger.pas",
+                      "new_name":  "ZR.Agg.PathStorageInteger.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PatternFiltersRgba.pas",
+                      "new_name":  "ZR.Agg.PatternFiltersRgba.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormat.pas",
+                      "new_name":  "ZR.Agg.PixelFormat.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatAbgr32.inc",
+                      "new_name":  "ZR.Agg.PixelFormatAbgr32.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatAbgr32Pre.inc",
+                      "new_name":  "ZR.Agg.PixelFormatAbgr32Pre.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatAlpha32.inc",
+                      "new_name":  "ZR.Agg.PixelFormatAlpha32.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatAlphaMaskAdaptor.pas",
+                      "new_name":  "ZR.Agg.PixelFormatAlphaMaskAdaptor.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatArgb32.inc",
+                      "new_name":  "ZR.Agg.PixelFormatArgb32.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatArgb32Pre.inc",
+                      "new_name":  "ZR.Agg.PixelFormatArgb32Pre.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatBgr24.inc",
+                      "new_name":  "ZR.Agg.PixelFormatBgr24.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatBgr24Gamma.inc",
+                      "new_name":  "ZR.Agg.PixelFormatBgr24Gamma.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatBgr24Pre.inc",
+                      "new_name":  "ZR.Agg.PixelFormatBgr24Pre.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatBgra32.inc",
+                      "new_name":  "ZR.Agg.PixelFormatBgra32.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatBgra32Pre.inc",
+                      "new_name":  "ZR.Agg.PixelFormatBgra32Pre.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatCubl32.inc",
+                      "new_name":  "ZR.Agg.PixelFormatCubl32.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatGray.pas",
+                      "new_name":  "ZR.Agg.PixelFormatGray.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatGray8.inc",
+                      "new_name":  "ZR.Agg.PixelFormatGray8.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatGray8Pre.inc",
+                      "new_name":  "ZR.Agg.PixelFormatGray8Pre.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgb.pas",
+                      "new_name":  "ZR.Agg.PixelFormatRgb.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgb24.inc",
+                      "new_name":  "ZR.Agg.PixelFormatRgb24.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgb24Gamma.inc",
+                      "new_name":  "ZR.Agg.PixelFormatRgb24Gamma.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgb24Pre.inc",
+                      "new_name":  "ZR.Agg.PixelFormatRgb24Pre.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgb555.inc",
+                      "new_name":  "ZR.Agg.PixelFormatRgb555.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgb555Gamma.inc",
+                      "new_name":  "ZR.Agg.PixelFormatRgb555Gamma.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgb555Pre.inc",
+                      "new_name":  "ZR.Agg.PixelFormatRgb555Pre.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgb565.inc",
+                      "new_name":  "ZR.Agg.PixelFormatRgb565.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgb565Gamma.inc",
+                      "new_name":  "ZR.Agg.PixelFormatRgb565Gamma.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgb565Pre.inc",
+                      "new_name":  "ZR.Agg.PixelFormatRgb565Pre.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgba.pas",
+                      "new_name":  "ZR.Agg.PixelFormatRgba.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgba32.inc",
+                      "new_name":  "ZR.Agg.PixelFormatRgba32.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgba32Pre.inc",
+                      "new_name":  "ZR.Agg.PixelFormatRgba32Pre.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatRgbPacked.pas",
+                      "new_name":  "ZR.Agg.PixelFormatRgbPacked.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.PixelFormatTransposer.pas",
+                      "new_name":  "ZR.Agg.PixelFormatTransposer.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.QuadratureOscillator.pas",
+                      "new_name":  "ZR.Agg.QuadratureOscillator.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RasterizerCellsAA.pas",
+                      "new_name":  "ZR.Agg.RasterizerCellsAA.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RasterizerCompoundAA.pas",
+                      "new_name":  "ZR.Agg.RasterizerCompoundAA.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RasterizerOutline.pas",
+                      "new_name":  "ZR.Agg.RasterizerOutline.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RasterizerOutlineAA.pas",
+                      "new_name":  "ZR.Agg.RasterizerOutlineAA.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RasterizerScanLine.pas",
+                      "new_name":  "ZR.Agg.RasterizerScanLine.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RasterizerScanLineAA.pas",
+                      "new_name":  "ZR.Agg.RasterizerScanLineAA.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RasterizerScanlineClip.pas",
+                      "new_name":  "ZR.Agg.RasterizerScanlineClip.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RendererBase.pas",
+                      "new_name":  "ZR.Agg.RendererBase.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RendererMarkers.pas",
+                      "new_name":  "ZR.Agg.RendererMarkers.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RendererMultiClip.pas",
+                      "new_name":  "ZR.Agg.RendererMultiClip.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RendererOutlineAA.pas",
+                      "new_name":  "ZR.Agg.RendererOutlineAA.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RendererOutlineImage.pas",
+                      "new_name":  "ZR.Agg.RendererOutlineImage.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RendererPrimitives.pas",
+                      "new_name":  "ZR.Agg.RendererPrimitives.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RendererScanLine.pas",
+                      "new_name":  "ZR.Agg.RendererScanLine.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RenderingBuffer.pas",
+                      "new_name":  "ZR.Agg.RenderingBuffer.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RenderingBufferDynaRow.pas",
+                      "new_name":  "ZR.Agg.RenderingBufferDynaRow.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RenderScanlines.pas",
+                      "new_name":  "ZR.Agg.RenderScanlines.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.RoundedRect.pas",
+                      "new_name":  "ZR.Agg.RoundedRect.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.Scanline.pas",
+                      "new_name":  "ZR.Agg.Scanline.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ScanlineBin.pas",
+                      "new_name":  "ZR.Agg.ScanlineBin.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ScanlineBooleanAlgebra.pas",
+                      "new_name":  "ZR.Agg.ScanlineBooleanAlgebra.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ScanlinePacked.pas",
+                      "new_name":  "ZR.Agg.ScanlinePacked.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ScanlineStorageAA.pas",
+                      "new_name":  "ZR.Agg.ScanlineStorageAA.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ScanlineStorageBin.pas",
+                      "new_name":  "ZR.Agg.ScanlineStorageBin.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ScanlineUnpacked.pas",
+                      "new_name":  "ZR.Agg.ScanlineUnpacked.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.ShortenPath.pas",
+                      "new_name":  "ZR.Agg.ShortenPath.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SimulEq.pas",
+                      "new_name":  "ZR.Agg.SimulEq.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanAllocator.pas",
+                      "new_name":  "ZR.Agg.SpanAllocator.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanConverter.pas",
+                      "new_name":  "ZR.Agg.SpanConverter.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanGenerator.pas",
+                      "new_name":  "ZR.Agg.SpanGenerator.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanGouraud.pas",
+                      "new_name":  "ZR.Agg.SpanGouraud.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanGouraudGray.pas",
+                      "new_name":  "ZR.Agg.SpanGouraudGray.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanGouraudRgba.pas",
+                      "new_name":  "ZR.Agg.SpanGouraudRgba.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanGradient.pas",
+                      "new_name":  "ZR.Agg.SpanGradient.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanGradientAlpha.pas",
+                      "new_name":  "ZR.Agg.SpanGradientAlpha.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanGradientContour.pas",
+                      "new_name":  "ZR.Agg.SpanGradientContour.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanGradientImage.pas",
+                      "new_name":  "ZR.Agg.SpanGradientImage.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanImageFilter.pas",
+                      "new_name":  "ZR.Agg.SpanImageFilter.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanImageFilterGray.pas",
+                      "new_name":  "ZR.Agg.SpanImageFilterGray.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanImageFilterRgb.pas",
+                      "new_name":  "ZR.Agg.SpanImageFilterRgb.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanImageFilterRgba.pas",
+                      "new_name":  "ZR.Agg.SpanImageFilterRgba.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanImageResample.pas",
+                      "new_name":  "ZR.Agg.SpanImageResample.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanImageResampleGray.pas",
+                      "new_name":  "ZR.Agg.SpanImageResampleGray.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanImageResampleRgb.pas",
+                      "new_name":  "ZR.Agg.SpanImageResampleRgb.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanImageResampleRgba.pas",
+                      "new_name":  "ZR.Agg.SpanImageResampleRgba.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanInterpolatorAdaptor.pas",
+                      "new_name":  "ZR.Agg.SpanInterpolatorAdaptor.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanInterpolatorLinear.pas",
+                      "new_name":  "ZR.Agg.SpanInterpolatorLinear.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanInterpolatorPerspective.pas",
+                      "new_name":  "ZR.Agg.SpanInterpolatorPerspective.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanInterpolatorTrans.pas",
+                      "new_name":  "ZR.Agg.SpanInterpolatorTrans.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanPattern.pas",
+                      "new_name":  "ZR.Agg.SpanPattern.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanPatternFilterGray.pas",
+                      "new_name":  "ZR.Agg.SpanPatternFilterGray.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanPatternFilterRgb.pas",
+                      "new_name":  "ZR.Agg.SpanPatternFilterRgb.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanPatternFilterRgba.pas",
+                      "new_name":  "ZR.Agg.SpanPatternFilterRgba.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanPatternResampleGray.pas",
+                      "new_name":  "ZR.Agg.SpanPatternResampleGray.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanPatternResampleRgb.pas",
+                      "new_name":  "ZR.Agg.SpanPatternResampleRgb.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanPatternResampleRgba.pas",
+                      "new_name":  "ZR.Agg.SpanPatternResampleRgba.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanPatternRgb.pas",
+                      "new_name":  "ZR.Agg.SpanPatternRgb.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanPatternRgba.pas",
+                      "new_name":  "ZR.Agg.SpanPatternRgba.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanSolid.pas",
+                      "new_name":  "ZR.Agg.SpanSolid.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.SpanSubdivAdaptor.pas",
+                      "new_name":  "ZR.Agg.SpanSubdivAdaptor.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.Spiral.pas",
+                      "new_name":  "ZR.Agg.Spiral.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.TransAffine.pas",
+                      "new_name":  "ZR.Agg.TransAffine.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.TransBilinear.pas",
+                      "new_name":  "ZR.Agg.TransBilinear.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.TransDoublePath.pas",
+                      "new_name":  "ZR.Agg.TransDoublePath.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.TransPerspective.pas",
+                      "new_name":  "ZR.Agg.TransPerspective.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.TransSinglePath.pas",
+                      "new_name":  "ZR.Agg.TransSinglePath.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.TransViewport.pas",
+                      "new_name":  "ZR.Agg.TransViewport.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.TransWarpMagnifier.pas",
+                      "new_name":  "ZR.Agg.TransWarpMagnifier.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VcgenBSpline.pas",
+                      "new_name":  "ZR.Agg.VcgenBSpline.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VcgenContour.pas",
+                      "new_name":  "ZR.Agg.VcgenContour.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VcgenDash.pas",
+                      "new_name":  "ZR.Agg.VcgenDash.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VcgenMarkersTerm.pas",
+                      "new_name":  "ZR.Agg.VcgenMarkersTerm.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VcgenSmoothPoly1.pas",
+                      "new_name":  "ZR.Agg.VcgenSmoothPoly1.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VcgenStroke.pas",
+                      "new_name":  "ZR.Agg.VcgenStroke.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VcgenVertexSequence.pas",
+                      "new_name":  "ZR.Agg.VcgenVertexSequence.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VertexSequence.pas",
+                      "new_name":  "ZR.Agg.VertexSequence.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VertexSource.pas",
+                      "new_name":  "ZR.Agg.VertexSource.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VpGen.pas",
+                      "new_name":  "ZR.Agg.VpGen.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VpGenClipPolygon.pas",
+                      "new_name":  "ZR.Agg.VpGenClipPolygon.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VpGenClipPolyline.pas",
+                      "new_name":  "ZR.Agg.VpGenClipPolyline.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Agg.VpGenSegmentator.pas",
+                      "new_name":  "ZR.Agg.VpGenSegmentator.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.BulletMovementEngine.pas",
+                      "new_name":  "ZR.BulletMovementEngine.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cadencer.pas",
+                      "new_name":  "ZR.Cadencer.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_BaseDefine.inc",
+                      "new_name":  "ZR.Cipher.imp_BaseDefine.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_Misc.inc",
+                      "new_name":  "ZR.Cipher.imp_Misc.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_QuantumCryptography.inc",
+                      "new_name":  "ZR.Cipher.imp_QuantumCryptography.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TBlowfish.inc",
+                      "new_name":  "ZR.Cipher.imp_TBlowfish.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TCipher.inc",
+                      "new_name":  "ZR.Cipher.imp_TCipher.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TCipher_Tool.inc",
+                      "new_name":  "ZR.Cipher.imp_TCipher_Tool.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TDES.inc",
+                      "new_name":  "ZR.Cipher.imp_TDES.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_test.inc",
+                      "new_name":  "ZR.Cipher.imp_test.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_THashMD5.inc",
+                      "new_name":  "ZR.Cipher.imp_THashMD5.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TLBC.inc",
+                      "new_name":  "ZR.Cipher.imp_TLBC.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TMars.inc",
+                      "new_name":  "ZR.Cipher.imp_TMars.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TParallelCipher.inc",
+                      "new_name":  "ZR.Cipher.imp_TParallelCipher.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TRC6.inc",
+                      "new_name":  "ZR.Cipher.imp_TRC6.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TRijndael.inc",
+                      "new_name":  "ZR.Cipher.imp_TRijndael.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TSerpent.inc",
+                      "new_name":  "ZR.Cipher.imp_TSerpent.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TSHA1.inc",
+                      "new_name":  "ZR.Cipher.imp_TSHA1.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TSHA256.inc",
+                      "new_name":  "ZR.Cipher.imp_TSHA256.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TSHA3.inc",
+                      "new_name":  "ZR.Cipher.imp_TSHA3.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TSHA512.inc",
+                      "new_name":  "ZR.Cipher.imp_TSHA512.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_TTwofish.inc",
+                      "new_name":  "ZR.Cipher.imp_TTwofish.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.imp_XXTEA.inc",
+                      "new_name":  "ZR.Cipher.imp_XXTEA.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.intf_TRijndael_Tables.inc",
+                      "new_name":  "ZR.Cipher.intf_TRijndael_Tables.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Cipher.pas",
+                      "new_name":  "ZR.Cipher.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Compress.pas",
+                      "new_name":  "ZR.Compress.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.API.inc",
+                      "new_name":  "ZR.Core.API.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.Atomic.inc",
+                      "new_name":  "ZR.Core.Atomic.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.AtomVar.inc",
+                      "new_name":  "ZR.Core.AtomVar.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.BigList.inc",
+                      "new_name":  "ZR.Core.BigList.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.Compatible.inc",
+                      "new_name":  "ZR.Core.Compatible.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.ComputeThread.inc",
+                      "new_name":  "ZR.Core.ComputeThread.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.CPS.inc",
+                      "new_name":  "ZR.Core.CPS.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.Critical.inc",
+                      "new_name":  "ZR.Core.Critical.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.DelphiParallelFor.inc",
+                      "new_name":  "ZR.Core.DelphiParallelFor.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.Endian.inc",
+                      "new_name":  "ZR.Core.Endian.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.FPCParallelFor.inc",
+                      "new_name":  "ZR.Core.FPCParallelFor.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.Hash_Pair.inc",
+                      "new_name":  "ZR.Core.Hash_Pair.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.Hash_Tool.inc",
+                      "new_name":  "ZR.Core.Hash_Tool.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.Intermediate.inc",
+                      "new_name":  "ZR.Core.Intermediate.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.MT19937.inc",
+                      "new_name":  "ZR.Core.MT19937.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.OrderData.inc",
+                      "new_name":  "ZR.Core.OrderData.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.pas",
+                      "new_name":  "ZR.Core.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.SoftSynchronize.inc",
+                      "new_name":  "ZR.Core.SoftSynchronize.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.ThreadPost.inc",
+                      "new_name":  "ZR.Core.ThreadPost.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Core.Timer.inc",
+                      "new_name":  "ZR.Core.Timer.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Define.inc",
+                      "new_name":  "ZR.Define.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Delphi.JsonDataObjects.pas",
+                      "new_name":  "ZR.Delphi.JsonDataObjects.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DFE.pas",
+                      "new_name":  "ZR.DFE.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Diagnostics.pas",
+                      "new_name":  "ZR.Diagnostics.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.BoxListTool.pas",
+                      "new_name":  "ZR.DrawEngine.BoxListTool.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.All.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.All.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Area.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Area.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Axis.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Axis.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Bar.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Bar.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Base.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Base.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Box.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Box.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Candle.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Candle.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Canvas.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Canvas.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Composite.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Composite.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Data.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Data.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Depth3D.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Depth3D.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Disc3D.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Disc3D.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.ErrorBar.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.ErrorBar.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Heatmap.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Heatmap.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Hierarchy.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Hierarchy.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Histogram.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Histogram.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Learn.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Learn.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Legend.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Legend.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Line.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Line.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Pie.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Pie.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Project3D.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Project3D.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.ProjectDisc.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.ProjectDisc.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Reference.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Reference.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Roc.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Roc.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Scatter.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Scatter.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Scene.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Scene.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.ScriptBoard.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.ScriptBoard.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Series.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Series.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Solid3D.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Solid3D.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Space.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Space.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Surface3D.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Surface3D.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Chart.Window.pas",
+                      "new_name":  "ZR.DrawEngine.Chart.Window.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ControlBoxForFMX.pas",
+                      "new_name":  "ZR.DrawEngine.ControlBoxForFMX.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Coord3D.pas",
+                      "new_name":  "ZR.DrawEngine.Coord3D.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Coord3D.Scene.pas",
+                      "new_name":  "ZR.DrawEngine.Coord3D.Scene.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.FMX.pas",
+                      "new_name":  "ZR.DrawEngine.FMX.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.FMXCharacterMapBuilder.pas",
+                      "new_name":  "ZR.DrawEngine.FMXCharacterMapBuilder.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.H264.pas",
+                      "new_name":  "ZR.DrawEngine.H264.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.H265.pas",
+                      "new_name":  "ZR.DrawEngine.H265.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.LCL.Control.pas",
+                      "new_name":  "ZR.DrawEngine.LCL.Control.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.LCL.Image.pas",
+                      "new_name":  "ZR.DrawEngine.LCL.Image.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Node.pas",
+                      "new_name":  "ZR.DrawEngine.Node.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.pas",
+                      "new_name":  "ZR.DrawEngine.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.PictureViewer.pas",
+                      "new_name":  "ZR.DrawEngine.PictureViewer.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.Access.inc",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.Access.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.ChartDoc.pas",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.ChartDoc.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.Common.inc",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.Common.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.Data.inc",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.Data.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.Diagnostics.inc",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.Diagnostics.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.Layout.inc",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.Layout.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.Markdown.pas",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.Markdown.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.Model.inc",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.Model.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.Parse.inc",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.Parse.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.pas",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.Pick.inc",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.Pick.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.Render.inc",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.Render.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.ScriptChart.Theme.inc",
+                      "new_name":  "ZR.DrawEngine.ScriptChart.Theme.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.SlowFMX.pas",
+                      "new_name":  "ZR.DrawEngine.SlowFMX.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.Anim.pas",
+                      "new_name":  "ZR.DrawEngine.UI.Anim.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.App.pas",
+                      "new_name":  "ZR.DrawEngine.UI.App.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.Combo.pas",
+                      "new_name":  "ZR.DrawEngine.UI.Combo.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.Core.pas",
+                      "new_name":  "ZR.DrawEngine.UI.Core.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.Image.pas",
+                      "new_name":  "ZR.DrawEngine.UI.Image.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.List.pas",
+                      "new_name":  "ZR.DrawEngine.UI.List.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.Popup.pas",
+                      "new_name":  "ZR.DrawEngine.UI.Popup.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.Text.pas",
+                      "new_name":  "ZR.DrawEngine.UI.Text.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.Theme.pas",
+                      "new_name":  "ZR.DrawEngine.UI.Theme.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.Types.pas",
+                      "new_name":  "ZR.DrawEngine.UI.Types.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.Widgets.pas",
+                      "new_name":  "ZR.DrawEngine.UI.Widgets.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.UI.Window.pas",
+                      "new_name":  "ZR.DrawEngine.UI.Window.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.VCL.pas",
+                      "new_name":  "ZR.DrawEngine.VCL.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Y4M.pas",
+                      "new_name":  "ZR.DrawEngine.Y4M.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Expression.pas",
+                      "new_name":  "ZR.Expression.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Expression.Sequence.pas",
+                      "new_name":  "ZR.Expression.Sequence.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FastGBK.pas",
+                      "new_name":  "ZR.FastGBK.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Api.AvCodec.inc",
+                      "new_name":  "ZR.FFMPEG.Api.AvCodec.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Api.AvDevice.inc",
+                      "new_name":  "ZR.FFMPEG.Api.AvDevice.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Api.AvFilter.inc",
+                      "new_name":  "ZR.FFMPEG.Api.AvFilter.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Api.AvFormat.inc",
+                      "new_name":  "ZR.FFMPEG.Api.AvFormat.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Api.AvUtil.inc",
+                      "new_name":  "ZR.FFMPEG.Api.AvUtil.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Api.Hw.inc",
+                      "new_name":  "ZR.FFMPEG.Api.Hw.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Api.SwResample.inc",
+                      "new_name":  "ZR.FFMPEG.Api.SwResample.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Api.SwScale.inc",
+                      "new_name":  "ZR.FFMPEG.Api.SwScale.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Bind.inc",
+                      "new_name":  "ZR.FFMPEG.Bind.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Channel.inc",
+                      "new_name":  "ZR.FFMPEG.Channel.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Const.inc",
+                      "new_name":  "ZR.FFMPEG.Const.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.DataMarshal.pas",
+                      "new_name":  "ZR.FFMPEG.DataMarshal.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Enum.inc",
+                      "new_name":  "ZR.FFMPEG.Enum.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.ExtractTool.pas",
+                      "new_name":  "ZR.FFMPEG.ExtractTool.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.GPU.pas",
+                      "new_name":  "ZR.FFMPEG.GPU.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Loader.inc",
+                      "new_name":  "ZR.FFMPEG.Loader.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.pas",
+                      "new_name":  "ZR.FFMPEG.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Player1.pas",
+                      "new_name":  "ZR.FFMPEG.Player1.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Player2.pas",
+                      "new_name":  "ZR.FFMPEG.Player2.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Player3.pas",
+                      "new_name":  "ZR.FFMPEG.Player3.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Pusher.pas",
+                      "new_name":  "ZR.FFMPEG.Pusher.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Reader.pas",
+                      "new_name":  "ZR.FFMPEG.Reader.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Structs.inc",
+                      "new_name":  "ZR.FFMPEG.Structs.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FFMPEG.Writer.pas",
+                      "new_name":  "ZR.FFMPEG.Writer.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FPC.GenericList.pas",
+                      "new_name":  "ZR.FPC.GenericList.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.FragmentBuffer.pas",
+                      "new_name":  "ZR.FragmentBuffer.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.GBK.pas",
+                      "new_name":  "ZR.GBK.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.GBKBig.pas",
+                      "new_name":  "ZR.GBKBig.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.GBKMediaCenter.pas",
+                      "new_name":  "ZR.GBKMediaCenter.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.GBKVec.pas",
+                      "new_name":  "ZR.GBKVec.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Geometry.Low.pas",
+                      "new_name":  "ZR.Geometry.Low.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Geometry.RectPacking.inc",
+                      "new_name":  "ZR.Geometry.RectPacking.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Geometry.Rotation.pas",
+                      "new_name":  "ZR.Geometry.Rotation.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Geometry.Split.Body.inc",
+                      "new_name":  "ZR.Geometry.Split.Body.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Geometry.Split.Header.inc",
+                      "new_name":  "ZR.Geometry.Split.Header.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Geometry.Split.Test.inc",
+                      "new_name":  "ZR.Geometry.Split.Test.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Geometry2D.pas",
+                      "new_name":  "ZR.Geometry2D.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Geometry3D.pas",
+                      "new_name":  "ZR.Geometry3D.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.BitStream.pas",
+                      "new_name":  "ZR.h264.BitStream.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Common.pas",
+                      "new_name":  "ZR.h264.Common.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.dec.BitStream.pas",
+                      "new_name":  "ZR.h264.dec.BitStream.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.dec.Decoder.pas",
+                      "new_name":  "ZR.h264.dec.Decoder.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.dec.Macroblock.pas",
+                      "new_name":  "ZR.h264.dec.Macroblock.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.dec.Params.pas",
+                      "new_name":  "ZR.h264.dec.Params.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.dec.Recon.pas",
+                      "new_name":  "ZR.h264.dec.Recon.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.dec.VLC.pas",
+                      "new_name":  "ZR.h264.dec.VLC.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Decoder.pas",
+                      "new_name":  "ZR.h264.Decoder.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Encoder.pas",
+                      "new_name":  "ZR.h264.Encoder.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Frame.pas",
+                      "new_name":  "ZR.h264.Frame.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Image_LIB.pas",
+                      "new_name":  "ZR.h264.Image_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.inter_pred.pas",
+                      "new_name":  "ZR.h264.inter_pred.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Intra_pred.pas",
+                      "new_name":  "ZR.h264.Intra_pred.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Loopfilter.pas",
+                      "new_name":  "ZR.h264.Loopfilter.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Macroblock.pas",
+                      "new_name":  "ZR.h264.Macroblock.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.MB_encoder.pas",
+                      "new_name":  "ZR.h264.MB_encoder.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Motion_comp.pas",
+                      "new_name":  "ZR.h264.Motion_comp.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Motion_est.pas",
+                      "new_name":  "ZR.h264.Motion_est.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.motion_est_search.pas",
+                      "new_name":  "ZR.h264.motion_est_search.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Parameters.pas",
+                      "new_name":  "ZR.h264.Parameters.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.pas",
+                      "new_name":  "ZR.h264.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Pixel_LIB.pas",
+                      "new_name":  "ZR.h264.Pixel_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Platform.inc",
+                      "new_name":  "ZR.h264.Platform.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.RateControl.pas",
+                      "new_name":  "ZR.h264.RateControl.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Reader.pas",
+                      "new_name":  "ZR.h264.Reader.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Stats.pas",
+                      "new_name":  "ZR.h264.Stats.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.stream.pas",
+                      "new_name":  "ZR.h264.stream.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.tables.pas",
+                      "new_name":  "ZR.h264.tables.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Transquant.pas",
+                      "new_name":  "ZR.h264.Transquant.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Types.pas",
+                      "new_name":  "ZR.h264.Types.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Util.pas",
+                      "new_name":  "ZR.h264.Util.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.VLC.pas",
+                      "new_name":  "ZR.h264.VLC.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Writer.pas",
+                      "new_name":  "ZR.h264.Writer.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h264.Y4M.pas",
+                      "new_name":  "ZR.h264.Y4M.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.BitStream.pas",
+                      "new_name":  "ZR.h265.BitStream.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.CABAC.pas",
+                      "new_name":  "ZR.h265.CABAC.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.CabacDec.Data.inc",
+                      "new_name":  "ZR.h265.CabacDec.Data.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Deblock.pas",
+                      "new_name":  "ZR.h265.Deblock.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Decoder.pas",
+                      "new_name":  "ZR.h265.Decoder.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Encoder.pas",
+                      "new_name":  "ZR.h265.Encoder.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Image_LIB.pas",
+                      "new_name":  "ZR.h265.Image_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.InterPred.pas",
+                      "new_name":  "ZR.h265.InterPred.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.IntraPred.pas",
+                      "new_name":  "ZR.h265.IntraPred.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Params.pas",
+                      "new_name":  "ZR.h265.Params.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Reader.pas",
+                      "new_name":  "ZR.h265.Reader.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Residual.pas",
+                      "new_name":  "ZR.h265.Residual.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Simd.pas",
+                      "new_name":  "ZR.h265.Simd.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Tables.Data.inc",
+                      "new_name":  "ZR.h265.Tables.Data.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Tables.Idct.inc",
+                      "new_name":  "ZR.h265.Tables.Idct.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Tables.pas",
+                      "new_name":  "ZR.h265.Tables.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Transform.pas",
+                      "new_name":  "ZR.h265.Transform.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Types.pas",
+                      "new_name":  "ZR.h265.Types.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.h265.Writer.pas",
+                      "new_name":  "ZR.h265.Writer.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.HashHours.Templet.pas",
+                      "new_name":  "ZR.HashHours.Templet.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.HashList.Templet.pas",
+                      "new_name":  "ZR.HashList.Templet.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.HashMinutes.Templet.pas",
+                      "new_name":  "ZR.HashMinutes.Templet.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Industry.Common.pas",
+                      "new_name":  "ZR.Industry.Common.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Industry.SPC.pas",
+                      "new_name":  "ZR.Industry.SPC.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Instance.Tool.pas",
+                      "new_name":  "ZR.Instance.Tool.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Int128.pas",
+                      "new_name":  "ZR.Int128.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.IOThread.pas",
+                      "new_name":  "ZR.IOThread.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.JLS.BaseCodec.pas",
+                      "new_name":  "ZR.JLS.BaseCodec.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.JLS.BitIO.pas",
+                      "new_name":  "ZR.JLS.BitIO.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.JLS.Codec.pas",
+                      "new_name":  "ZR.JLS.Codec.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.JLS.Decoder.pas",
+                      "new_name":  "ZR.JLS.Decoder.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.JLS.Encoder.pas",
+                      "new_name":  "ZR.JLS.Encoder.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.JLS.Global.pas",
+                      "new_name":  "ZR.JLS.Global.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.JLS.Jpegmark.pas",
+                      "new_name":  "ZR.JLS.Jpegmark.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.JLS.Lossless.pas",
+                      "new_name":  "ZR.JLS.Lossless.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.JLS.Lossy.pas",
+                      "new_name":  "ZR.JLS.Lossy.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.JLS.Melcode.pas",
+                      "new_name":  "ZR.JLS.Melcode.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Json.pas",
+                      "new_name":  "ZR.Json.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Json_delphi.inc",
+                      "new_name":  "ZR.Json_delphi.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Json_fpc.inc",
+                      "new_name":  "ZR.Json_fpc.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.ablas.inc",
+                      "new_name":  "ZR.Learn.ablas.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.base.inc",
+                      "new_name":  "ZR.Learn.base.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.bdsvd.inc",
+                      "new_name":  "ZR.Learn.bdsvd.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.blas.inc",
+                      "new_name":  "ZR.Learn.blas.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.Class_LIB.inc",
+                      "new_name":  "ZR.Learn.Class_LIB.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.densesolver.inc",
+                      "new_name":  "ZR.Learn.densesolver.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.evd.inc",
+                      "new_name":  "ZR.Learn.evd.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.extAPI.inc",
+                      "new_name":  "ZR.Learn.extAPI.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.fft.inc",
+                      "new_name":  "ZR.Learn.fft.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.fitting.inc",
+                      "new_name":  "ZR.Learn.fitting.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.forest.inc",
+                      "new_name":  "ZR.Learn.forest.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.gaussintegral.inc",
+                      "new_name":  "ZR.Learn.gaussintegral.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.KDTree.pas",
+                      "new_name":  "ZR.Learn.KDTree.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.KM.pas",
+                      "new_name":  "ZR.Learn.KM.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.lbfgs.inc",
+                      "new_name":  "ZR.Learn.lbfgs.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.LDA.inc",
+                      "new_name":  "ZR.Learn.LDA.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.linmin.inc",
+                      "new_name":  "ZR.Learn.linmin.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.logit.inc",
+                      "new_name":  "ZR.Learn.logit.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.matgen.inc",
+                      "new_name":  "ZR.Learn.matgen.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.matinv.inc",
+                      "new_name":  "ZR.Learn.matinv.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.minlm.inc",
+                      "new_name":  "ZR.Learn.minlm.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.NLOPT.Sobol_Data.inc",
+                      "new_name":  "ZR.Learn.NLOPT.Sobol_Data.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.ortfac.inc",
+                      "new_name":  "ZR.Learn.ortfac.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.pas",
+                      "new_name":  "ZR.Learn.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.PCA.inc",
+                      "new_name":  "ZR.Learn.PCA.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.quality_random.inc",
+                      "new_name":  "ZR.Learn.quality_random.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.rcond.inc",
+                      "new_name":  "ZR.Learn.rcond.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.rotations.inc",
+                      "new_name":  "ZR.Learn.rotations.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.safesolve.inc",
+                      "new_name":  "ZR.Learn.safesolve.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.schur.inc",
+                      "new_name":  "ZR.Learn.schur.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.statistics_base.inc",
+                      "new_name":  "ZR.Learn.statistics_base.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.statistics_binomial_distribution.inc",
+                      "new_name":  "ZR.Learn.statistics_binomial_distribution.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.statistics_chisquare_distribution.inc",
+                      "new_name":  "ZR.Learn.statistics_chisquare_distribution.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.statistics_fdistribution.inc",
+                      "new_name":  "ZR.Learn.statistics_fdistribution.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.statistics_IncompleteBeta.inc",
+                      "new_name":  "ZR.Learn.statistics_IncompleteBeta.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.statistics_JarqueBeraTest.inc",
+                      "new_name":  "ZR.Learn.statistics_JarqueBeraTest.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.statistics_MannWhitneyUTest.inc",
+                      "new_name":  "ZR.Learn.statistics_MannWhitneyUTest.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.statistics_normal_distribution.inc",
+                      "new_name":  "ZR.Learn.statistics_normal_distribution.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.statistics_Pearson_Spearman.inc",
+                      "new_name":  "ZR.Learn.statistics_Pearson_Spearman.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.statistics_StudentsT_distribution.inc",
+                      "new_name":  "ZR.Learn.statistics_StudentsT_distribution.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.statistics_Wilcoxon.inc",
+                      "new_name":  "ZR.Learn.statistics_Wilcoxon.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.Survival.pas",
+                      "new_name":  "ZR.Learn.Survival.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.svd.inc",
+                      "new_name":  "ZR.Learn.svd.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.test.inc",
+                      "new_name":  "ZR.Learn.test.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.th.inc",
+                      "new_name":  "ZR.Learn.th.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.train.inc",
+                      "new_name":  "ZR.Learn.train.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.trainbase.inc",
+                      "new_name":  "ZR.Learn.trainbase.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.trainEnsemble.inc",
+                      "new_name":  "ZR.Learn.trainEnsemble.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.trfac.inc",
+                      "new_name":  "ZR.Learn.trfac.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Learn.Type_LIB.pas",
+                      "new_name":  "ZR.Learn.Type_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Line2D.Templet.pas",
+                      "new_name":  "ZR.Line2D.Templet.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.LinearAction.pas",
+                      "new_name":  "ZR.LinearAction.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ListEngine.pas",
+                      "new_name":  "ZR.ListEngine.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.LZ4_Pas.pas",
+                      "new_name":  "ZR.LZ4_Pas.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.LZ4_Pas.Test.pas",
+                      "new_name":  "ZR.LZ4_Pas.Test.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Matched.Templet.pas",
+                      "new_name":  "ZR.Matched.Templet.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MD5.pas",
+                      "new_name":  "ZR.MD5.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MD5_32.asm",
+                      "new_name":  "ZR.MD5_32.asm"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MD5_32.obj",
+                      "new_name":  "ZR.MD5_32.obj"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MD5_64.asm",
+                      "new_name":  "ZR.MD5_64.asm"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MD5_64.obj",
+                      "new_name":  "ZR.MD5_64.obj"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MediaCenter.pas",
+                      "new_name":  "ZR.MediaCenter.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.Agg.inc",
+                      "new_name":  "ZR.MemoryRaster.Agg.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.API.inc",
+                      "new_name":  "ZR.MemoryRaster.API.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Arithmetic.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Arithmetic.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Barcode.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Barcode.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Base.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Base.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Bilateral.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Bilateral.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.BlobDetector.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.BlobDetector.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Blur.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Blur.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Border.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Border.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Brisk.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Brisk.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Calib3D.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Calib3D.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Canny.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Canny.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Channels.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Channels.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Clahe.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Clahe.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Color.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Color.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.ConnectedComponents.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.ConnectedComponents.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Contours.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Contours.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.CoreExtra.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.CoreExtra.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Corner.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Corner.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.CornerExtra.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.CornerExtra.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Deriv.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Deriv.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.DistanceTransform.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.DistanceTransform.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Fast.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Fast.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Features.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Features.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Filter2D.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Filter2D.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.FilterExtra.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.FilterExtra.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.FloodFill.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.FloodFill.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Gaussian.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Gaussian.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Geometry.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Geometry.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.GeometryExtra.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.GeometryExtra.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.GrabCut.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.GrabCut.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Histogram.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Histogram.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.HLS.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.HLS.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.HOG.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.HOG.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Homography.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Homography.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Hough.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Hough.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Inpaint.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Inpaint.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.KMeans.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.KMeans.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.LUT.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.LUT.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.MatchShapes.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.MatchShapes.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Moments.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Moments.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Morph.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Morph.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Mser.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Mser.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Normalize.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Normalize.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.OpticalFlow.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.OpticalFlow.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Orb.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Orb.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.PhaseCorrelate.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.PhaseCorrelate.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Photo.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Photo.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Pyr.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Pyr.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.QRCode.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.QRCode.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Remap.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Remap.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Resize.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Resize.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Segmentation.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Segmentation.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Shape.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Shape.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Sift.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Sift.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Statistical.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Statistical.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Stats.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Stats.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Surf.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Surf.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.TemplateMatch.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.TemplateMatch.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Threshold.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Threshold.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.Warp.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.Warp.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.CVTOOL.WarpPolar.pas",
+                      "new_name":  "ZR.MemoryRaster.CVTOOL.WarpPolar.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.DocumentTextDetector.pas",
+                      "new_name":  "ZR.MemoryRaster.DocumentTextDetector.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.Font.Data.inc",
+                      "new_name":  "ZR.MemoryRaster.Font.Data.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.Font.inc",
+                      "new_name":  "ZR.MemoryRaster.Font.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.JPEG.BitStream.pas",
+                      "new_name":  "ZR.MemoryRaster.JPEG.BitStream.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.JPEG.Coder.pas",
+                      "new_name":  "ZR.MemoryRaster.JPEG.Coder.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.JPEG.ColorTransforms.pas",
+                      "new_name":  "ZR.MemoryRaster.JPEG.ColorTransforms.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.JPEG.DICT.pas",
+                      "new_name":  "ZR.MemoryRaster.JPEG.DICT.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.JPEG.Huffman.pas",
+                      "new_name":  "ZR.MemoryRaster.JPEG.Huffman.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.JPEG.Image_LIB.pas",
+                      "new_name":  "ZR.MemoryRaster.JPEG.Image_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.JPEG.Lossless.pas",
+                      "new_name":  "ZR.MemoryRaster.JPEG.Lossless.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.JPEG.MapIterator.pas",
+                      "new_name":  "ZR.MemoryRaster.JPEG.MapIterator.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.JPEG.Marker.pas",
+                      "new_name":  "ZR.MemoryRaster.JPEG.Marker.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.JPEG.pas",
+                      "new_name":  "ZR.MemoryRaster.JPEG.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.JPEG.Type_LIB.pas",
+                      "new_name":  "ZR.MemoryRaster.JPEG.Type_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.MorphologyBinaryzation.inc",
+                      "new_name":  "ZR.MemoryRaster.MorphologyBinaryzation.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.MorphologyExpression.pas",
+                      "new_name":  "ZR.MemoryRaster.MorphologyExpression.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.MorphologyRCLines.inc",
+                      "new_name":  "ZR.MemoryRaster.MorphologyRCLines.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.MorphologySegmentation.BuildGeometryV1.inc",
+                      "new_name":  "ZR.MemoryRaster.MorphologySegmentation.BuildGeometryV1.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.MorphologySegmentation.BuildGeometryV2.inc",
+                      "new_name":  "ZR.MemoryRaster.MorphologySegmentation.BuildGeometryV2.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.MorphologySegmentation.inc",
+                      "new_name":  "ZR.MemoryRaster.MorphologySegmentation.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.Morphomatics.inc",
+                      "new_name":  "ZR.MemoryRaster.Morphomatics.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.Motion.pas",
+                      "new_name":  "ZR.MemoryRaster.Motion.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.pas",
+                      "new_name":  "ZR.MemoryRaster.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.PNG.Checksum.inc",
+                      "new_name":  "ZR.MemoryRaster.PNG.Checksum.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.PNG.Chunks.inc",
+                      "new_name":  "ZR.MemoryRaster.PNG.Chunks.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.PNG.Common.inc",
+                      "new_name":  "ZR.MemoryRaster.PNG.Common.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.PNG.Compress.inc",
+                      "new_name":  "ZR.MemoryRaster.PNG.Compress.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.PNG.Decode.inc",
+                      "new_name":  "ZR.MemoryRaster.PNG.Decode.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.PNG.Encode.inc",
+                      "new_name":  "ZR.MemoryRaster.PNG.Encode.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.PNG.Filter.inc",
+                      "new_name":  "ZR.MemoryRaster.PNG.Filter.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.PNG.pas",
+                      "new_name":  "ZR.MemoryRaster.PNG.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.PNG.Raster.inc",
+                      "new_name":  "ZR.MemoryRaster.PNG.Raster.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.RasterClass.inc",
+                      "new_name":  "ZR.MemoryRaster.RasterClass.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.SequenceClass.inc",
+                      "new_name":  "ZR.MemoryRaster.SequenceClass.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.SigmaGaussian.inc",
+                      "new_name":  "ZR.MemoryRaster.SigmaGaussian.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.Vertex.inc",
+                      "new_name":  "ZR.MemoryRaster.Vertex.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.Alpha.inc",
+                      "new_name":  "ZR.MemoryRaster.WEBP.Alpha.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.BitReader.inc",
+                      "new_name":  "ZR.MemoryRaster.WEBP.BitReader.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.Common.inc",
+                      "new_name":  "ZR.MemoryRaster.WEBP.Common.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.Container.inc",
+                      "new_name":  "ZR.MemoryRaster.WEBP.Container.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.Encode.inc",
+                      "new_name":  "ZR.MemoryRaster.WEBP.Encode.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.Huffman.inc",
+                      "new_name":  "ZR.MemoryRaster.WEBP.Huffman.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.pas",
+                      "new_name":  "ZR.MemoryRaster.WEBP.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.Raster.inc",
+                      "new_name":  "ZR.MemoryRaster.WEBP.Raster.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.VP8.inc",
+                      "new_name":  "ZR.MemoryRaster.WEBP.VP8.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.VP8Enc.inc",
+                      "new_name":  "ZR.MemoryRaster.WEBP.VP8Enc.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.VP8L.inc",
+                      "new_name":  "ZR.MemoryRaster.WEBP.VP8L.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryRaster.WEBP.VP8Tables.inc",
+                      "new_name":  "ZR.MemoryRaster.WEBP.VP8Tables.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MemoryStream.pas",
+                      "new_name":  "ZR.MemoryStream.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MH.pas",
+                      "new_name":  "ZR.MH.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MH_delphi.inc",
+                      "new_name":  "ZR.MH_delphi.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MH_fpc.inc",
+                      "new_name":  "ZR.MH_fpc.inc"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MH_ZDB.pas",
+                      "new_name":  "ZR.MH_ZDB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MH1.pas",
+                      "new_name":  "ZR.MH1.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MH2.pas",
+                      "new_name":  "ZR.MH2.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MH3.pas",
+                      "new_name":  "ZR.MH3.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.Backend.AAudio.pas",
+                      "new_name":  "ZR.MiniAudio.Backend.AAudio.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.Backend.ALSA.pas",
+                      "new_name":  "ZR.MiniAudio.Backend.ALSA.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.Backend.CoreAudio.pas",
+                      "new_name":  "ZR.MiniAudio.Backend.CoreAudio.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.Backend.Null.pas",
+                      "new_name":  "ZR.MiniAudio.Backend.Null.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.Backend.WASAPI.pas",
+                      "new_name":  "ZR.MiniAudio.Backend.WASAPI.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.Backend.WinMM.pas",
+                      "new_name":  "ZR.MiniAudio.Backend.WinMM.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.ChannelConverter.pas",
+                      "new_name":  "ZR.MiniAudio.ChannelConverter.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.Convert.pas",
+                      "new_name":  "ZR.MiniAudio.Convert.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.Device.pas",
+                      "new_name":  "ZR.MiniAudio.Device.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.DeviceIntf.pas",
+                      "new_name":  "ZR.MiniAudio.DeviceIntf.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.RingBuffer.pas",
+                      "new_name":  "ZR.MiniAudio.RingBuffer.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.Types.pas",
+                      "new_name":  "ZR.MiniAudio.Types.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MiniAudio.Utils.pas",
+                      "new_name":  "ZR.MiniAudio.Utils.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.MovementEngine.pas",
+                      "new_name":  "ZR.MovementEngine.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.NLP.Tables.pas",
+                      "new_name":  "ZR.NLP.Tables.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Notify.pas",
+                      "new_name":  "ZR.Notify.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Number.pas",
+                      "new_name":  "ZR.Number.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.OpCode.pas",
+                      "new_name":  "ZR.OpCode.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Opti_Distance_D.pas",
+                      "new_name":  "ZR.Opti_Distance_D.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Opti_Distance_S.pas",
+                      "new_name":  "ZR.Opti_Distance_S.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Parsing.pas",
+                      "new_name":  "ZR.Parsing.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.PascalStrings.pas",
+                      "new_name":  "ZR.PascalStrings.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ShellRunner.pas",
+                      "new_name":  "ZR.ShellRunner.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Snappy_Pas.pas",
+                      "new_name":  "ZR.Snappy_Pas.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Snappy_Pas.Test.pas",
+                      "new_name":  "ZR.Snappy_Pas.Test.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Sound.Bass.API.pas",
+                      "new_name":  "ZR.Sound.Bass.API.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Sound.pas",
+                      "new_name":  "ZR.Sound.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Status.Exception_Helper.pas",
+                      "new_name":  "ZR.Status.Exception_Helper.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.Status.pas",
+                      "new_name":  "ZR.Status.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.TextDataEngine.pas",
+                      "new_name":  "ZR.TextDataEngine.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.TextTable.pas",
+                      "new_name":  "ZR.TextTable.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.UnicodeMixedLib.pas",
+                      "new_name":  "ZR.UnicodeMixedLib.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.UPascalStrings.pas",
+                      "new_name":  "ZR.UPascalStrings.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.UReplace.pas",
+                      "new_name":  "ZR.UReplace.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB.FileIndexPackage_LIB.pas",
+                      "new_name":  "ZR.ZDB.FileIndexPackage_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB.HashField_LIB.pas",
+                      "new_name":  "ZR.ZDB.HashField_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB.HashItem_LIB.pas",
+                      "new_name":  "ZR.ZDB.HashItem_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB.ItemStream_LIB.pas",
+                      "new_name":  "ZR.ZDB.ItemStream_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB.ObjectData_LIB.pas",
+                      "new_name":  "ZR.ZDB.ObjectData_LIB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB.pas",
+                      "new_name":  "ZR.ZDB.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB2.FileEncoder.pas",
+                      "new_name":  "ZR.ZDB2.FileEncoder.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB2.Json.pas",
+                      "new_name":  "ZR.ZDB2.Json.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB2.pas",
+                      "new_name":  "ZR.ZDB2.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB2.Raster.pas",
+                      "new_name":  "ZR.ZDB2.Raster.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB2.Thread.pas",
+                      "new_name":  "ZR.ZDB2.Thread.pas"
+                  },
+                  {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.ZDB2.Thread.Queue.pas",
+                      "new_name":  "ZR.ZDB2.Thread.Queue.pas"
+                  }
+              ],
+    "symbols":  [
+                    {
+                        "old":  "jls_RawToRaster",
+                        "new":  "jls_RawToZR"
+                    },
+                    {
+                        "old":  "YV12ToRaster",
+                        "new":  "YV12ToZR"
+                    },
+                    {
+                        "old":  "RasterToYV12",
+                        "new":  "ZRToYV12"
+                    },
+                    {
+                        "old":  "WordRaster",
+                        "new":  "WordZR"
+                    },
+                    {
+                        "old":  "DocumentCalibrateRaster",
+                        "new":  "DocumentCalibrateZR"
+                    },
+                    {
+                        "old":  "LineCalibrateRaster",
+                        "new":  "LineCalibrateZR"
+                    },
+                    {
+                        "old":  "LineRaster",
+                        "new":  "LineZR"
+                    },
+                    {
+                        "old":  "OriDetRaster",
+                        "new":  "OriDetZR"
+                    },
+                    {
+                        "old":  "OriCalRaster",
+                        "new":  "OriCalZR"
+                    },
+                    {
+                        "old":  "Raster_",
+                        "new":  "ZR_"
+                    },
+                    {
+                        "old":  "FRaster",
+                        "new":  "FZR"
+                    },
+                    {
+                        "old":  "MorphExp_DrawToRaster",
+                        "new":  "MorphExp_DrawToZR"
+                    },
+                    {
+                        "old":  "drawToRasterToken",
+                        "new":  "drawToZRToken"
+                    },
+                    {
+                        "old":  "MorphExp_LFBlendRaster",
+                        "new":  "MorphExp_LFBlendZR"
+                    },
+                    {
+                        "old":  "MorphExp_RFBlendRaster",
+                        "new":  "MorphExp_RFBlendZR"
+                    },
+                    {
+                        "old":  "MorphExp_Raster",
+                        "new":  "MorphExp_ZR"
+                    },
+                    {
+                        "old":  "MorphExp_CombineMorphToRaster",
+                        "new":  "MorphExp_CombineMorphToZR"
+                    },
+                    {
+                        "old":  "SourceRasterToken",
+                        "new":  "SourceZRToken"
+                    },
+                    {
+                        "old":  "InputRaster",
+                        "new":  "InputZR"
+                    },
+                    {
+                        "old":  "BuildBlockRaster",
+                        "new":  "BuildBlockZR"
+                    },
+                    {
+                        "old":  "FLastBuildDiffRasterSize",
+                        "new":  "FLastBuildDiffZRSize"
+                    },
+                    {
+                        "old":  "stateRaster_",
+                        "new":  "stateZR_"
+                    },
+                    {
+                        "old":  "PatchRaster",
+                        "new":  "PatchZR"
+                    },
+                    {
+                        "old":  "PRasterColor",
+                        "new":  "PZRColor"
+                    },
+                    {
+                        "old":  "TRasterColorArray",
+                        "new":  "TZRColorArray"
+                    },
+                    {
+                        "old":  "PRasterColorArray",
+                        "new":  "PZRColorArray"
+                    },
+                    {
+                        "old":  "TRasterColorEntry",
+                        "new":  "TZRColorEntry"
+                    },
+                    {
+                        "old":  "PRasterColorEntry",
+                        "new":  "PZRColorEntry"
+                    },
+                    {
+                        "old":  "TRasterColorEntryArray",
+                        "new":  "TZRColorEntryArray"
+                    },
+                    {
+                        "old":  "PRasterColorEntryArray",
+                        "new":  "PZRColorEntryArray"
+                    },
+                    {
+                        "old":  "TArrayOfRasterColorEntry",
+                        "new":  "TArrayOfZRColorEntry"
+                    },
+                    {
+                        "old":  "PWordRaster",
+                        "new":  "PWordZR"
+                    },
+                    {
+                        "old":  "TOnGetRasterizationMemory",
+                        "new":  "TOnGetZR_Memory"
+                    },
+                    {
+                        "old":  "TRasterColors",
+                        "new":  "TZRColors"
+                    },
+                    {
+                        "old":  "TMemoryRasterClass",
+                        "new":  "TMemoryZRClass"
+                    },
+                    {
+                        "old":  "TRasterArray",
+                        "new":  "TZRArray"
+                    },
+                    {
+                        "old":  "TMemoryRasterList",
+                        "new":  "TMemoryZRList"
+                    },
+                    {
+                        "old":  "TRasterList",
+                        "new":  "TZRList"
+                    },
+                    {
+                        "old":  "TRaster2DMatrix",
+                        "new":  "TZR2DMatrix"
+                    },
+                    {
+                        "old":  "TMemoryRaster2DMatrix",
+                        "new":  "TMemoryZR2DMatrix"
+                    },
+                    {
+                        "old":  "TByteRasterList_Decl",
+                        "new":  "TByteZRList_Decl"
+                    },
+                    {
+                        "old":  "TRaster",
+                        "new":  "TZR"
+                    },
+                    {
+                        "old":  "TSequenceMemoryRasterClass",
+                        "new":  "TSequenceMemoryZRClass"
+                    },
+                    {
+                        "old":  "TFontBitRaster",
+                        "new":  "TFontBitZR"
+                    },
+                    {
+                        "old":  "FFragRaster",
+                        "new":  "FFragZR"
+                    },
+                    {
+                        "old":  "FragRasterIsNull",
+                        "new":  "FragZRIsNull"
+                    },
+                    {
+                        "old":  "ClearFragRaster",
+                        "new":  "ClearFragZR"
+                    },
+                    {
+                        "old":  "BitRaster",
+                        "new":  "BitZR"
+                    },
+                    {
+                        "old":  "PFontBitRaster",
+                        "new":  "PFontBitZR"
+                    },
+                    {
+                        "old":  "FBitRaster",
+                        "new":  "FBitZR"
+                    },
+                    {
+                        "old":  "BuildRaster",
+                        "new":  "BuildZR"
+                    },
+                    {
+                        "old":  "ExportRaster",
+                        "new":  "ExportZR"
+                    },
+                    {
+                        "old":  "TFontRasterChar",
+                        "new":  "TFontZRChar"
+                    },
+                    {
+                        "old":  "TFontRasterArrayString",
+                        "new":  "TFontZRArrayString"
+                    },
+                    {
+                        "old":  "BuildTextRaster",
+                        "new":  "BuildTextZR"
+                    },
+                    {
+                        "old":  "TFontRasterList",
+                        "new":  "TFontZRList"
+                    },
+                    {
+                        "old":  "TFontRasterString",
+                        "new":  "TFontZRString"
+                    },
+                    {
+                        "old":  "DisposeRasterArray",
+                        "new":  "DisposeZRArray"
+                    },
+                    {
+                        "old":  "FillRasterColor",
+                        "new":  "FillZRColor"
+                    },
+                    {
+                        "old":  "CopyRasterColor",
+                        "new":  "CopyZRColor"
+                    },
+                    {
+                        "old":  "RandomRasterColor",
+                        "new":  "RandomZRColor"
+                    },
+                    {
+                        "old":  "RandomRasterColorF",
+                        "new":  "RandomZRColorF"
+                    },
+                    {
+                        "old":  "RasterColor",
+                        "new":  "ZRColor"
+                    },
+                    {
+                        "old":  "RasterColorInv",
+                        "new":  "ZRColorInv"
+                    },
+                    {
+                        "old":  "RasterAlphaColorF",
+                        "new":  "ZRAlphaColorF"
+                    },
+                    {
+                        "old":  "RasterColorF",
+                        "new":  "ZRColorF"
+                    },
+                    {
+                        "old":  "RasterColor2F",
+                        "new":  "ZRColor2F"
+                    },
+                    {
+                        "old":  "RasterColor2Vec4",
+                        "new":  "ZRColor2Vec4"
+                    },
+                    {
+                        "old":  "RasterColor2Vector4",
+                        "new":  "ZRColor2Vector4"
+                    },
+                    {
+                        "old":  "RasterColor2Vec3",
+                        "new":  "ZRColor2Vec3"
+                    },
+                    {
+                        "old":  "RasterColor2Vector3",
+                        "new":  "ZRColor2Vector3"
+                    },
+                    {
+                        "old":  "RasterColor2Gray",
+                        "new":  "ZRColor2Gray"
+                    },
+                    {
+                        "old":  "RasterColor2GrayS",
+                        "new":  "ZRColor2GrayS"
+                    },
+                    {
+                        "old":  "RasterColor2GrayD",
+                        "new":  "ZRColor2GrayD"
+                    },
+                    {
+                        "old":  "SetRasterColorAlpha",
+                        "new":  "SetZRColorAlpha"
+                    },
+                    {
+                        "old":  "TRasterColor",
+                        "new":  "TZRColor"
+                    },
+                    {
+                        "old":  "jls_RasterToRaw3",
+                        "new":  "jls_ZRToRaw3"
+                    },
+                    {
+                        "old":  "jls_RasterToRaw1",
+                        "new":  "jls_ZRToRaw1"
+                    },
+                    {
+                        "old":  "jls_GrayRasterToRaw1",
+                        "new":  "jls_GrayZRToRaw1"
+                    },
+                    {
+                        "old":  "EncodeJpegLSGrayRasterToStream",
+                        "new":  "EncodeJpegLSGrayZRToStream"
+                    },
+                    {
+                        "old":  "PByteRaster",
+                        "new":  "PByteZR"
+                    },
+                    {
+                        "old":  "DecodeJpegLSGrayRasterFromStream",
+                        "new":  "DecodeJpegLSGrayZRFromStream"
+                    },
+                    {
+                        "old":  "ARaster",
+                        "new":  "AZR"
+                    },
+                    {
+                        "old":  "SaveWordRasterToStream",
+                        "new":  "SaveWordZRToStream"
+                    },
+                    {
+                        "old":  "LoadWordRasterFromStream",
+                        "new":  "LoadWordZRFromStream"
+                    },
+                    {
+                        "old":  "TWordRaster",
+                        "new":  "TWordZR"
+                    },
+                    {
+                        "old":  "TestRasterSavePerformance",
+                        "new":  "TestZRSavePerformance"
+                    },
+                    {
+                        "old":  "TAtomFontRaster",
+                        "new":  "TAtomFontZR"
+                    },
+                    {
+                        "old":  "NewRaster_",
+                        "new":  "NewZR_"
+                    },
+                    {
+                        "old":  "NewRasterFromFile_",
+                        "new":  "NewZRFromFile_"
+                    },
+                    {
+                        "old":  "NewRasterFromStream",
+                        "new":  "NewZRFromStream"
+                    },
+                    {
+                        "old":  "NewRasterFromStream_",
+                        "new":  "NewZRFromStream_"
+                    },
+                    {
+                        "old":  "SaveRaster_",
+                        "new":  "SaveZR_"
+                    },
+                    {
+                        "old":  "TRaster_Serialized_Pool",
+                        "new":  "TZR_Serialized_Pool"
+                    },
+                    {
+                        "old":  "TFontRaster",
+                        "new":  "TFontZR"
+                    },
+                    {
+                        "old":  "TMemoryRaster_AggImage",
+                        "new":  "TMemoryZR_AggImage"
+                    },
+                    {
+                        "old":  "TMemoryRaster_Agg2D",
+                        "new":  "TMemoryZR_Agg2D"
+                    },
+                    {
+                        "old":  "BuildRasterHoughLine",
+                        "new":  "BuildZRHoughLine"
+                    },
+                    {
+                        "old":  "RasterAlphaColor",
+                        "new":  "ZRAlphaColor"
+                    },
+                    {
+                        "old":  "Rasterization",
+                        "new":  "ZR_"
+                    },
+                    {
+                        "old":  "NewRaster",
+                        "new":  "NewZR"
+                    },
+                    {
+                        "old":  "LoadRasterFromPNG",
+                        "new":  "LoadZRFromPNG"
+                    },
+                    {
+                        "old":  "DecodeJpegLSRasterFromStream",
+                        "new":  "DecodeJpegLSZRFromStream"
+                    },
+                    {
+                        "old":  "GetRaster",
+                        "new":  "GetZR"
+                    },
+                    {
+                        "old":  "YV12ToRasterization",
+                        "new":  "YV12ToZR_"
+                    },
+                    {
+                        "old":  "HalfYUVToRasterization",
+                        "new":  "HalfYUVToZR_"
+                    },
+                    {
+                        "old":  "QuartYUVToRasterization",
+                        "new":  "QuartYUVToZR_"
+                    },
+                    {
+                        "old":  "TRasterSaveFormat",
+                        "new":  "TZRSaveFormat"
+                    },
+                    {
+                        "old":  "RasterSave_",
+                        "new":  "ZRSave_"
+                    },
+                    {
+                        "old":  "EncodeJpegLSRasterToStream1",
+                        "new":  "EncodeJpegLSZRToStream1"
+                    },
+                    {
+                        "old":  "EncodeJpegLSRasterToStream3",
+                        "new":  "EncodeJpegLSZRToStream3"
+                    },
+                    {
+                        "old":  "RasterizationToYV12",
+                        "new":  "ZR_ToYV12"
+                    },
+                    {
+                        "old":  "RasterizationToHalfYUV",
+                        "new":  "ZR_ToHalfYUV"
+                    },
+                    {
+                        "old":  "RasterizationToQuartYUV",
+                        "new":  "ZR_ToQuartYUV"
+                    },
+                    {
+                        "old":  "TMemoryJpegRaster",
+                        "new":  "TMemoryJpegZR"
+                    },
+                    {
+                        "old":  "SetRaster",
+                        "new":  "SetZR"
+                    },
+                    {
+                        "old":  "SaveRasterToPNG",
+                        "new":  "SaveZRToPNG"
+                    },
+                    {
+                        "old":  "AddRasterList",
+                        "new":  "AddZRList"
+                    },
+                    {
+                        "old":  "AutoFreeRaster_",
+                        "new":  "AutoFreeZR_"
+                    },
+                    {
+                        "old":  "AutoFreeRaster",
+                        "new":  "AutoFreeZR"
+                    },
+                    {
+                        "old":  "AddRaster2DMatrix",
+                        "new":  "AddZR2DMatrix"
+                    },
+                    {
+                        "old":  "SaveByteRasterToStream",
+                        "new":  "SaveByteZRToStream"
+                    },
+                    {
+                        "old":  "TByteRasterList",
+                        "new":  "TByteZRList"
+                    },
+                    {
+                        "old":  "TByteRaster",
+                        "new":  "TByteZR"
+                    },
+                    {
+                        "old":  "LoadByteRasterFromStream",
+                        "new":  "LoadByteZRFromStream"
+                    },
+                    {
+                        "old":  "Raster_Serialized_Pool",
+                        "new":  "ZR_Serialized_Pool"
+                    },
+                    {
+                        "old":  "TRasterSerializedHeader",
+                        "new":  "TZRSerializedHeader"
+                    },
+                    {
+                        "old":  "TRasterSerialized",
+                        "new":  "TZRSerialized"
+                    },
+                    {
+                        "old":  "TSequenceMemoryRaster",
+                        "new":  "TSequenceMemoryZR"
+                    },
+                    {
+                        "old":  "NewRasterFromFile",
+                        "new":  "NewZRFromFile"
+                    },
+                    {
+                        "old":  "SaveRaster",
+                        "new":  "SaveZR"
+                    },
+                    {
+                        "old":  "RasterizationSetup",
+                        "new":  "ZR_Setup"
+                    },
+                    {
+                        "old":  "RasterizeTriangle",
+                        "new":  "ZR_Triangle"
+                    },
+                    {
+                        "old":  "TRasterVertex",
+                        "new":  "TZRVertex"
+                    },
+                    {
+                        "old":  "TMRaster",
+                        "new":  "TMZR"
+                    },
+                    {
+                        "old":  "TC_BigList",
+                        "new":  "TC_ZR_BL"
+                    },
+                    {
+                        "old":  "TCritical_BigList",
+                        "new":  "TCritical_ZR_BL"
+                    },
+                    {
+                        "old":  "TPair_BigList__",
+                        "new":  "TPair_ZR_BL__"
+                    },
+                    {
+                        "old":  "TBigList",
+                        "new":  "TZR_BL"
+                    }
+                ],
+    "custom":  [
+
+               ]
+}

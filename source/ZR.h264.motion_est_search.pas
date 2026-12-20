@@ -1,6 +1,8 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Hierarchical motion search over padded reference frames.
+  TRegionSearch searches full-pel, then half-pel and quarter-pel refinements
+  around the MVP-derived start point, using SAD/SATD plus an optional motion
+  cost. Search coordinates are clamped to the padded frame, so callers must not
+  compensate outside the resulting range. }
 unit ZR.h264.motion_est_search;
 
 {$DEFINE FPC_DELPHI_MODE}

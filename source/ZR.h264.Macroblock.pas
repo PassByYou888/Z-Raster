@@ -1,6 +1,7 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Shared macroblock storage and coding kernels.
+  mb_alloc owns the source, prediction, motion-compensated and reconstructed
+  luma/chroma buffers; mb_free releases them. Contains intra/inter encode and
+  decode paths reused by the encoder's local reconstruction loop. }
 unit ZR.h264.Macroblock;
 
 {$DEFINE FPC_DELPHI_MODE}
@@ -15,12 +16,15 @@ uses
 procedure mb_alloc(var mb: TMacroblock);
 procedure mb_free(var mb: TMacroblock);
 procedure mb_init_row_ptrs(var mb: TMacroblock; const frame: TFrame; const y: int32_t);
-procedure mb_init(var mb: TMacroblock; var frame: TFrame; const adaptive_quant: Boolean);
+procedure mb_init_qp(var mb: TMacroblock; var frame: TFrame; const adaptive_quant, top_avail, left_avail: Boolean; const qp: int32_t);
+procedure mb_init(var mb: TMacroblock; var frame: TFrame; const adaptive_quant, top_avail, left_avail: Boolean);
+procedure mb_refill_intra_cache(var mb: TMacroblock; var frame: TFrame; const top_avail, left_avail: Boolean);
 
-procedure encode_mb_intra_i4(var mb: TMacroblock; var frame: TFrame; const intrapred: TIntraPredictor);
+procedure encode_mb_intra_i4(var mb: TMacroblock; var frame: TFrame; const intrapred: TIntraPredictor;
+  const top_avail, left_avail: Boolean);
 
 procedure encode_mb_intra_i16(var mb: TMacroblock);
-procedure decode_mb_intra_i16(var mb: TMacroblock; const intrapred: TIntraPredictor);
+procedure decode_mb_intra_i16(var mb: TMacroblock; const intrapred: TIntraPredictor; const top_avail, left_avail: Boolean);
 
 procedure encode_mb_inter(var mb: TMacroblock);
 procedure decode_mb_inter(var mb: TMacroblock);
@@ -28,7 +32,8 @@ procedure decode_mb_inter(var mb: TMacroblock);
 procedure decode_mb_inter_pskip(var mb: TMacroblock);
 procedure decode_mb_pcm(var mb: TMacroblock);
 
-procedure encode_mb_chroma(var mb: TMacroblock; const intrapred: TIntraPredictor; const intra: Boolean);
+procedure encode_mb_chroma(var mb: TMacroblock; const intrapred: TIntraPredictor; const intra: Boolean;
+  const top_avail, left_avail: Boolean);
 procedure decode_mb_chroma(var mb: TMacroblock; const intra: Boolean);
 
 implementation
@@ -38,7 +43,7 @@ var
   i: int32_t;
 begin
   // memory layout: pixels | pred | mcomp | pixels_dec | pixels uv | pred | mcomp uv | pixels_dec uv
-  mb.pixels := fev_malloc(256 * 4 { luma } + 64 * 2 * 4 { chroma } );
+  mb.pixels := fev_malloc(256 * 4  + 64 * 2 * 4  );
   mb.pred := mb.pixels + 256;
   mb.mcomp := mb.pred + 256;
   mb.pixels_dec := mb.mcomp + 256;
@@ -79,21 +84,30 @@ end;
   1..16 - pixels from top
   18..33 - pixels from left
 }
-procedure fill_intra_pred_cache(var mb: TMacroblock; var frame: TFrame);
+procedure fill_intra_pred_cache(var mb: TMacroblock; var frame: TFrame; const top_avail, left_avail: Boolean);
 var
   i: int32_t;
   Src, Dst: uint8_p;
 begin
   Dst := @mb.intra_pixel_cache;
-  // top - use pixels from decoded frame
-  Src := mb.pfdec - frame.stride - 1;
-  CopyPtr(Src, Dst, 17);
-  // top left
-  Dst[17] := Dst[0];
-  // left - use rightmost pixel row from previously decoded mb
-  Src := mb.pixels_dec + 15;
-  for i := 0 to 15 do
-      Dst[i + 18] := Src[i * 16];
+  if top_avail then
+    begin
+      Src := mb.pfdec - frame.stride - 1;
+      CopyPtr(Src, Dst, 17);
+      Dst[17] := Dst[0];
+    end
+  else
+      FillPtrByte(Dst, 17, 128);
+  if left_avail then
+    begin
+      Src := mb.pixels_dec + 15;
+      for i := 0 to 15 do
+          Dst[i + 18] := Src[i * 16];
+    end
+  else
+      FillPtrByte(Dst + 18, 16, 128);
+  if not (top_avail and left_avail) then
+      Dst[17] := 128;
 end;
 
 (* ******************************************************************************
@@ -103,7 +117,7 @@ end;
   -qp
   -mvd, skip mv
 *)
-procedure mb_init(var mb: TMacroblock; var frame: TFrame; const adaptive_quant: Boolean);
+procedure mb_init_qp(var mb: TMacroblock; var frame: TFrame; const adaptive_quant, top_avail, left_avail: Boolean; const qp: int32_t);
 var
   mbb, mba: PMacroblock;
   i: int32_t;
@@ -112,6 +126,7 @@ begin
   mb.chroma_pred_mode := INTRA_PRED_CHROMA_DC;
 
   FillPtrByte(@mb.nz_coef_cnt, 24, NZ_COEF_CNT_NA);
+  mb.nz_coef_cnt_dc := 0;
   for i := 0 to 7 do
       mb.nz_coef_cnt_chroma_ac[0, i] := NZ_COEF_CNT_NA;
   for i := 0 to 7 do
@@ -126,30 +141,36 @@ begin
       mbb := @frame.mbs[(mb.y - 1) * frame.mbw + mb.x];
       mb.mbb := mbb;
 
-      if mbb^.mbtype = MB_I_4x4 then
+      if top_avail then
         begin
-          mb.i4_pred_mode[16] := mbb^.i4_pred_mode[10];
-          mb.i4_pred_mode[17] := mbb^.i4_pred_mode[11];
-          mb.i4_pred_mode[18] := mbb^.i4_pred_mode[14];
-          mb.i4_pred_mode[19] := mbb^.i4_pred_mode[15];
-        end
-      else
-        begin
-          mb.i4_pred_mode[16] := INTRA_PRED_DC;
-          mb.i4_pred_mode[17] := INTRA_PRED_DC;
-          mb.i4_pred_mode[18] := INTRA_PRED_DC;
-          mb.i4_pred_mode[19] := INTRA_PRED_DC;
+          if mbb^.mbtype = MB_I_4x4 then
+            begin
+              mb.i4_pred_mode[16] := mbb^.i4_pred_mode[10];
+              mb.i4_pred_mode[17] := mbb^.i4_pred_mode[11];
+              mb.i4_pred_mode[18] := mbb^.i4_pred_mode[14];
+              mb.i4_pred_mode[19] := mbb^.i4_pred_mode[15];
+            end
+          else
+            begin
+              mb.i4_pred_mode[16] := INTRA_PRED_DC;
+              mb.i4_pred_mode[17] := INTRA_PRED_DC;
+              mb.i4_pred_mode[18] := INTRA_PRED_DC;
+              mb.i4_pred_mode[19] := INTRA_PRED_DC;
+            end;
         end;
 
-      mb.nz_coef_cnt[16] := mbb^.nz_coef_cnt[10];
-      mb.nz_coef_cnt[17] := mbb^.nz_coef_cnt[11];
-      mb.nz_coef_cnt[18] := mbb^.nz_coef_cnt[14];
-      mb.nz_coef_cnt[19] := mbb^.nz_coef_cnt[15];
-
-      for i := 0 to 1 do
+      if top_avail then
         begin
-          mb.nz_coef_cnt_chroma_ac[i, 4] := mbb^.nz_coef_cnt_chroma_ac[i, 2];
-          mb.nz_coef_cnt_chroma_ac[i, 5] := mbb^.nz_coef_cnt_chroma_ac[i, 3];
+          mb.nz_coef_cnt[16] := mbb^.nz_coef_cnt[10];
+          mb.nz_coef_cnt[17] := mbb^.nz_coef_cnt[11];
+          mb.nz_coef_cnt[18] := mbb^.nz_coef_cnt[14];
+          mb.nz_coef_cnt[19] := mbb^.nz_coef_cnt[15];
+
+          for i := 0 to 1 do
+            begin
+              mb.nz_coef_cnt_chroma_ac[i, 4] := mbb^.nz_coef_cnt_chroma_ac[i, 2];
+              mb.nz_coef_cnt_chroma_ac[i, 5] := mbb^.nz_coef_cnt_chroma_ac[i, 3];
+            end;
         end;
     end;
 
@@ -159,45 +180,64 @@ begin
       mba := @frame.mbs[mb.y * frame.mbw + mb.x - 1];
       mb.mba := mba;
 
-      if mba^.mbtype = MB_I_4x4 then
+      if left_avail then
         begin
-          mb.i4_pred_mode[20] := mba^.i4_pred_mode[5];
-          mb.i4_pred_mode[21] := mba^.i4_pred_mode[7];
-          mb.i4_pred_mode[22] := mba^.i4_pred_mode[13];
-          mb.i4_pred_mode[23] := mba^.i4_pred_mode[15];
-        end
-      else
-        begin
-          mb.i4_pred_mode[20] := INTRA_PRED_DC;
-          mb.i4_pred_mode[21] := INTRA_PRED_DC;
-          mb.i4_pred_mode[22] := INTRA_PRED_DC;
-          mb.i4_pred_mode[23] := INTRA_PRED_DC;
+          if mba^.mbtype = MB_I_4x4 then
+            begin
+              mb.i4_pred_mode[20] := mba^.i4_pred_mode[5];
+              mb.i4_pred_mode[21] := mba^.i4_pred_mode[7];
+              mb.i4_pred_mode[22] := mba^.i4_pred_mode[13];
+              mb.i4_pred_mode[23] := mba^.i4_pred_mode[15];
+            end
+          else
+            begin
+              mb.i4_pred_mode[20] := INTRA_PRED_DC;
+              mb.i4_pred_mode[21] := INTRA_PRED_DC;
+              mb.i4_pred_mode[22] := INTRA_PRED_DC;
+              mb.i4_pred_mode[23] := INTRA_PRED_DC;
+            end;
         end;
 
-      mb.nz_coef_cnt[20] := mba^.nz_coef_cnt[5];
-      mb.nz_coef_cnt[21] := mba^.nz_coef_cnt[7];
-      mb.nz_coef_cnt[22] := mba^.nz_coef_cnt[13];
-      mb.nz_coef_cnt[23] := mba^.nz_coef_cnt[15];
-
-      for i := 0 to 1 do
+      if left_avail then
         begin
-          mb.nz_coef_cnt_chroma_ac[i, 6] := mba^.nz_coef_cnt_chroma_ac[i, 1];
-          mb.nz_coef_cnt_chroma_ac[i, 7] := mba^.nz_coef_cnt_chroma_ac[i, 3];
+          mb.nz_coef_cnt[20] := mba^.nz_coef_cnt[5];
+          mb.nz_coef_cnt[21] := mba^.nz_coef_cnt[7];
+          mb.nz_coef_cnt[22] := mba^.nz_coef_cnt[13];
+          mb.nz_coef_cnt[23] := mba^.nz_coef_cnt[15];
+
+          for i := 0 to 1 do
+            begin
+              mb.nz_coef_cnt_chroma_ac[i, 6] := mba^.nz_coef_cnt_chroma_ac[i, 1];
+              mb.nz_coef_cnt_chroma_ac[i, 7] := mba^.nz_coef_cnt_chroma_ac[i, 3];
+            end;
         end;
     end;
 
-  // qp
-  mb.qp := frame.qp;
+  mb.qp := qp;
   if adaptive_quant then
       mb.qp := frame.aq_table[mb.y * frame.mbw + mb.x];
-  if mb.qp < 30 then
-      mb.qpc := mb.qp
+  i := mb.qp + mb.chroma_qp_offset;
+  if i < 0 then
+      i := 0
+  else if i > 51 then
+      i := 51;
+  if i < 30 then
+      mb.qpc := i
   else
-      mb.qpc := tab_qp_chroma[mb.qp];
-  inc(mb.qpc, mb.chroma_qp_offset);
+      mb.qpc := tab_qp_chroma[i];
 
   // intra cache
-  fill_intra_pred_cache(mb, frame);
+  fill_intra_pred_cache(mb, frame, top_avail, left_avail);
+end;
+
+procedure mb_init(var mb: TMacroblock; var frame: TFrame; const adaptive_quant, top_avail, left_avail: Boolean);
+begin
+  mb_init_qp(mb, frame, adaptive_quant, top_avail, left_avail, frame.qp);
+end;
+
+procedure mb_refill_intra_cache(var mb: TMacroblock; var frame: TFrame; const top_avail, left_avail: Boolean);
+begin
+  fill_intra_pred_cache(mb, frame, top_avail, left_avail);
 end;
 
 (* ******************************************************************************
@@ -221,7 +261,8 @@ begin
 end;
 
 procedure encode_mb_intra_i4
-  (var mb: TMacroblock; var frame: TFrame; const intrapred: TIntraPredictor);
+  (var mb: TMacroblock; var frame: TFrame; const intrapred: TIntraPredictor;
+  const top_avail, left_avail: Boolean);
 var
   i: int32_t;
   Block: int16_p;
@@ -237,7 +278,7 @@ begin
     begin
       Block := mb.dct[i];
 
-      mb.i4_pred_mode[i] := intrapred.Analyse_4x4(mb.pfdec + frame.blk_offset[i], mb.x, mb.y, i);
+      mb.i4_pred_mode[i] := intrapred.Analyse_4x4(mb.pfdec + frame.blk_offset[i], mb.x, mb.y, i, top_avail, left_avail);
       sad := DSP.sad_4x4(mb.pixels + block_offset4[i], mb.pred + block_offset4[i], 16);
       if sad >= sad_tresh then
         begin
@@ -258,9 +299,9 @@ begin
           DSP.pixel_add_4x4(mb.pixels_dec + block_offset4[i], mb.pred + block_offset4[i], Block);
         end
       else
-          pixel_load_4x4(mb.pixels_dec + block_offset4[i], mb.pred + block_offset4[i], 16);
+          DSP.pixel_load_4x4(mb.pixels_dec + block_offset4[i], mb.pred + block_offset4[i], 16);
 
-      pixel_save_4x4(mb.pixels_dec + block_offset4[i],
+      DSP.pixel_save_4x4(mb.pixels_dec + block_offset4[i],
         mb.pfdec + frame.blk_offset[i], frame.stride);
     end;
 
@@ -305,13 +346,12 @@ begin
       mb.cbp := $F;
 end;
 
-procedure decode_mb_intra_i16(var mb: TMacroblock; const intrapred: TIntraPredictor);
+procedure decode_mb_intra_i16(var mb: TMacroblock; const intrapred: TIntraPredictor; const top_avail, left_avail: Boolean);
 var
   i: int32_t;
   Block: int16_p;
-
 begin
-  intrapred.Predict_16x16(mb.i16_pred_mode, mb.x, mb.y);
+  intrapred.Predict_16x16(mb.i16_pred_mode, mb.x, mb.y, top_avail, left_avail);
 
   itransqt_dc_4x4(mb.dct[24], mb.qp);
 
@@ -383,7 +423,7 @@ begin
           DSP.pixel_add_4x4(mb.pixels_dec + block_offset4[i], mb.mcomp + block_offset4[i], Block);
         end
       else
-          pixel_save_4x4(mb.mcomp + block_offset4[i], mb.pixels_dec + block_offset4[i], 16);
+          DSP.pixel_save_4x4(mb.mcomp + block_offset4[i], mb.pixels_dec + block_offset4[i], 16);
     end;
 end;
 
@@ -397,7 +437,8 @@ end;
 (* ******************************************************************************
   chroma coding
 *)
-procedure encode_mb_chroma(var mb: TMacroblock; const intrapred: TIntraPredictor; const intra: Boolean);
+procedure encode_mb_chroma(var mb: TMacroblock; const intrapred: TIntraPredictor; const intra: Boolean;
+  const top_avail, left_avail: Boolean);
 var
   i, j, n: int32_t;
   Block: int16_p;
@@ -415,7 +456,7 @@ begin
   sad_tresh := SAD_DECIMATE_TRESH[mb.qpc];
 
   if intra then
-      intrapred.Analyse_8x8_cr(mb.pfdec_c[0], mb.pfdec_c[1], mb.x, mb.y, mb.chroma_pred_mode);
+      intrapred.Analyse_8x8_cr(mb.pfdec_c[0], mb.pfdec_c[1], mb.x, mb.y, mb.chroma_pred_mode, top_avail, left_avail);
 
   for j := 0 to 1 do
     begin
@@ -515,12 +556,11 @@ begin
     end;
 end;
 
-// I_PCM
 procedure decode_mb_pcm(var mb: TMacroblock);
 begin
   CopyPtr(mb.pixels, mb.pixels_dec, 256);
   CopyPtr(mb.pixels_c[0], mb.pixels_dec_c[0], 128);
-  FillPtrByte(@mb.nz_coef_cnt, 16, 0); // todo unnecessary?
+  FillPtrByte(@mb.nz_coef_cnt, 16, 0);
   mb.cbp := 0;
 end;
 

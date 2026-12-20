@@ -1015,6 +1015,10 @@
                       "new_name":  "ZR.DrawEngine.LCL.Image.pas"
                   },
                   {
+                      "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.LCL.OpenGL.pas",
+                      "new_name":  "ZR.DrawEngine.LCL.OpenGL.pas"
+                  },
+                  {
                       "source":  "C:\\Temp\\Z-Raster_build\\out\\source\\Z.DrawEngine.Node.pas",
                       "new_name":  "ZR.DrawEngine.Node.pas"
                   },

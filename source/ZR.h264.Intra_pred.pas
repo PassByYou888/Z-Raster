@@ -1,10 +1,12 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Intra prediction and mode search for luma and chroma.
+  Implements all I4x4 modes, I16x16 DC/plane and chroma prediction, plus SAD/
+  SATD based mode selection. Boundary flags control edge replication; the 4x4
+  cache is indexed by block position and reused across candidate modes. }
 unit ZR.h264.Intra_pred;
 
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
+{$I ZR.h264.Platform.inc}
 
 interface
 
@@ -17,10 +19,10 @@ type
     mbcmp_16x16, mbcmp_8x8, mbcmp_4x4: mbcmp_func_t;
     pred4_cache: array [0 .. 8] of uint8_p; // cache for 4x4 predicted pixels
   public
-    // luma
+
     pixels, prediction: uint8_p;
     frame_stride: int32_t;
-    // chroma
+
     pixels_c, prediction_c: array [0 .. 1] of uint8_p;
     stride_c: int32_t;
     pixel_cache: uint8_p;
@@ -29,15 +31,25 @@ type
     constructor Create;
     destructor Destroy; override;
     procedure UseSATDCompare;
-    procedure Predict_4x4(Mode: int32_t; ref: uint8_p; mbx, mby, n: int32_t);
-    procedure Predict_8x8_cr(Mode: int32_t; refU, refV: uint8_p; mbx, mby: int32_t);
-    procedure Predict_16x16(Mode: int32_t; mbx, mby: int32_t);
+    procedure Predict_4x4(Mode: int32_t; ref: uint8_p; mbx, mby, n: int32_t; const top_avail, left_avail: Boolean);
+    { Same as Predict_4x4 but writes the prediction to Dst (stride 16) instead
+      of prediction + block_offset4[n]. Used by the encoder's slice-boundary
+      analysis where neighbour pixels outside the slice must read as 128. }
+    procedure Predict_4x4_To(const Mode: int32_t; const ref: uint8_p; Dst: uint8_p;
+      const mbx, mby, n: int32_t; const top_avail, left_avail: Boolean);
+    procedure Predict_8x8_cr(Mode: int32_t; refU, refV: uint8_p; mbx, mby: int32_t; const top_avail, left_avail: Boolean);
+    procedure Predict_16x16(Mode: int32_t; mbx, mby: int32_t; const top_avail, left_avail: Boolean);
 
-    // Get best mode for i4x4 prediction. Also stores the predicted pixels
-    function Analyse_4x4(const ref: uint8_p; const mbx, mby, n: int32_t): int32_t;
+    // Get best mode for i4x4 prediction. Also stores the predicted pixels.
+    { top_avail = False means the MB row above belongs to another slice and
+      must be treated as unavailable (decoder-identical prediction). }
+    function Analyse_4x4(const ref: uint8_p; const mbx, mby, n: int32_t;
+      const top_avail, left_avail: Boolean): int32_t;
 
-    procedure Analyse_8x8_cr(refU, refV: uint8_p; mbx, mby: int32_t; out Mode: int32_t);
-    procedure Analyse_16x16(mbx, mby: int32_t; out Mode: int32_t; out score: int32_t);
+    procedure Analyse_8x8_cr(refU, refV: uint8_p; mbx, mby: int32_t; out Mode: int32_t;
+      const top_avail, left_avail: Boolean);
+    procedure Analyse_16x16(mbx, mby: int32_t; out Mode: int32_t; out score: int32_t;
+      const top_avail, left_avail: Boolean);
   end;
 
   TPredict4x4Func = procedure(Src, Dst: uint8_p; stride: int32_t);
@@ -51,6 +63,19 @@ procedure intra_pred_init;
 implementation
 
 uses ZR.Status;
+
+{$IF Defined(H264_X64_SIMD)}
+{ Kernels resolved from the single h264_simd_x64.obj linked by Z.h264.Util. }
+{$IFNDEF FPC}
+{$L h264_simd_x64.obj}
+{$ENDIF}
+procedure h264_intra_top4_x64(Src, Dst: uint8_p; stride: int32_t); external name 'h264_intra_top4_x64';
+procedure h264_intra_left4_x64(Src, Dst: uint8_p; stride: int32_t); external name 'h264_intra_left4_x64';
+procedure h264_intra_dc4_x64(Src, Dst: uint8_p; stride, flags: int32_t); external name 'h264_intra_dc4_x64';
+procedure h264_intra_ddl4_ssse3(Src, Dst: uint8_p; stride: int32_t); external name 'h264_intra_ddl4_ssse3';
+procedure h264_intra_top8_x64(Src, Dst: uint8_p; stride: int32_t); external name 'h264_intra_top8_x64';
+procedure h264_intra_left8_x64(Src, Dst: uint8_p; stride: int32_t); external name 'h264_intra_left8_x64';
+{$IFEND}
 
 const
   I4x4CACHE_STRIDE = 16;
@@ -83,13 +108,10 @@ begin
     end;
 end;
 
-procedure predict_dc4(Src, Dst: uint8_p; sstride: int32_t; mbx, mby, n: uint16_t);
+procedure predict_dc4_flags(Src, Dst: uint8_p; sstride: int32_t; n: uint16_t; const has_top, has_left: Boolean);
 var
-  has_top, has_left: Boolean;
   DC, i, Shift: int32_t;
 begin
-  has_top := (mby > 0) or not(n in [0, 1, 4, 5]);
-  has_left := (mbx > 0) or not(n in [0, 2, 8, 10]);
   DC := 0;
   Shift := 0;
   if has_top then
@@ -111,13 +133,20 @@ begin
       DC := (DC + 2) shr 2
   else
       DC := 128;
-  DC := DC or (DC shl 8) or (DC shl 16) or (DC shl 24); // spread
+  DC := DC or (DC shl 8) or (DC shl 16) or (DC shl 24);
 
   for i := 0 to 3 do
     begin
       int32_p(Dst)^ := DC;
       inc(Dst, I4x4CACHE_STRIDE);
     end;
+end;
+
+procedure predict_dc4(Src, Dst: uint8_p; sstride: int32_t; mbx, mby, n: uint16_t);
+begin
+  predict_dc4_flags(Src, Dst, sstride, n,
+    (mby > 0) or not(n in [0, 1, 4, 5]),
+    (mbx > 0) or not(n in [0, 2, 8, 10]));
 end;
 
 {
@@ -308,19 +337,19 @@ begin
     end;
 end;
 
-procedure predict_dc16(Src, Dst: uint8_p; const mbx, mby: uint16_t);
+procedure predict_dc16(Src, Dst: uint8_p; const has_top, has_left: Boolean);
 var
   DC, i, avail: int32_t;
 begin
   DC := 0;
   avail := 0;
-  if mby > 0 then
+  if has_top then
     begin
       for i := 1 to 16 do
           inc(DC, Src[i]);
       inc(avail);
     end;
-  if mbx > 0 then
+  if has_left then
     begin
       for i := 18 to 33 do
           inc(DC, Src[i]);
@@ -373,14 +402,14 @@ begin
               Dst[x] := uint8_t(i);
             end;
         end;
-      inc(Dst);
+      inc(Dst, 16);
     end;
 end;
 
 (* ******************************************************************************
   8.3.3 Intra prediction process for chroma samples
   ****************************************************************************** *)
-procedure predict_dc8(Src, Dst: uint8_p; sstride: int32_t; mbx, mby: uint16_t);
+procedure predict_dc8(Src, Dst: uint8_p; sstride: int32_t; mbx, mby: uint16_t; const top_avail, left_avail: Boolean);
 var
   has_top, has_left: Boolean;
   i, k: int32_t;
@@ -388,10 +417,9 @@ var
   dcf: array [0 .. 3] of uint8_t;
 
 begin
-  has_top := mby > 0;
-  has_left := mbx > 0;
+  has_top := (mby > 0) and top_avail;
+  has_left := (mbx > 0) and left_avail;
 
-  // 0
   DC := 0;
   Shift := 0;
   if has_top then
@@ -414,7 +442,6 @@ begin
       DC := 128;
   dcf[0] := DC;
 
-  // 1
   DC := 0;
   if has_top then
     begin
@@ -432,7 +459,6 @@ begin
       DC := 128;
   dcf[1] := DC;
 
-  // 2
   DC := 0;
   if has_left then
     begin
@@ -450,7 +476,6 @@ begin
       DC := 128;
   dcf[2] := DC;
 
-  // 3
   DC := 0;
   Shift := 0;
   if has_top then
@@ -473,7 +498,6 @@ begin
       DC := 128;
   dcf[3] := DC;
 
-  // write
   for i := 0 to 3 do
     begin
       for k := 0 to 3 do
@@ -597,46 +621,209 @@ begin
   mbcmp_4x4 := DSP.satd_4x4;
 end;
 
-procedure TIntraPredictor.Predict_4x4(Mode: int32_t; ref: uint8_p; mbx, mby, n: int32_t);
+procedure TIntraPredictor.Predict_4x4(Mode: int32_t; ref: uint8_p; mbx, mby, n: int32_t;
+  const top_avail, left_avail: Boolean);
 begin
-  if Mode = INTRA_PRED_DC then
-      predict_dc4(ref, prediction + block_offset4[n], frame_stride, mbx, mby, n)
-  else
-      Predict4x4Funcs[Mode](ref, prediction + block_offset4[n], frame_stride);
+  Predict_4x4_To(Mode, ref, prediction + block_offset4[n], mbx, mby, n, top_avail, left_avail);
 end;
 
-procedure TIntraPredictor.Predict_8x8_cr(Mode: int32_t; refU, refV: uint8_p; mbx, mby: int32_t);
+procedure TIntraPredictor.Predict_4x4_To(const Mode: int32_t; const ref: uint8_p; Dst: uint8_p;
+  const mbx, mby, n: int32_t; const top_avail, left_avail: Boolean);
+const
+  bx_tab: array [0 .. 15] of uint8_t = (0, 4, 0, 4, 8, 12, 8, 12, 0, 4, 0, 4, 8, 12, 8, 12);
+  by_tab: array [0 .. 15] of uint8_t = (0, 0, 4, 4, 0, 0, 4, 4, 8, 8, 12, 12, 8, 8, 12, 12);
+var
+  refbuf: array [0 .. 5 * I4x4CACHE_STRIDE - 1] of uint8_t;
+  p: uint8_p;
+  i, bx, by: Int32;
+  top_right_unavailable: Boolean;
+  has_top, has_left: Boolean;
 begin
+  p := @refbuf[I4x4CACHE_STRIDE + 1];
+  bx := bx_tab[n];
+  by := by_tab[n];
+  if by = 0 then
+    begin
+      p[-1 - I4x4CACHE_STRIDE] := pixel_cache[bx];
+      for i := 0 to 3 do
+          p[-I4x4CACHE_STRIDE + i] := pixel_cache[1 + bx + i];
+      for i := 4 to 7 do
+        begin
+          if bx + i < 16 then
+              p[-I4x4CACHE_STRIDE + i] := pixel_cache[1 + bx + i]
+          else if top_avail and (mbx < mb_width - 1) then
+              p[-I4x4CACHE_STRIDE + i] := ref[-frame_stride + i]
+          else
+              p[-I4x4CACHE_STRIDE + i] := p[-I4x4CACHE_STRIDE + 3];
+        end;
+    end
+  else
+    begin
+      if (bx = 0) and left_avail then
+          p[-1 - I4x4CACHE_STRIDE] := pixel_cache[18 + by - 1]
+      else
+          p[-1 - I4x4CACHE_STRIDE] := ref[-1 - frame_stride];
+      for i := 0 to 3 do
+          p[-I4x4CACHE_STRIDE + i] := ref[-frame_stride + i];
+      top_right_unavailable := (n in [3, 7, 11, 13, 15]) or ((mbx >= mb_width - 1) and (n = 5));
+      for i := 4 to 7 do
+        if top_right_unavailable then
+            p[-I4x4CACHE_STRIDE + i] := p[-I4x4CACHE_STRIDE + 3]
+        else
+            p[-I4x4CACHE_STRIDE + i] := ref[-frame_stride + i];
+    end;
+  if bx = 0 then
+    begin
+      if left_avail then
+        begin
+          for i := 0 to 3 do
+              p[-1 + i * I4x4CACHE_STRIDE] := pixel_cache[18 + by + i];
+        end
+      else
+        begin
+          for i := 0 to 3 do
+              p[-1 + i * I4x4CACHE_STRIDE] := 128;
+        end;
+    end
+  else
+    begin
+      for i := 0 to 3 do
+          p[-1 + i * I4x4CACHE_STRIDE] := ref[-1 + i * frame_stride];
+    end;
+  if (by > 0) and (bx = 0) and not left_avail then
+      p[-1 - I4x4CACHE_STRIDE] := 128;
+  if Mode = INTRA_PRED_DC then
+    begin
+      has_top := ((mby > 0) and top_avail) or not(n in [0, 1, 4, 5]);
+      has_left := ((mbx > 0) and left_avail) or not(n in [0, 2, 8, 10]);
+{$IF Defined(H264_X64_SIMD)}
+      if H264_SIMD_INTRA_ENABLED then
+        begin
+          h264_intra_dc4_x64(p, Dst, I4x4CACHE_STRIDE,
+            Ord(has_top) or (Ord(has_left) shl 1));
+          Exit;
+        end;
+{$IFEND}
+      predict_dc4_flags(p, Dst, I4x4CACHE_STRIDE, n,
+        has_top, has_left);
+    end
+  else
+    begin
+{$IF Defined(H264_X64_SIMD)}
+      if H264_SIMD_INTRA_ENABLED then
+        case Mode of
+          INTRA_PRED_TOP:
+            begin
+              h264_intra_top4_x64(p, Dst, I4x4CACHE_STRIDE);
+              Exit;
+            end;
+          INTRA_PRED_LEFT:
+            begin
+              h264_intra_left4_x64(p, Dst, I4x4CACHE_STRIDE);
+              Exit;
+            end;
+          INTRA_PRED_DDL:
+            if H264_SIMD_INTRA_ENABLED and H264_SIMD_SSSE3 then
+              begin
+                h264_intra_ddl4_ssse3(p, Dst, I4x4CACHE_STRIDE);
+                Exit;
+              end;
+        end;
+{$IFEND}
+      Predict4x4Funcs[Mode](p, Dst, I4x4CACHE_STRIDE);
+    end;
+end;
+
+procedure TIntraPredictor.Predict_8x8_cr(Mode: int32_t; refU, refV: uint8_p; mbx, mby: int32_t;
+  const top_avail, left_avail: Boolean);
+const
+  CS = 16;
+var
+  bufu, bufv: array [0 .. 9 * CS - 1] of uint8_t;
+  pu, pv: uint8_p;
+  i: Int32;
+begin
+  pu := @bufu[CS + 1];
+  pv := @bufv[CS + 1];
+  for i := 0 to 7 do
+    begin
+      if top_avail then
+        begin
+          pu[-CS + i] := refU[-stride_c + i];
+          pv[-CS + i] := refV[-stride_c + i];
+        end
+      else
+        begin
+          pu[-CS + i] := 128;
+          pv[-CS + i] := 128;
+        end;
+      if left_avail then
+        begin
+          pu[-1 + i * CS] := refU[-1 + i * stride_c];
+          pv[-1 + i * CS] := refV[-1 + i * stride_c];
+        end
+      else
+        begin
+          pu[-1 + i * CS] := 128;
+          pv[-1 + i * CS] := 128;
+        end;
+    end;
+  if top_avail and left_avail then
+    begin
+      pu[-1 - CS] := refU[-1 - stride_c];
+      pv[-1 - CS] := refV[-1 - stride_c];
+    end
+  else
+    begin
+      pu[-1 - CS] := 128;
+      pv[-1 - CS] := 128;
+    end;
   case Mode of
     INTRA_PRED_CHROMA_DC:
       begin
-        predict_dc8(refU, prediction_c[0], stride_c, mbx, mby);
-        predict_dc8(refV, prediction_c[1], stride_c, mbx, mby);
+        predict_dc8(pu, prediction_c[0], CS, mbx, mby, top_avail, left_avail);
+        predict_dc8(pv, prediction_c[1], CS, mbx, mby, top_avail, left_avail);
       end;
     INTRA_PRED_CHROMA_TOP:
       begin
-        predict_top8(refU, prediction_c[0], stride_c);
-        predict_top8(refV, prediction_c[1], stride_c);
+{$IF Defined(H264_X64_SIMD)}
+        if H264_SIMD_INTRA_ENABLED then
+          begin
+            h264_intra_top8_x64(pu, prediction_c[0], CS);
+            h264_intra_top8_x64(pv, prediction_c[1], CS);
+            Exit;
+          end;
+{$IFEND}
+        predict_top8(pu, prediction_c[0], CS);
+        predict_top8(pv, prediction_c[1], CS);
       end;
     INTRA_PRED_CHROMA_LEFT:
       begin
-        predict_left8(refU, prediction_c[0], stride_c);
-        predict_left8(refV, prediction_c[1], stride_c);
+{$IF Defined(H264_X64_SIMD)}
+        if H264_SIMD_INTRA_ENABLED then
+          begin
+            h264_intra_left8_x64(pu, prediction_c[0], CS);
+            h264_intra_left8_x64(pv, prediction_c[1], CS);
+            Exit;
+          end;
+{$IFEND}
+        predict_left8(pu, prediction_c[0], CS);
+        predict_left8(pv, prediction_c[1], CS);
       end;
     INTRA_PRED_CHROMA_PLANE:
       begin
-        predict_plane8(refU, prediction_c[0], stride_c);
-        predict_plane8(refV, prediction_c[1], stride_c);
+        predict_plane8(pu, prediction_c[0], CS);
+        predict_plane8(pv, prediction_c[1], CS);
       end
     else
       DoStatus('mb_intra_pred_chroma error: unknown predict mode');
   end;
 end;
 
-procedure TIntraPredictor.Predict_16x16(Mode: int32_t; mbx, mby: int32_t);
+procedure TIntraPredictor.Predict_16x16(Mode: int32_t; mbx, mby: int32_t; const top_avail, left_avail: Boolean);
 begin
   case Mode of
-    INTRA_PRED_DC: predict_dc16(pixel_cache, prediction, mbx, mby);
+    INTRA_PRED_DC: predict_dc16(pixel_cache, prediction, (mbx >= 0) and (mby > 0) and top_avail, (mbx > 0) and left_avail);
     INTRA_PRED_TOP: predict_top16(pixel_cache, prediction);
     INTRA_PRED_LEFT: predict_left16(pixel_cache, prediction);
     INTRA_PRED_PLANE: predict_plane16(pixel_cache, prediction);
@@ -645,7 +832,8 @@ begin
   end;
 end;
 
-function TIntraPredictor.Analyse_4x4(const ref: uint8_p; const mbx, mby, n: int32_t): int32_t;
+function TIntraPredictor.Analyse_4x4(const ref: uint8_p; const mbx, mby, n: int32_t;
+  const top_avail, left_avail: Boolean): int32_t;
 const
   TopMask = 65484; { !(n in [0, 1, 4, 5]) }
   LeftMask = 64250; { !(n in [0, 2, 8, 10]) }
@@ -659,11 +847,19 @@ var
   score, min_score: int32_t;
   Mask: int32_t;
   has_top, has_left, has_tl, has_inside_ttr, has_inside_lttr, has_outside_ttr: Boolean;
+  ext_top, ext_left: Boolean;   // MB-level availability after slice clipping
 begin
   pix := pixels + block_offset4[n];
 
+  // MB-level availability (slice boundary aware; equals mby>0 / mbx>0 when
+  // top_avail / left_avail are True, i.e. the frame-wide default path).
+  ext_top := (mby > 0) and top_avail;
+  ext_left := (mbx > 0) and left_avail;
+
   // always run dc
-  predict_dc4(ref, pred4_cache[INTRA_PRED_DC], frame_stride, mbx, mby, n);
+  predict_dc4_flags(ref, pred4_cache[INTRA_PRED_DC], frame_stride, n,
+    ext_top or not(n in [0, 1, 4, 5]),
+    ext_left or not(n in [0, 2, 8, 10]));
   min_score := mbcmp_4x4(pix, pred4_cache[INTRA_PRED_DC], I4x4CACHE_STRIDE);
   Result := INTRA_PRED_DC;
   modes := 0;
@@ -679,19 +875,19 @@ begin
 
   // enable modes that need:
   // top pixels
-  if (mby > 0) or has_top then
+  if ext_top or has_top then
       modes := modes or (1 shl INTRA_PRED_TOP);
   // left pixels
-  if (mbx > 0) or has_left then
+  if ext_left or has_left then
       modes := modes or (1 shl INTRA_PRED_LEFT) or (1 shl INTRA_PRED_HU);
   // top & left pixels
-  if ((mbx > 0) and (mby > 0)) or has_tl then
+  if (ext_left and ext_top) or has_tl then
       modes := modes or (1 shl INTRA_PRED_DDR) or (1 shl INTRA_PRED_VR) or (1 shl INTRA_PRED_HD);
   // top & top-right pixels
-  if ((mby > 0) and (mbx < mb_width - 1) and has_outside_ttr) or has_inside_ttr then
+  if (ext_top and (mbx < mb_width - 1) and has_outside_ttr) or has_inside_ttr then
       modes := modes or (1 shl INTRA_PRED_DDL);
   // left, top & top-right pixels
-  if ((mby > 0) and (mbx > 0) and (mbx < mb_width - 1) and has_outside_ttr) or has_inside_lttr then
+  if (ext_top and ext_left and (mbx < mb_width - 1) and has_outside_ttr) or has_inside_lttr then
       modes := modes or (1 shl INTRA_PRED_VL);
 
   // run all enabled modes
@@ -699,7 +895,14 @@ begin
     begin
       if ((1 shl Mode) and modes) > 0 then
         begin
-          Predict4x4Funcs[Mode](ref, pred4_cache[Mode], frame_stride);
+          if top_avail and left_avail then
+              // frame-wide path: kernels read neighbour pixels straight from the
+              // frame buffer, exactly as before slice support was added
+              Predict4x4Funcs[Mode](ref, pred4_cache[Mode], frame_stride)
+          else
+              // slice boundary: build the reference samples the way the decoder
+              // does (unavailable side = 128) and predict from that buffer
+              Predict_4x4_To(Mode, ref, pred4_cache[Mode], mbx, mby, n, top_avail, left_avail);
           score := mbcmp_4x4(pix, pred4_cache[Mode], I4x4CACHE_STRIDE);
           if score < min_score then
             begin
@@ -710,13 +913,15 @@ begin
     end;
 
   // restore best mode's prediction from cache
-  pixel_load_4x4(prediction + block_offset4[n], pred4_cache[Result], I4x4CACHE_STRIDE);
+  DSP.pixel_load_4x4(prediction + block_offset4[n], pred4_cache[Result], I4x4CACHE_STRIDE);
 end;
 
-procedure TIntraPredictor.Analyse_8x8_cr(refU, refV: uint8_p; mbx, mby: int32_t; out Mode: int32_t);
+procedure TIntraPredictor.Analyse_8x8_cr(refU, refV: uint8_p; mbx, mby: int32_t; out Mode: int32_t;
+  const top_avail, left_avail: Boolean);
 var
   mscore, cscore: int32_t;
   cmp: mbcmp_func_t;
+  ext_top, ext_left: Boolean;
 
   procedure ipmode(M: uint8_t);
   begin
@@ -732,14 +937,15 @@ var
 begin
   mscore := MaxInt;
   cmp := mbcmp_8x8;
+  ext_top := (mby > 0) and top_avail;
+  ext_left := (mbx > 0) and left_avail;
 
-  // dc
-  predict_dc8(refU, prediction_c[0], stride_c, mbx, mby);
-  predict_dc8(refV, prediction_c[1], stride_c, mbx, mby);
+  predict_dc8(refU, prediction_c[0], stride_c, mbx, mby, ext_top, ext_left);
+  predict_dc8(refV, prediction_c[1], stride_c, mbx, mby, ext_top, ext_left);
   ipmode(INTRA_PRED_CHROMA_DC);
 
   // top - vertical
-  if (mby > 0) then
+  if ext_top then
     begin
       predict_top8(refU, prediction_c[0], stride_c);
       predict_top8(refV, prediction_c[1], stride_c);
@@ -747,15 +953,14 @@ begin
     end;
 
   // left - horizontal
-  if (mbx > 0) then
+  if ext_left then
     begin
       predict_left8(refU, prediction_c[0], stride_c);
       predict_left8(refV, prediction_c[1], stride_c);
       ipmode(INTRA_PRED_CHROMA_LEFT);
     end;
 
-  // plane
-  if (mbx > 0) and (mby > 0) then
+  if ext_left and ext_top then
     begin
       predict_plane8(refU, prediction_c[0], stride_c);
       predict_plane8(refV, prediction_c[1], stride_c);
@@ -763,13 +968,15 @@ begin
     end;
 
   // restore best mode
-  Predict_8x8_cr(Mode, refU, refV, mbx, mby);
+  Predict_8x8_cr(Mode, refU, refV, mbx, mby, ext_top, ext_left);
 end;
 
-procedure TIntraPredictor.Analyse_16x16(mbx, mby: int32_t; out Mode: int32_t; out score: int32_t);
+procedure TIntraPredictor.Analyse_16x16(mbx, mby: int32_t; out Mode: int32_t; out score: int32_t;
+  const top_avail, left_avail: Boolean);
 var
   mscore, cscore: int32_t;
   cmp: mbcmp_func_t;
+  ext_top, ext_left: Boolean;
 
   procedure ipmode(M: uint8_t);
   begin
@@ -784,27 +991,25 @@ var
 begin
   mscore := MaxInt;
   cmp := mbcmp_16x16;
+  ext_top := (mby > 0) and top_avail;
+  ext_left := (mbx > 0) and left_avail;
 
-  // dc
-  predict_dc16(pixel_cache, prediction, mbx, mby);
+  predict_dc16(pixel_cache, prediction, ext_top, ext_left);
   ipmode(INTRA_PRED_DC);
 
-  // vertical
-  if (mby > 0) then
+  if ext_top then
     begin
       predict_top16(pixel_cache, prediction);
       ipmode(INTRA_PRED_TOP);
     end;
 
-  // horizontal
-  if (mbx > 0) then
+  if ext_left then
     begin
       predict_left16(pixel_cache, prediction);
       ipmode(INTRA_PRED_LEFT);
     end;
 
-  // plane
-  if (mbx > 0) and (mby > 0) then
+  if ext_left and ext_top then
     begin
       predict_plane16(pixel_cache, prediction);
       ipmode(INTRA_PRED_PLANE);
@@ -813,13 +1018,12 @@ begin
   score := mscore;
 end;
 
-{$IF Defined(WIN64)}
+{$IF Defined(H264_X64_SIMD)}
 {$L intra_pred_x64.obj}
 procedure predict_top16_sse2(Src, Dst: uint8_p); external name 'predict_top16_sse2';
 procedure predict_left16_ssse3(Src, Dst: uint8_p); external name 'predict_left16_ssse3';
 procedure predict_plane16_sse2(Src, Dst: uint8_p); external name 'predict_plane16_sse2';
 {$IFEND}
-
 
 procedure intra_pred_init;
 begin
@@ -827,11 +1031,21 @@ begin
   predict_left16 := @predict_left16_pas;
   predict_plane16 := @predict_plane16_pas;
 
-{$IF Defined(WIN64)}
-  predict_top16 := @predict_top16_sse2;
-  predict_plane16 := @predict_plane16_sse2;
-  predict_left16 := @predict_left16_ssse3;
+{$IF Defined(H264_X64_SIMD)}
+  { The 16x16 plane/top kernels use SSE2; the left kernel uses SSSE3.
+    Keep the Pascal pointers when the diagnostic force-Pascal switch is set. }
+  if H264_SIMD_INTRA16_ENABLED then
+    begin
+      predict_top16 := @predict_top16_sse2;
+      predict_plane16 := @predict_plane16_sse2;
+    end;
+  if H264_SIMD_INTRA16_ENABLED and H264_SIMD_SSSE3 then
+      predict_left16 := @predict_left16_ssse3;
 {$IFEND}
 end;
+
+initialization
+
+intra_pred_init;
 
 end.

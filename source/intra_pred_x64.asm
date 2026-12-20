@@ -65,12 +65,12 @@ predict_left16_ssse3:
     pxor xmm2, xmm2
 .loop:
     movzx   r0, byte [r1]
-    movd    xmm0, r0
+    movd    xmm0, r0d
     pshufb  xmm0, xmm2
 
     movzx   r4, byte [r1+1]
     add     r1, 2
-    movd    xmm1, r4
+    movd    xmm1, r4d
     pshufb  xmm1, xmm2
     
     movdqu    [r2   ], xmm0
@@ -82,7 +82,7 @@ predict_left16_ssse3:
 
 ; (5 * h|V + 32) >> 6
 ; 1 - mmreg h/v, 2 - reg dest
-; 64b movd = movq, so null the upper part
+; movd from a 32-bit GPR zeroes the upper half of the destination GPR.
 %macro scale_result 2
     xor  rax, rax
     movd eax, %1
@@ -141,7 +141,7 @@ predict_plane16_sse2:
     shl regA, 4
     add regA, 16
 ; precalculate b * (x - 7);
-    movd    xmm0, regB
+    movd    xmm0, r10d
     pshufd  xmm0, xmm0, 0
     packssdw  xmm0, xmm0 ; b
     movdqa  xmm1, xmm0
@@ -153,7 +153,7 @@ predict_plane16_sse2:
     imul r3, regC 
     add  r3, regA
 .loop:
-    movd    xmm2, r3
+    movd    xmm2, r3d
     pshufd  xmm2, xmm2, 0
     packssdw  xmm2, xmm2  ; d
     movdqa  xmm3, xmm2

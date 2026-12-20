@@ -1,4 +1,8 @@
-{$IFDEF FPC}
+﻿{$IFDEF FPC}
+
+  //{$DEFINE FPC_DEBUG}
+  {$UNDEF FPC_DEBUG}
+
   {$IFDEF FPC_DELPHI_MODE}
     {$MODE delphi}
   {$ELSE FPC_DELPHI_MODE}
@@ -9,13 +13,18 @@
   {$MODESWITCH NestedProcVars}
   {$MODESWITCH NESTEDCOMMENTS}
   {$NOTES OFF}
-  {$STACKFRAMES OFF}
   {$COPERATORS OFF}
   {$GOTO ON}
   {$INLINE ON}
   {$MACRO ON}
-  {$HINTS ON}
   {$IEEEERRORS OFF}
+  {$packrecords c}
+
+  // Android runs on the Linux kernel: expose the Linux code paths (epoll, linux/baseunix units)
+  // so Android builds do not need an external -dLINUX switch.
+  {$IF defined(ANDROID) and not defined(LINUX)}
+    {$DEFINE LINUX}
+  {$IFEND}
 
   {$DEFINE LITTLE_ENDIAN}
   {$UNDEF BIG_ENDIAN}
@@ -25,8 +34,15 @@
   {$ENDIF}
 
   {$UNDEF FirstCharInZero}
-
   {$UNDEF Delphi}
+
+  {$IFDEF Unix}
+    {$DEFINE Posix}
+  {$ENDIF Unix}
+
+  {$IFDEF Linux}
+    {$DEFINE Posix}
+  {$ENDIF Linux}
 
   // nativeint as int or int64 type variable when Modifier is overload
   {$UNDEF OVERLOAD_NATIVEINT}
@@ -74,18 +90,40 @@
   // CriticalSimulateAtomic defined so performance to be reduced
   {$DEFINE CriticalSimulateAtomic}
 
-  // used soft Simulate Critical(ring)
-  // SoftCritical defined so performance to be reduced
-  {$UNDEF SoftCritical}
   {$UNDEF ANTI_DEAD_ATOMIC_LOCK}
 
-  {$UNDEF debug}
-  {$DEFINE release}
-  {$DEFINE INLINE_ASM}
-  {$R-}
-  {$I-}
-  {$S-}
-{$ELSE FPC} { IF DELPHI }
+  // ZNet Physics-IO used CrossSocket for FPC
+  {$DEFINE PhysicsIO_On_FPC_CrossSocket}
+
+  {$IFDEF CPU64BITS}
+    // fpc INTERLOCK
+    {$DEFINE USED_INTERLOCK}
+  {$ELSE CPU64BITS}
+    {$UNDEF USED_INTERLOCK}
+  {$ENDIF CPU64BITS}
+
+  {$IFDEF FPC_DEBUG}
+    {$STACKFRAMES ON}
+    {$DEFINE debug}
+    {$UNDEF release}
+    {$UNDEF INLINE_ASM}
+    {$OPTIMIZATION OFF}
+    {$S+}   
+  {$ELSE FPC_DEBUG}
+    {$STACKFRAMES OFF}
+    {$UNDEF debug}
+    {$DEFINE release}
+    {$DEFINE INLINE_ASM}
+    {$OPTIMIZATION LEVEL2}
+    {$S-}   
+  {$ENDIF FPC_DEBUG}
+
+  {$CODEPAGE UTF8}
+  {$PACKENUM 4}    
+  {$R-}   
+  {$I-}   
+
+{$ELSE FPC} 
   {$DEFINE Delphi}
 
   {$DEFINE LITTLE_ENDIAN}
@@ -151,11 +189,17 @@
     {$UNDEF FirstCharInZero}
   {$ENDIF VER360}
 
-  // delphi 12.x
+  // delphi 13.x
   {$IFDEF VER370}
     {$DEFINE InstallMT19937CoreToDelphi}
     {$UNDEF FirstCharInZero}
   {$ENDIF VER370}
+
+  // delphi 14.x
+  {$IFDEF VER380}
+    {$DEFINE InstallMT19937CoreToDelphi}
+    {$UNDEF FirstCharInZero}
+  {$ENDIF VER380}
 
   // MT19937 of seed in the startup TCompute is 0
   {$DEFINE MT19937SeedOnTComputeThreadIs0}
@@ -182,9 +226,6 @@
   // CriticalSimulateAtomic defined so performance to be reduced
   {$UNDEF CriticalSimulateAtomic}
 
-  // used soft Simulate Critical(ring)
-  // SoftCritical defined so performance to be reduced
-  {$UNDEF SoftCritical}
   {$UNDEF ANTI_DEAD_ATOMIC_LOCK}
 
   // It only slows down Delphi strings, doesn't help C++Builder migration and is finally gone in XE+
@@ -198,47 +239,50 @@
 
   {$IFDEF release}
     {$DEFINE INLINE_ASM}
-    {$R-} { range check }
-    {$I-} { Input output checking }
+    {$R-} 
+    {$I-} 
     {$IF Defined(Android) or Defined(IOS) or Defined(Linux)}
-      {$O-} { close optimization }
+      {$O-} 
       {$UNDEF INLINE_ASM}
-      {$INLINE OFF} { inline }
+      {$INLINE OFF} 
     {$ELSE}
-      {$O+} { open optimization }
-      {$INLINE ON} { inline }
+      {$O+} 
+      {$INLINE ON} 
     {$IFEND}
     {$STRINGCHECKS OFF}
-    {$W-}
+    {$D-} 
   {$ELSE release}
     {$UNDEF INLINE_ASM}
-    {$O-} { close optimization }
-    {$R-} { range check }
-    {$I-} { Input output checking }
-    {$D+} { debug information }
+    {$O-} 
+    {$R-} 
+    {$I-} 
+    {$D+} 
   {$ENDIF release}
 
   {$IF Defined(Android)}
+    {$DEFINE LINUX}
+    {$DEFINE POSIX}
     {$DEFINE SMALL_RASTER_FONT_Build_In}
-    {$DEFINE PhysicsIO_On_CrossSocket}
-    // {$DEFINE PhysicsIO_On_Indy}
+    {$DEFINE PhysicsIO_On_FPC_CrossSocket}
   {$ELSEIF Defined(IOS)}
     {$DEFINE SMALL_RASTER_FONT_Build_In}
     {$DEFINE PhysicsIO_On_Indy}
   {$ELSEIF Defined(OSX)}
     {$DEFINE SMALL_RASTER_FONT_Build_In}
-    {$DEFINE PhysicsIO_On_Indy}
+    {$DEFINE PhysicsIO_On_FPC_CrossSocket}
   {$ELSE}
     // PhysicsIO interface
     // {$DEFINE PhysicsIO_On_ICS}
     // {$DEFINE PhysicsIO_On_ICS9}
-    {$DEFINE PhysicsIO_On_CrossSocket}
+    // {$DEFINE PhysicsIO_On_CrossSocket}
+    {$DEFINE PhysicsIO_On_FPC_CrossSocket}
     // {$DEFINE PhysicsIO_On_DIOCP}
     // {$DEFINE PhysicsIO_On_Indy}
     //  {$DEFINE PhysicsIO_On_Synapse}
+    // {$DEFINE PhysicsIO_On_CrossSocket}
   {$IFEND}
 
-  {$Z1} { Minimum enum size }
+  {$MINENUMSIZE 4} 
 
   // SSE Optimzied for distance
   {$IF Defined(MSWINDOWS)}
@@ -247,16 +291,25 @@
 
 {$ENDIF FPC}
 
+
 // Intermediate_Instance_Tool is used to trace activity instances, which can affect performance after startup.
 // Intermediate_Instance_Tool help debug and analyze the state of large programs
-{$DEFINE Intermediate_Instance_Tool}
+{$IFDEF DEBUG}
+  {$DEFINE Intermediate_Instance_Tool}
+{$ELSE DEBUG}
+  {$UNDEF Intermediate_Instance_Tool}
+{$ENDIF DEBUG}
 
 // Core_Thread_Soft_Synchronize is use software to solve atomic hardware synchronization waiting.
 // When using a DLL or library program, "Core_Thread_Soft_Synchronize" should be used.
 {$DEFINE Core_Thread_Soft_Synchronize}
 
 // tracking delay free object for debug
-{$DEFINE Tracking_Dealy_Free_Object}
+{$IFDEF DEBUG}
+  {$DEFINE Tracking_Dealy_Free_Object}
+{$ELSE DEBUG}
+  {$UNDEF Tracking_Dealy_Free_Object}
+{$ENDIF DEBUG}
 
 {$IFDEF NO_FS}
   // Disable file system for ZNet-DoubleIO
@@ -341,7 +394,7 @@
   {$UNDEF initializationStatus}
   // warning prompt
   {$IFDEF FPC}
-    {$WARNINGS ON}
+    {$WARNINGS OFF}
   {$ELSE FPC}
     {$WARNINGS OFF}
   {$ENDIF FPC}
@@ -378,20 +431,15 @@
 {$ENDIF Parallel}
 
 {$HINTS OFF}
-{$C+} { Assertions }
-{$M-} { Run-Time Type Information }
-{$H+} { long string }
-{$A+} { Word Align Data }
-{$Q-} { Overflow checking }
-{$B-} { Complete boolean evaluation }
-{$J-} { Writeable typed constants }
-{$T-} { Type-checked Pointers }
-{$X+} { Extended Syntax with Pointers }
+{$M-} 
+{$H+} 
+{$Q-} 
+{$B-} 
+{$J-} 
+{$T-} 
+{$X+} 
 
-(*
-  Pointer math is simply treating any given typed pointer in some narrow,
-  instances as a scaled ordinal where you can perform simple arithmetic operations directly on the pointer variable.
-*)
+
 {$POINTERMATH OFF}
 
 {$UNDEF CPU64}

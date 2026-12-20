@@ -6,11 +6,12 @@ Z-Raster is the standalone raster and rendering-engine library of the Z family: 
 
 ## Key facts
 - Repository: https://github.com/PassByYou888/Z-Raster (default branch: main)
-- Namespace: ZR.* only (renamed from Z.* via PascalUnitRewriteTool; 625 ZR.* files, 0 Z.* files)
-- source/: 658 files = 441 .pas units (~356k lines), 180 .inc, plus .asm/.s/.obj, .rc/.RES, .zFont, yasm.exe
-- Major unit groups: ZR.MemoryRaster* 77 (incl. CVTOOL.* 60+, JPEG.* 10, PNG, WEBP), ZR.Agg* 134, ZR.DrawEngine* 64, ZR.h264* 34 (incl. Dec.*), ZR.h265* 16, ZR.FFMPEG* 10, ZR.MiniAudio* 13, ZR.Sound.Bass.API
-- UI backends: ZR.DrawEngine.FMX / SlowFMX / ControlBoxForFMX, ZR.DrawEngine.VCL, ZR.DrawEngine.LCL.Control / Image
-- Reproducible inputs: source-data/ (CodeBuilder config with 16 rules; PRP job.json + Z-Raster.OX2 + Z-Raster_Model.OX2)
+- Namespace: ZR.* only (renamed from Z.* via PascalUnitRewriteTool; 626 ZR.* files, 0 Z.* files)
+- source/: 659 files = 442 .pas units (~405k lines), plus .inc/.asm/.s/.obj, .rc/.RES, .zFont, yasm.exe
+- Major unit groups: ZR.MemoryRaster* 77 (incl. CVTOOL.* 60+, JPEG.* 10, PNG, WEBP), ZR.Agg* 134, ZR.DrawEngine* 65 (incl. LCL OpenGL backend), ZR.h264* 34 (incl. Dec.*), ZR.h265* 16, ZR.FFMPEG* 10, ZR.MiniAudio* 13, ZR.Sound.Bass.API
+- UI backends: ZR.DrawEngine.FMX / SlowFMX / ControlBoxForFMX, ZR.DrawEngine.VCL, ZR.DrawEngine.LCL.Control / Image / OpenGL
+- Demos: demo/ contains 19 runnable LCL demos (8 rendering, 3 chart, 1 CVTOOL, 3 H.264, 3 H.265, 1 FFmpeg-vs-Pascal comparison), shared Common/ units, Build_Demos.ps1, Run_Demos.ps1, pmmake.pms, README.md and 19 JPEG screenshots under demo/screenshots/
+- Reproducible inputs: source-data/ (CodeBuilder config with 16 rules / 659 files; PRP job.json with 626 unit entries + Z-Raster.OX2 + Z-Raster_Model.OX2)
 - Legacy tree kept as-is: tools/ (Samples/ and FFMPEGBuildeDone/ were removed from the repository)
 - FFmpeg 9.0.2 prebuilt shared libraries for 10 targets (win64, win32, winarm64, linux64, linux-arm64, linux-loongarch64, freebsd-x64, macos-x64, macos-arm64, android-arm64) are GitHub Release v1.0.0 assets: Z-Raster-FFmpeg-9.0.2-prebuilt.zip (combined) and ffmpeg-9.0.2-prebuilt-<platform>.7z; not stored in the source tree
 
@@ -34,7 +35,7 @@ Z-Raster is the standalone raster and rendering-engine library of the Z family: 
 - ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.MemoryStream, ZR.ListEngine, ZR.Status, ZR.Geometry2D, ZR.Geometry3D — base closure
 - ZR.MemoryRaster — TMRaster; ZR.MemoryRaster.PNG / WEBP / JPEG.* / JPEG.* codecs; ZR.MemoryRaster.CVTOOL.* image operators
 - ZR.Agg.* — vector rasterizer
-- ZR.DrawEngine + ZR.DrawEngine.Chart.* / ScriptChart.* / UI.* / Coord3D / Node / PictureViewer / H264 / H265 / Y4M
+- ZR.DrawEngine + ZR.DrawEngine.Chart.* / ScriptChart.* / UI.* / Coord3D / Node / PictureViewer / H264 / H265 / Y4M; LCL backend ZR.DrawEngine.LCL.Control / Image / OpenGL; FMX / VCL backends
 - ZR.h264, ZR.h264.Decoder, ZR.h264.Encoder, ZR.h264.Reader, ZR.h264.Writer, ZR.h264.Dec.*
 - ZR.h265.Decoder, ZR.h265.Encoder, ZR.h265.Reader, ZR.h265.Writer (note: no top-level ZR.h265.pas unit)
 - ZR.FFMPEG, ZR.FFMPEG.Reader, ZR.FFMPEG.Writer, ZR.FFMPEG.Player1/2/3, ZR.FFMPEG.Pusher, ZR.FFMPEG.GPU, ZR.FFMPEG.ExtractTool, ZR.FFMPEG.DataMarshal
@@ -43,7 +44,8 @@ Z-Raster is the standalone raster and rendering-engine library of the Z family: 
 - ZR.ZDB.*, ZR.Learn.*, ZR.Cipher, ZR.Json, ZR.DFE — base/foundation units in the closure
 
 ## Repository index
-- source/ — all units, includes, asm/obj/s, resources, fonts (658 files)
+- source/ — all units, includes, asm/obj/s, resources, fonts (659 files; 442 .pas; 626 ZR.* files)
+- demo/ — 19 runnable LCL demos with Common/ shared shell, Build_Demos.ps1, Run_Demos.ps1, pmmake.pms, README.md and screenshots/*.jpg
 - source-data/ — codebuilder/Z-Raster.code_cfg, pascal-unit-rewriter/job.json, Z-Raster.OX2, Z-Raster_Model.OX2, README.md, README_en.md
 - tools/ — legacy helper tools (kept as-is)
 - LICENSES/ — third-party license texts; THIRD_PARTY_NOTICES.md — provenance and risk notes
@@ -52,21 +54,28 @@ Z-Raster is the standalone raster and rendering-engine library of the Z family: 
 - FFmpeg 9.0.2 prebuilt libraries: download from https://github.com/PassByYou888/Z-Raster/releases/tag/v1.0.0 (assets Z-Raster-FFmpeg-9.0.2-prebuilt.zip and ffmpeg-9.0.2-prebuilt-<platform>.7z); each archive contains README.md, LICENSE.txt (GPL v3) and SHA256SUMS.txt
 
 ## Demos / screenshots
-- No new demo or screenshot gallery was produced in this pass. Legacy Samples/ was removed in this revision; the old tools/ tree remains as-is and was not rebuilt.
-- Source-level verification used two smoke projects (non-GUI units in Delphi and FPC; VCL/FMX in Delphi; LCL in FPC). No GUI was launched and no demo was run.
+- demo/ ships 19 Lazarus/FPC (LCL) demos; all were compiled and auto-run successfully on Windows x64 / FPC 3.2.2. Screenshots are laid out inline at the end of README.md and README_en.md, and stored as JPEG quality 50 at demo/screenshots/<project>.jpg.
+- Rendering (8): _217_PrimitiveLanguage, _219_VectorPaths, _225_UIPoster, _226_PlasmaField, _234_WireframeTorus, _267_ImageCodecQualityLab, _322_Coord3DLab, _333_Gallery
+- Chart (3): _280_Chart_Overview, _281_Chart_Trends, _285_Chart_Dashboard
+- CVTOOL (1): _601_CvTool_Overview
+- H.264 pure Pascal (3): _001_H264_ReaderWriterLab, _002_H264_EncoderLab, _003_H264_DecoderLab
+- H.265 pure Pascal (3): _001_H265_ReaderWriterLab, _002_H265_EncoderLab, _003_H265_DecoderLab
+- FFmpeg comparison (1): _900_FFmpegVsPascalCodec (needs FFmpeg 9.0.2 win64 DLLs on PATH or next to the exe)
+- Build: powershell -ExecutionPolicy Bypass -File demo\Build_Demos.ps1 (add -Run to auto-run all demos). Build outputs go to demo/Binary and demo/Temp (git-ignored); demo/screenshots is committed.
 
 ## Verification
-- Delphi 37.0 Win64 dcc64: 432 non-GUI units compiled (763,385 lines, 25.3 s); VCL/FMX backend smoke compiled (395,312 lines, 15.4 s). Compile-only.
-- FPC 3.2.2 Win64, Delphi mode: 432 non-GUI units compiled (768,691 lines, 43.8 s); 2 LCL backend units compiled with Lazarus LCL (367,577 lines, 21.9 s). Compile-only.
-- Include scan: 0 missing includes; PRP result: 625 ZR.* files, 0 Z.* files.
-- Not verified: Linux/macOS/mobile, older Delphi versions, FMX/VCL under FPC, LCL under Delphi, any run-time behaviour (rendering, decode, playback, FFmpeg loading), recompiling legacy tools.
+- Delphi 37.0 Win64 dcc64: 432 non-GUI units compiled (763,385 lines, 25.3 s); VCL/FMX backend smoke compiled (395,312 lines, 15.4 s). Compile-only; no Delphi GUI run.
+- FPC 3.2.2 Win64, Delphi mode: 432 non-GUI units compiled (768,691 lines, 43.8 s); 3 LCL backend units (Control, Image, OpenGL) compiled under Lazarus LCL together with all 19 demos.
+- All 19 LCL demos built and ran automation successfully: 8 rendering demos produced UI screenshots (--ui-shot; Gallery via --shot); 3 chart demos passed --auto=30; _601_CvTool_Overview --selftest PASS; H.264 self-tests 51/91/48 passed; H.265 self-tests 55/153/25 passed; _900_FFmpegVsPascalCodec --auto loaded FFmpeg 9.0.2 win64 DLLs and completed libx264/libx265 vs pure-Pascal comparisons.
+- Include scan: 0 missing includes; final source/ has 659 files, 442 .pas units, 626 ZR.* files, 0 Z.* files.
+- Not verified: Linux/macOS/mobile, older Delphi versions, FMX/VCL under FPC, LCL under Delphi, run-time behaviour of Delphi-built binaries, recompiling legacy tools.
 
 ## Limits
 - FFmpeg bindings need matching FFmpeg 9.0.2 shared libraries on the target system; no FFmpeg source or binaries in source/. Prebuilt libraries for 10 targets are attached to Release v1.0.0 (GPL v3; win64 official gyan.dev full build with libx264/libx265; other targets self-built with libx264 only).
 - H.264 (AVC) and H.265 (HEVC) are patent-encumbered standards; GPL-3.0 grants copyright rights only, no patent license.
 - Built-in default bitmap font resources have no recorded original font license; review before commercial release.
 - Some crypto implementation comments (Serpent etc.) lack standalone license statements; see THIRD_PARTY_NOTICES.md.
-- H.265 is a subset implementation (see Z-H265 project notes); H.264/H.265/FFmpeg run-time paths are untested in this pass.
+- H.265 is a subset implementation (see Z-H265 project notes); run-time verification of codecs and FFmpeg bindings was done under FPC 3.2.2 Win64 LCL demos only.
 
 ## Related projects
 - Z-MediaKit (application framework): https://github.com/PassByYou888/Z-MediaKit

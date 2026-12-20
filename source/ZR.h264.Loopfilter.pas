@@ -1,10 +1,13 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ H.264 in-loop deblocking filter.
+  Calculates per-edge boundary strengths and filters vertical/horizontal edges
+  with alpha/beta thresholds. IDeblocker allows whole-frame or row-pipelined
+  filtering; the threaded variant runs several MB rows behind the encoder and
+  must be finished before a frame becomes a reference. }
 unit ZR.h264.Loopfilter;
 
 {$DEFINE FPC_DELPHI_MODE}
 {$I ZR.Define.inc}
+{$I ZR.h264.Platform.inc}
 {$POINTERMATH ON}
 
 interface
@@ -20,8 +23,30 @@ type
 
 function GetNewDeblocker(const frame: TFrame; const constant_qp, threading_enabled: Boolean): IDeblocker;
 procedure CalculateBStrength(const mb: PMacroblock);
+procedure DeblockMBRow(const mby: int32_t; const f: TFrame; const cqp: Boolean = True;
+  const offset_a: int32_t = 0; const offset_b: int32_t = 0; const only_mbx: int32_t = -1);
+{ Same as DeblockMBRow but restricted to one pixel plane: 0 = luma,
+  1 = Cb, 2 = Cr. Used to run the independent planes of a macroblock row in
+  parallel without changing the filtering order or output. }
+procedure DeblockMBRowPlane(const mby: int32_t; const f: TFrame; const cqp: Boolean;
+  const offset_a: int32_t; const offset_b: int32_t; const plane: int32_t;
+  const only_mbx: int32_t = -1);
+procedure DeblockMB(const mbx, mby: int32_t; const f: TFrame; const cqp: Boolean = True;
+  const offset_a: int32_t = 0; const offset_b: int32_t = 0);
 
 implementation
+
+{ The unified h264_simd_x64.obj is linked once by Z.h264.Util. This unit only
+  declares the external entry point, exactly like the other SIMD consumers.
+  The declaration and both call sites below are compiled out on non-Win64
+  targets, which keeps the pure Pascal deblocker free of unresolved externals. }
+{$IF Defined(H264_X64_SIMD)}
+{$IFNDEF FPC}
+{$L h264_simd_x64.obj}
+{$ENDIF}
+procedure h264_deblock_luma_block_x64(pix: uint8_p; step_bytes, unit_bytes,
+  strength, alpha, beta, tc0: int32_t); external;
+{$IFEND}
 
 type
   TDeblockThread = class(TCore_Thread)
@@ -155,10 +180,6 @@ procedure CalculateBStrength(const mb: PMacroblock);
     (p + 1)^ := 0;
   end;
 
-const
-  intra_bs_vert: TBSarray = ((4, 4, 4, 4), (3, 3, 3, 3), (3, 3, 3, 3), (3, 3, 3, 3));
-  intra_bs_horiz: TBSarray = ((4, 3, 3, 3), (4, 3, 3, 3), (4, 3, 3, 3), (4, 3, 3, 3));
-
 var
   i, j: int32_t;
   mba, mbb: PMacroblock;
@@ -167,8 +188,24 @@ var
 begin
   if is_intra(mb^.mbtype) then
     begin
-      mb^.bS_vertical := intra_bs_vert;
-      mb^.bS_horizontal := intra_bs_horiz;
+      for i := 1 to 3 do
+        for j := 0 to 3 do
+            mb^.bS_vertical[i, j] := 3;
+      for i := 0 to 3 do
+        for j := 1 to 3 do
+            mb^.bS_horizontal[i, j] := 3;
+      if mb^.x > 0 then
+        for i := 0 to 3 do
+            mb^.bS_vertical[0, i] := 4
+      else
+        for i := 0 to 3 do
+            mb^.bS_vertical[0, i] := 0;
+      if mb^.y > 0 then
+        for i := 0 to 3 do
+            mb^.bS_horizontal[i, 0] := 4
+      else
+        for i := 0 to 3 do
+            mb^.bS_horizontal[i, 0] := 0;
       Exit;
     end;
 
@@ -227,11 +264,13 @@ begin
     end;
 end;
 
-procedure DeblockMBRow(
+procedure DeblockMBRowEx(
   const mby: int32_t;
   const f: TFrame;
-  const cqp: Boolean = True;
-  const offset_a: int32_t = 0; const offset_b: int32_t = 0);
+  const cqp: Boolean;
+  const offset_a: int32_t; const offset_b: int32_t;
+  const only_mbx: int32_t;
+  const plane: int32_t);
 var
   p, q: array [0 .. 3] of int32_t;
   bS_vertical, bS_horizontal: TBSarray;
@@ -372,6 +411,18 @@ var
                 Continue;
               end;
 
+{$IF Defined(H264_X64_SIMD)}
+            if H264_SIMD_DEBLOCK_ENABLED then
+              begin
+                if bs < 4 then
+                    h264_deblock_luma_block_x64(pix, stride, 1, bs, alpha, beta, TAB_TC0[bs, indexA])
+                else
+                    h264_deblock_luma_block_x64(pix, stride, 1, bs, alpha, beta, 0);
+                inc(pix, 4 * stride);
+                Continue;
+              end;
+{$IFEND}
+
             for samples := 0 to 3 do
               begin
                 for i := 0 to 3 do
@@ -410,6 +461,18 @@ var
                 inc(pix, 4);
                 Continue;
               end;
+
+{$IF Defined(H264_X64_SIMD)}
+            if H264_SIMD_DEBLOCK_ENABLED then
+              begin
+                if bs < 4 then
+                    h264_deblock_luma_block_x64(pix, 1, stride, bs, alpha, beta, TAB_TC0[bs, indexA])
+                else
+                    h264_deblock_luma_block_x64(pix, 1, stride, bs, alpha, beta, 0);
+                inc(pix, 4);
+                Continue;
+              end;
+{$IFEND}
 
             for samples := 0 to 3 do
               begin
@@ -461,7 +524,7 @@ var
                     q[i] := pix[i];
                 for i := 0 to 1 do
                     p[i] := pix[-(i + 1)];
-                bs := bS_vertical[edge, blk * 2 + samples div 2];
+                bs := bS_vertical[edge * 2, blk * 2 + samples div 2];
 
                 if (bs > 0) and UseFilter(alpha_c, beta_c) then
                   begin
@@ -492,7 +555,7 @@ var
                     q[i] := pix[i * stride];
                 for i := 0 to 1 do
                     p[i] := pix[-(i + 1) * stride];
-                bs := bS_horizontal[blk * 2 + samples div 2, edge];
+                bs := bS_horizontal[blk * 2 + samples div 2, edge * 2];
 
                 if (bs > 0) and UseFilter(alpha_c, beta_c) then
                   begin
@@ -524,29 +587,22 @@ var
     alpha := TAB_ALPHA[indexA];
     beta := TAB_BETA[indexB];
 
-    if qp < 30 then
-      begin
-        indexA_c := indexA;
-        alpha_c := alpha;
-        beta_c := beta;
-      end
-    else
-      begin
-        qpc := mb^.qpc;
-        indexA_c := clip3(0, qpc + offset_a, 51);
-        indexB_c := clip3(0, qpc + offset_b, 51);
-        alpha_c := TAB_ALPHA[indexA_c];
-        beta_c := TAB_BETA[indexB_c];
-      end;
-  end;
+    qpc := mb^.qpc;
+    indexA_c := clip3(0, qpc + offset_a, 51);
+    indexB_c := clip3(0, qpc + offset_b, 51);
+    alpha_c := TAB_ALPHA[indexA_c];
+    beta_c := TAB_BETA[indexB_c];  end;
 
   procedure FilterMB(const mb: PMacroblock);
   begin
     bS_vertical := mb^.bS_vertical;
     bS_horizontal := mb^.bS_horizontal;
-    FilterLuma16x16(uint8_p(mb^.pfdec), indexA, alpha, beta);
-    FilterChroma8x8(uint8_p(mb^.pfdec_c[0]), indexA_c, alpha_c, beta_c);
-    FilterChroma8x8(uint8_p(mb^.pfdec_c[1]), indexA_c, alpha_c, beta_c);
+    if (plane < 0) or (plane = 0) then
+        FilterLuma16x16(uint8_p(mb^.pfdec), indexA, alpha, beta);
+    if (plane < 0) or (plane = 1) then
+        FilterChroma8x8(uint8_p(mb^.pfdec_c[0]), indexA_c, alpha_c, beta_c);
+    if (plane < 0) or (plane = 2) then
+        FilterChroma8x8(uint8_p(mb^.pfdec_c[1]), indexA_c, alpha_c, beta_c);
   end;
 
 var
@@ -559,28 +615,65 @@ begin
       mb := @f.mbs[0];
       SetupParams(mb);
       filterTopMbEdgeFlag := mby > 0;
-      for mbx := 0 to f.mbw - 1 do
+      if only_mbx >= 0 then
         begin
+          mbx := only_mbx;
           filterLeftMbEdgeFlag := mbx > 0;
-          mb := @f.mbs[mby * f.mbw + mbx];
-          FilterMB(mb);
-        end;
+          FilterMB(@f.mbs[mby * f.mbw + mbx]);
+        end
+      else
+        for mbx := 0 to f.mbw - 1 do
+          begin
+            filterLeftMbEdgeFlag := mbx > 0;
+            mb := @f.mbs[mby * f.mbw + mbx];
+            FilterMB(mb);
+          end;
     end
   else
     begin
       // DeblockMBRow params change according to current mb's qp
       filterTopMbEdgeFlag := mby > 0;
-      for mbx := 0 to f.mbw - 1 do
+      if only_mbx >= 0 then
         begin
+          mbx := only_mbx;
           filterLeftMbEdgeFlag := mbx > 0;
           mb := @f.mbs[mby * f.mbw + mbx];
           SetupParams(mb);
           FilterMB(mb);
-        end;
+        end
+      else
+        for mbx := 0 to f.mbw - 1 do
+          begin
+            filterLeftMbEdgeFlag := mbx > 0;
+            mb := @f.mbs[mby * f.mbw + mbx];
+            SetupParams(mb);
+            FilterMB(mb);
+          end;
     end;
 end;
 
-{ TDeblockThread }
+procedure DeblockMBRow(
+  const mby: int32_t;
+  const f: TFrame;
+  const cqp: Boolean;
+  const offset_a: int32_t; const offset_b: int32_t;
+  const only_mbx: int32_t);
+begin
+  DeblockMBRowEx(mby, f, cqp, offset_a, offset_b, only_mbx, -1);
+end;
+
+procedure DeblockMBRowPlane(const mby: int32_t; const f: TFrame; const cqp: Boolean;
+  const offset_a: int32_t; const offset_b: int32_t; const plane: int32_t;
+  const only_mbx: int32_t);
+begin
+  DeblockMBRowEx(mby, f, cqp, offset_a, offset_b, only_mbx, plane);
+end;
+
+procedure DeblockMB(const mbx, mby: int32_t; const f: TFrame; const cqp: Boolean;
+  const offset_a: int32_t; const offset_b: int32_t);
+begin
+  DeblockMBRow(mby, f, cqp, offset_a, offset_b, mbx);
+end;
 
 procedure TDeblockThread.SetEncodedMBRows(AValue: int32_t);
 begin

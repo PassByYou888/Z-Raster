@@ -1,6 +1,7 @@
-{ ****************************************************************************** }
-{ * h264 encoder                                                               * }
-{ ****************************************************************************** }
+{ Encoder statistics accumulators.
+  TFrameStats counts prediction modes, references, texture/skip MBs and SSD;
+  TStreamStats adds picture-type totals. Add() sums counters, so callers must
+  Clear a frame accumulator before reusing it for another frame. }
 unit ZR.h264.Stats;
 
 {$DEFINE FPC_DELPHI_MODE}

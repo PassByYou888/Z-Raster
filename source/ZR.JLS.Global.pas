@@ -1,14 +1,22 @@
-{ ****************************************************************************** }
-{ * JPEG-LS Codec https://github.com/zekiguven/pascal_jls                      * }
-{ ****************************************************************************** }
 {
-  JPEG-LS Codec
-  This code is based on http://www.stat.columbia.edu/~jakulin/jpeg-ls/mirror.htm
-  Converted from C to Pascal. 2017
+  Z.JLS.Global - shared definitions for the JPEG-LS (ISO/IEC 14495-1) codec.
 
-  https://github.com/zekiguven/pascal_jls
+  The Z.JLS.* family implements the JPEG-LS baseline (lossless and near-lossless)
+  codec used by Z.MemoryRaster.  This unit is the common denominator:
 
-  author : Zeki Guven
+    * the public parameter records of the codec API,
+    * legacy constants kept for source compatibility with the 2017 port,
+    * the arithmetic helpers that implement the normative formulas of the standard
+      (gradient quantization, MED prediction, context identification, error mapping,
+      default coding parameters, ...).
+
+  Every formula below was taken from ISO/IEC 14495-1 and cross-checked against the
+  CharLS reference implementation shipped in X:\Render\charls.  Do not change a
+  formula without re-running the interop tests in X:\Render\JLS\tests.
+
+  Sample representation inside the codec is a plain 32-bit Integer holding a value
+  in [0 .. MaximumSampleValue].  This keeps the arithmetic free of overflow and
+  avoids the Word masking bugs of the original implementation.
 }
 unit ZR.JLS.Global;
 
@@ -18,106 +26,66 @@ unit ZR.JLS.Global;
 interface
 
 uses
-  ZR.Core, ZR.PascalStrings, ZR.UPascalStrings, ZR.ListEngine;
+  // SysUtils is required for the Exception class: FPC declares Exception there,
+  // not in the System unit (Delphi declares it in System). Without it the unit
+  // fails to compile from scratch with "Identifier not found Exception".
+  //
+  // Only light weight units are referenced on purpose.  A JPeg-LS codec has no
+  // business pulling in the geometry / parser / data engine layers: it keeps the
+  // codec independent and, on FPC 3.2.2, it also avoids triggering the compiler
+  // defect that appears when Z.Geometry2D is rebuilt as a dependency (see
+  // X:\Render\JLS\tests\BUILD_NOTES.txt).
+  SysUtils,
+  ZR.Core, ZR.PascalStrings, ZR.UPascalStrings;
 
 const
-  { Version number }
-  JPEGLSVERSION = 'V.2.3'; // last by 600585@qq.com
-
-  { Maximal number of components in the implementation }
+  { ---------------------------------------------------------------------------
+    Legacy constants of the 2017 port.  They are kept because third party code
+    may reference them; the new implementation derives the same values through
+    the helper functions declared below. }
+  JPEGLSVERSION = 'V.2.3';
   MAX_COMPONENTS = 6;
   MAX_SCANS = MAX_COMPONENTS;
-
-  { For 1st component of plane interl. mode }
   First = 1;
-
-  { Different colour modes }
+  { Interleave modes as stored in the SOS marker (ISO/IEC 14495-1, C.2.3). }
   PLANE_INT = 0;
   LINE_INT = 1;
   PIXEL_INT = 2;
-
   DEFAULT_COLOR_MODE = LINE_INT;
-
-  { margins for scan lines }
-  LEFTMARGIN = 2;
-  RIGHTMARGIN = 2;
-
-  { alphabet size }
-  MAXA8 = 256;
-  MAXA16 = 65536;
-  LUTMAX8 = 256;
-  LUTMAX16 = 4501;
 
   DEF_NEAR = 0;
   DEF_ALPHA = 255;
-
-  { Quantization threshold basic defaults
-    These are the defaults for LOSSLESS, 8 bpp. Defaults for other
-    cases are derived from these basic values
-  }
   BASIC_T1 = 3;
   BASIC_T2 = 7;
   BASIC_T3 = 21;
-  BASIC_Ta = 5;
-
-  CREGIONS = 9; { quantization regions for d-b, b-c, c-a }
-
-  MAXRUN = 64;
-  EOLINE = 1;
-  NOEOLINE = 0;
-
-  { number of different contexts }
-  CONTEXTS1 = (CREGIONS * CREGIONS * CREGIONS);
-
-  CONTEXTS = ((CONTEXTS1 + 1) div 2); { all regions, with symmetric merging }
-
+  CONTEXTS1 = (9 * 9 * 9);          { 729 raw triples }
+  CONTEXTS = ((CONTEXTS1 + 1) div 2); { 365 regular mode contexts }
+  EOR_CONTEXTS = 2;                  { 2 run interruption contexts }
+  TOT_CONTEXTS = (CONTEXTS + EOR_CONTEXTS);
+  EOR_0 = CONTEXTS;
+  DEFAULT_RESET = 64;
+  MINRESET = 3;
   MAX_C = 127;
   MIN_C = -128;
 
+  { Implementation limits. }
+  JLS_MAX_COMPONENTS_IN_SCAN = 4;   { ISO 10918-1, B.2.3 }
+  JLS_MAX_BITS_PER_SAMPLE = 16;
+  JLS_MIN_BITS_PER_SAMPLE = 2;
+  JLS_MAX_NEAR = 255;
+  JLS_MAX_K = 31;                   { theoretical Golomb parameter limit }
 
-  // MAXCODE= (N_R_L_ERROR);
-
-  { Number of end-of-run contexts }
-  EOR_CONTEXTS = 2;
-
-  { Total number of contexts }
-  TOT_CONTEXTS = (CONTEXTS + EOR_CONTEXTS);
-
-  { index of first end-of-run context }
-  EOR_0 = CONTEXTS;
-
-  { index of run state }
-  RUNSTATE = 0;
-
-  { *** offsets }
-
-  { The longest code the bit IO can facilitate }
-  MAXCODELEN = 24;
-
-  { The stat initialization values }
-  INITNSTAT = 1; { init value for N[] }
-  MIN_INITABSTAT = 2; { min init value for A[] }
-  INITABSLACK = 6; { init value for A is roughly 2^(bpp-INITABSLACK) but not less than above }
-  INITBIASTAT = 0; { init value for B[] }
-
-  { reset values }
-  DEFAULT_RESET = 64;
-  MINRESET = 3;
-
-  BUF_EOF = -1;
-
-  { define color mode strings }
   plane_int_string = 'plane by plane';
   line_int_string = 'line intlv';
   pixel_int_string = 'sample intlv';
-
-  NEGBUFFSIZE = 4;
 
 type
   Pixel = Word;
   ppixel = ^Pixel;
   Int = Integer;
   pint = ^Int;
+  int64_t = Int64;
+  uint32_t = Cardinal;
 
   TByteArray = array [0 .. MaxInt div SizeOf(Byte) - 1] of Byte;
   PByteArray = ^TByteArray;
@@ -127,11 +95,9 @@ type
 
   IntArrayAccess = array [0 .. MaxInt div SizeOf(Int) - 1] of Int;
   ByteArrayAccess = array [0 .. MaxInt - 1] of Byte;
-  PixelArray = array [-NEGBUFFSIZE .. MaxInt div SizeOf(Word) - (NEGBUFFSIZE + 1)] of Pixel;
 
   PIntArrayAccess = ^IntArrayAccess;
   PByteArrayAccess = ^ByteArrayAccess;
-  ppixelarray = ^PixelArray;
   size_t = Cardinal;
   uint = Cardinal;
   short = SmallInt;
@@ -139,160 +105,117 @@ type
   ulong = nativeUInt;
   TBytes = array of Byte;
 
-  TABLE_ARRAY = array [0 .. MAX_COMPONENTS - 1] of pwordarray;
-  PTABLE = ^TABLE_ARRAY;
-
-  /// <summary>
-  /// Defines the JPEG-LS preset coding parameters as defined in ISO/IEC 14495-1, C.2.4.1.1.
-  /// JPEG-LS defines a default set of parameters, but custom parameters can be used.
-  /// When used these parameters are written into the encoded bit stream as they are needed for the decoding process.
-  /// </summary>
+  {
+    TJlsCustomParameters - the JPEG-LS preset coding parameters as defined in
+    ISO/IEC 14495-1, C.2.4.1.1.  A value of 0 means "use the default for the
+    active MAXVAL/NEAR combination".
+  }
   TJlsCustomParameters = record
-    /// <summary>
-    /// Maximum possible value for any image sample in a scan.
-    /// This must be greater than or equal to the actual maximum value for the components in a scan.
-    /// </summary>
     MaxVal: Integer;
-    /// <summary>
-    /// First quantization threshold value for the local gradients.
-    /// </summary>
     t1: Integer;
-    /// <summary>
-    /// Second quantization threshold value for the local gradients.
-    /// </summary>
     t2: Integer;
-    /// <summary>
-    /// Third quantization threshold value for the local gradients.
-    /// </summary>
     t3: Integer;
-    /// <summary>
-    /// Value at which the counters A, B, and N are halved.
-    /// </summary>
     Reset: Integer;
   end;
 
   PJlsParameters = ^TJlsParameters;
 
+  {
+    TJlsParameters - the public description of an image buffer.
+
+    The layout of the sample buffer is fixed: pixel-interleaved, row-major,
+    Components samples per pixel, native endian 16-bit samples when
+    BitsPerSample > 8 and plain bytes otherwise.  The same layout is used for
+    input of the encoder and output of the decoder regardless of the interleave
+    mode that is stored inside the bit stream.
+  }
   TJlsParameters = record
-    /// <summary>
-    /// Width of the image in pixels.
-    /// </summary>
     width: Integer;
-    /// <summary>
-    /// Height of the image in pixels.
-    /// </summary>
     height: Integer;
-    /// <summary>
-    /// The number of valid bits per sample to encode.
-    /// Valid range 2 - 16. When greater than 8, pixels are assumed to stored as two bytes per sample, otherwise one byte per sample is assumed.
-    /// </summary>
     BitsPerSample: Integer;
-    /// <summary>
-    /// The number of components.
-    /// Typical 1 for monochrome images and 3 for color images.
-    /// </summary>
     Components: Integer;
-    /// <summary>
-    /// Defines the allowed lossy error. Value 0 defines lossless.
-    /// </summary>
     AllowedLossyError: Integer;
     Custom: TJlsCustomParameters;
   end;
 
-type
-  pjpeg_ls_header = ^tjpeg_ls_header;
+  { Raised for every bit stream / parameter error detected by the codec. }
+  EJlsError = class(Exception);
 
-  tjpeg_ls_header = record
-    columns: Integer; { The number of columns }
-    Rows: Integer; { Number of rows }
-    alp: Integer; { alphabet size (Max+1) , 2 bytes }
-    comp: Integer; { number of components, 1 byte }
-    _near: Integer; { _near-lossless error, 1 byte }
-    color_mode: Integer; { indicates the color mode , 1 byte }
-    need_lse: Integer; { Indicates non-default parameters }
-    need_table: Integer; { Indicates use of mapping table }
-    need_restart: Integer; { Indicates use of restart markers }
-    restart_interval: Integer; { The number of MCU's between restart markers }
-    Shift: Integer; { for sparse images, 1 byte }
-    t1, t2, t3: Integer; { Thresholds, 2 bytes each }
-    res: Integer; { reset value for counters, 2 bytes }
-    samplingx: array [0 .. MAX_COMPONENTS - 1] of Integer; { col. sampling rates 1 byte each }
-    samplingy: array [0 .. MAX_COMPONENTS - 1] of Integer; { row sampling rates }
-    comp_ids: array [0 .. MAX_COMPONENTS - 1] of Integer; { component id's }
-    acc_size: Integer; { 1 byte }
-    AddS: array [0 .. MAX_COMPONENTS - 1] of Integer; { size given by acc_size }
-    TID: uint; { Table ID, 1 byte }
-    MAXTAB: uint; { Maximum table index value }
-    WT: uint; { Width of each table entry, 1 byte }
-    Table: PTABLE; { The table(s) for each component }
-  end;
+  { Raises EJlsError. Declared in the interface because Z.JLS.BitIO and the other
+    codec units need it; it used to live only in the implementation, which made
+    the whole Z.JLS.* family uncompilable from source. }
+  procedure JlsError(const Msg: string);
 
-  PImageInfo = ^TImageInfo;
+  { Legacy helpers of the 2017 port, still part of the public surface. }
+  procedure error(Msg: string);
+  function safealloc(Size: size_t): Pointer;
+  function safecalloc(numels, Size: size_t): Pointer;
+  function IsTrue(AValue: Integer): Boolean;
+  function Bool_c(AValue: Boolean): Integer;
+  function ENDIAN8(x: Word): Byte;
+  function ENDIAN16(x: Word): Word;
+  function predict(rb, RA, RC: Word): Word;
+  function shr_c(Value: Int64; ShiftBits: Integer): Int64; overload;
+  function shr_c(Value: Cardinal; ShiftBits: Integer): Cardinal; overload;
+  function shr_c(Value: Integer; ShiftBits: Integer): Integer; overload;
+  function shr_c(Value: UInt64; ShiftBits: Integer): UInt64; overload;
 
-  TImageInfo = record
-    bpp16: Boolean; { Indicates if 16 bits per pixel mode or not }
-    width: Int;
-    height: Int;
-    Components: Integer;
-    limit_reduce: Integer; { reduction on above for EOR states }
-    qbpp: Integer; { bits per sample for quantized prediction errors }
-    alpha: Integer; { alphabet size }
-    Limit: Integer; { limit for unary part of Golomb code }
-    Reset: Integer;
-    highmask: Integer; { for powers of 2, a mask for high bits }
-    ceil_half_alpha: Integer; { ceil(alpha/2) }
-    _near: Integer; { loss tolerance }
-    negNEAR: Integer; { LOSSY Mode }
-
-    qdiv0: PIntegerArray; { quantization table (division via look-up) }
-    qdiv: PInteger; { quantization table (division via look-up) }
-    qmul0: PIntegerArray; { dequantization table }
-    qmul: PInteger; { dequantization table }
-
-    quant: Int; { quantization = 2*_near+1 }
-    beta: Int; { size of extended alphabet }
-    qbeta: Int; { size of quantized alphabet }
-    ceil_half_qbeta: Int; { ceil(qbeta/2) }
-    alpha1eps: Int; { alpha-1+_near }
-
-    n: array [0 .. TOT_CONTEXTS - 1] of Int;
-    a: array [0 .. TOT_CONTEXTS - 1] of Int;
-    b: array [0 .. TOT_CONTEXTS - 1] of Int;
-    c: array [0 .. TOT_CONTEXTS - 1] of Int;
-
-    vLUT: array [0 .. 3 - 1, 0 .. 2 * LUTMAX16 - 1] of Int;
-    classmap: array [0 .. CONTEXTS1 - 1] of Int;
-  end;
-
-procedure error(Msg: string);
-function safealloc(Size: size_t): Pointer;
-function safecalloc(numels, Size: size_t): Pointer;
-
-function predict(rb, RA, RC: Word): Word;
-
-function IsTrue(AValue: Integer): Boolean;
-function ENDIAN8(x: Word): Byte;
-function ENDIAN16(x: Word): Word;
-
-function check_compatibility(head_frame: pjpeg_ls_header; head_scan: pjpeg_ls_header; n_s: Int): Int;
-
-function shr_c(Value: Int64; ShiftBits: Integer): Int64; overload;
-function shr_c(Value: Integer; ShiftBits: Integer): Integer; overload;
-
-function Bool_c(AValue: Boolean): Integer;
+  { Normative arithmetic of ISO/IEC 14495-1, shared by the whole codec. }
+  function JlsClamp(Value, MinValue, MaxValue: Integer): Integer;
+  function JlsMin(A, B: Integer): Integer;
+  function JlsMax(A, B: Integer): Integer;
+  function JlsLog2Ceil(N: Integer): Integer;
+  function JlsComputeRange(MaxVal, NearLossless: Integer): Integer;
+  function JlsComputeMaximumNearLossless(MaxVal: Integer): Integer;
+  function JlsInitializationValueForA(Range: Integer): Integer;
+  function JlsComputeLimit(BitsPerSample: Integer): Integer;
+  procedure JlsComputeDefaultParameters(MaxVal, NearLossless: Integer;
+    out Threshold1, Threshold2, Threshold3, ResetValue: Integer);
+  function JlsQuantizeGradient(Di, Threshold1, Threshold2, Threshold3,
+    NearLossless: Integer): Integer;
+  function JlsComputePredictedValue(RA, RB, RC: Integer): Integer;
+  function JlsComputeContextId(Q1, Q2, Q3: Integer): Integer;
+  function JlsMapErrorValue(ErrorValue: Integer): Integer;
+  function JlsUnmapErrorValue(MappedError: Integer): Integer;
+  function JlsBitWiseSign(I: Integer): Integer;
+  function JlsSign(I: Integer): Integer;
+  function JlsApplySign(I, S: Integer): Integer;
+  function JlsApplySignForIndex(I, S: Integer): Integer;
 
 implementation
 
-uses ZR.Status;
+{ -----------------------------------------------------------------------------
+  Legacy helpers.  Kept so that existing call sites keep compiling; the new
+  implementation does not depend on them. }
 
-function ENDIAN8(x: Word): Byte;
+procedure error(Msg: string);
 begin
-  Result := (x and $000000FF)
+  RaiseInfo(Msg);
 end;
 
-function ENDIAN16(x: Word): Word;
+function safealloc(Size: size_t): Pointer;
+var
+  Temp: Pointer;
 begin
-  Result := x; // ( ((x shr 8) or(x shl 8)) and $0000ffff);
+  Temp := AllocMem(Size);
+  if (Temp = nil) then
+      error('safealloc: out of memory');
+  Result := Temp;
+end;
+
+function safecalloc(numels, Size: size_t): Pointer;
+var
+  Temp: Pointer;
+begin
+  Temp := AllocMem(numels * Size);
+  if (Temp = nil) then
+      error('safecalloc: out of memory');
+  Result := Temp;
+end;
+
+function IsTrue(AValue: Integer): Boolean;
+begin
+  Result := AValue <> 0;
 end;
 
 function Bool_c(AValue: Boolean): Integer;
@@ -303,62 +226,25 @@ begin
       Result := 0;
 end;
 
-function IsTrue(AValue: Integer): Boolean;
+function ENDIAN8(x: Word): Byte;
 begin
-  Result := AValue <> 0;
+  Result := x and $00FF;
 end;
 
-function shr_c(Value: Int64; ShiftBits: Integer): Int64; overload;
+function ENDIAN16(x: Word): Word;
 begin
-  Result := Value shr ShiftBits;
-  if (Value and $8000000000000000) > 0 then
-      Result := Result or ($FFFFFFFFFFFFFFFF shl (64 - ShiftBits));
+  Result := x;
 end;
 
-function shr_c(Value: Integer; ShiftBits: Integer): Integer; overload;
-begin
-  Result := Value shr ShiftBits;
-  if (Value and $80000000) > 0 then
-      Result := Result or Integer($FFFFFFFF shl (64 - ShiftBits));
-end;
-
-{ function to print out error messages }
-procedure error(Msg: string);
-begin
-  RaiseInfo(Msg);
-end;
-
-{ function to safely call malloc }
-function safealloc(Size: size_t): Pointer;
-var
-  Temp: Pointer;
-begin
-  Temp := AllocMem(Size);
-  if (Temp = nil) then
-      error('safealloc: Out of memory. Aborting...');
-  Result := Temp;
-end;
-
-{ function to safely call calloc }
-function safecalloc(numels, Size: size_t): Pointer;
-var
-  Temp: Pointer;
-begin
-  Temp := AllocMem(numels * Size);
-  if (Temp = nil) then
-      error('safecalloc: Out of memory. Aborting...');
-  Result := Temp;
-end;
-
-{ macro to predict Px }
+{ MED predictor working on unsigned samples; equivalent to JlsComputePredictedValue. }
 function predict(rb, RA, RC: Word): Word;
 var
-  MinX, MaxX: Pixel;
+  MinX, MaxX: Word;
 begin
-  if (rb > RA) then
+  if rb > RA then
     begin
-      MinX := RA;
       MaxX := rb;
+      MinX := RA;
     end
   else
     begin
@@ -366,128 +252,257 @@ begin
       MinX := rb;
     end;
 
-  if (RC >= MaxX) then
+  if RC >= MaxX then
       Result := MinX
-  else if (RC <= MinX) then
+  else if RC <= MinX then
       Result := MaxX
   else
       Result := RA + rb - RC;
 end;
 
-{ We first check compatibility with JPEG-LS, then with this implementation }
-
-function check_compatibility(head_frame: pjpeg_ls_header; head_scan: pjpeg_ls_header; n_s: Int): Int;
-var
-  number_of_scans, i: Int;
-  maxreset: Int;
+function shr_c(Value: Int64; ShiftBits: Integer): Int64; overload;
 begin
-  Result := 0;
-  { Check implemented color modes }
-  if ((head_scan^.color_mode > PIXEL_INT)) then
-    begin
-      DoStatus('Color mode %d not supported.', [head_scan^.color_mode]);
-      Result := 10;
-      Exit;
-    end;
-
-  if (head_scan^.color_mode = PLANE_INT) then
-      number_of_scans := head_frame^.comp
+  if ShiftBits <= 0 then
+      Result := Value
   else
-      number_of_scans := 1;
+      Result := Value shr ShiftBits;
+end;
 
-  { Test standard compatibility }
-
-  if (head_frame^.columns <= 0) or (head_frame^.Rows <= 0) then
-    begin
-      DoStatus('Image size must be positive for this implementation.');
-      Result := 10;
-      Exit;
-    end;
-
-  if (head_frame^.alp < 4) then
-    begin
-      DoStatus('Alphabet size must be >= 4, got %d.', [head_frame^.alp]);
-      Result := 10;
-      Exit;
-    end;
-
-  if (head_scan^.t1 > head_scan^.t2) or (head_scan^.t2 > head_scan^.t3) or
-    (head_scan^.t1 < head_scan^._near + 1) or (head_scan^.t3 >= head_scan^.alp) then
-    begin
-      DoStatus('Bad thresholds: must be %d <= Ta <= Tb <= Tc <= %d.', [head_scan^._near + 1, head_scan^.alp - 1]);
-      Result := 10;
-      Exit;
-    end;
-
-  if (head_frame^.comp > 255) then
-    begin
-      DoStatus('Too many components (must be less than 255).');
-      Result := 10;
-      Exit;
-    end;
-
-  if (head_scan^._near >= head_scan^.alp) then
-    begin
-      DoStatus('Error for _near-lossless must be smaller than alphabet (%d), got %d.', [head_scan^.alp, head_scan^._near]);
-      Result := 10;
-      Exit;
-    end;
-
-  if (head_scan^.alp >= 256) then
-      maxreset := head_scan^.alp - 1
+function shr_c(Value: Cardinal; ShiftBits: Integer): Cardinal; overload;
+begin
+  if ShiftBits <= 0 then
+      Result := Value
   else
-      maxreset := 255;
+      Result := Value shr ShiftBits;
+end;
 
-  if (head_scan^.res < MINRESET) or (head_scan^.res > maxreset) then
+function shr_c(Value: Integer; ShiftBits: Integer): Integer; overload;
+begin
+  { Pascal 'shr' on a signed value is a logical shift, this overload restores the
+    arithmetic shift semantics of C. }
+  if ShiftBits <= 0 then
+      Result := Value
+  else if ShiftBits >= 32 then
     begin
-      DoStatus('Reset parameter must be between %d and %d.', [MINRESET, head_scan^.alp - 1]);
-      Result := 10;
-      Exit;
-    end;
-
-  for i := 0 to pred(head_frame^.comp) do
-    if (head_frame^.comp_ids[i] <> (i + 1)) then
-      begin
-        DoStatus('Components id in frame not compatible with this implementation.');
-        Result := 10;
-        Exit;
-      end;
-
-  if (number_of_scans = 1) then
-    begin
-      if (head_frame^.comp <> head_scan^.comp) then
-        begin
-          DoStatus('In this implementation, when single scan, all components must be in the scan.');
-          Result := 10;
-          Exit;
-        end;
-
-      for i := 0 to pred(head_frame^.comp) do
-        if (head_scan^.comp_ids[i] <> (i + 1)) then
-          begin
-            DoStatus('Components id in single scan not compatible with this implementation.');
-            Result := 10;
-            Exit;
-          end;
-
+      if Value < 0 then
+          Result := -1
+      else
+          Result := 0;
     end
   else
     begin
-      if (head_scan^.comp <> 1) then
-        begin
-          DoStatus('Only 1 component per scan for plane interleaved mode.');
-          Result := 10;
-          Exit;
-        end;
-
-      if (head_scan^.comp_ids[0] <> (n_s + 1)) then
-        begin
-          DoStatus('Components id in multiple scan not compatible with this implementation.');
-          Result := 10;
-          Exit;
-        end;
-
+      Result := Value shr ShiftBits;
+      if Value < 0 then
+          Result := Result or (Integer(-1) shl (32 - ShiftBits));
     end;
+end;
+
+function shr_c(Value: UInt64; ShiftBits: Integer): UInt64; overload;
+begin
+  if ShiftBits <= 0 then
+      Result := Value
+  else
+      Result := Value shr ShiftBits;
+end;
+
+{ -----------------------------------------------------------------------------
+  Arithmetic helpers used by the new codec. }
+
+function JlsClamp(Value, MinValue, MaxValue: Integer): Integer;
+begin
+  { Same semantic as clamp() of ISO/IEC 14495-1, Figure C.3: when the value is
+    outside the valid window the lower bound wins. }
+  if (Value > MaxValue) or (Value < MinValue) then
+      Result := MinValue
+  else
+      Result := Value;
+end;
+
+function JlsMin(A, B: Integer): Integer;
+begin
+  if A < B then
+      Result := A
+  else
+      Result := B;
+end;
+
+function JlsMax(A, B: Integer): Integer;
+begin
+  if A > B then
+      Result := A
+  else
+      Result := B;
+end;
+
+function JlsLog2Ceil(N: Integer): Integer;
+begin
+  Result := 0;
+  while N > (1 shl Result) do
+      Inc(Result);
+end;
+
+{ ISO/IEC 14495-1, A.2.1: RANGE = (MAXVAL + 2*NEAR) / (2*NEAR + 1) + 1 }
+function JlsComputeRange(MaxVal, NearLossless: Integer): Integer;
+begin
+  Result := (MaxVal + 2 * NearLossless) div (2 * NearLossless + 1) + 1;
+end;
+
+{ ISO/IEC 14495-1, C.2.3: NEAR must not exceed MIN(255, MAXVAL div 2). }
+function JlsComputeMaximumNearLossless(MaxVal: Integer): Integer;
+begin
+  Result := JlsMin(JLS_MAX_NEAR, MaxVal div 2);
+end;
+
+{ ISO/IEC 14495-1, A.8 step 1.d and A.2.1: initial value of A[]. }
+function JlsInitializationValueForA(Range: Integer): Integer;
+begin
+  Result := JlsMax(2, (Range + 32) div 64);
+end;
+
+{ ISO/IEC 14495-1, A.2.1: LIMIT = 2 * (bpp + MAX(8, bpp)). }
+function JlsComputeLimit(BitsPerSample: Integer): Integer;
+begin
+  Result := 2 * (BitsPerSample + JlsMax(8, BitsPerSample));
+end;
+
+{
+  Default coding parameters of ISO/IEC 14495-1, table C.3 (also C.2.4.1.1.1).
+  MAXVAL < 128 uses the low-alphabet rules, larger alphabets scale the
+  thresholds with LAMBDA = (MIN(MAXVAL, 4095) + 128) / 256.
+}
+procedure JlsComputeDefaultParameters(MaxVal, NearLossless: Integer;
+  out Threshold1, Threshold2, Threshold3, ResetValue: Integer);
+var
+  Factor: Integer;
+begin
+  ResetValue := DEFAULT_RESET;
+
+  if MaxVal >= 128 then
+    begin
+      Factor := (JlsMin(MaxVal, 4095) + 128) div 256;
+      Threshold1 := JlsClamp(Factor * (BASIC_T1 - 2) + 2 + 3 * NearLossless, NearLossless + 1, MaxVal);
+      Threshold2 := JlsClamp(Factor * (BASIC_T2 - 3) + 3 + 5 * NearLossless, Threshold1, MaxVal);
+      Threshold3 := JlsClamp(Factor * (BASIC_T3 - 4) + 4 + 7 * NearLossless, Threshold2, MaxVal);
+    end
+  else
+    begin
+      Factor := 256 div (MaxVal + 1);
+      Threshold1 := JlsClamp(JlsMax(2, BASIC_T1 div Factor + 3 * NearLossless), NearLossless + 1, MaxVal);
+      Threshold2 := JlsClamp(JlsMax(3, BASIC_T2 div Factor + 5 * NearLossless), Threshold1, MaxVal);
+      Threshold3 := JlsClamp(JlsMax(4, BASIC_T3 div Factor + 7 * NearLossless), Threshold2, MaxVal);
+    end;
+end;
+
+{
+  ISO/IEC 14495-1, A.3.3, code segment A.4.
+  Quantizes a local gradient into one of the nine regions -4 .. +4.
+}
+function JlsQuantizeGradient(Di, Threshold1, Threshold2, Threshold3, NearLossless: Integer): Integer;
+begin
+  if Di <= -Threshold3 then
+      Result := -4
+  else if Di <= -Threshold2 then
+      Result := -3
+  else if Di <= -Threshold1 then
+      Result := -2
+  else if Di < -NearLossless then
+      Result := -1
+  else if Di <= NearLossless then
+      Result := 0
+  else if Di < Threshold1 then
+      Result := 1
+  else if Di < Threshold2 then
+      Result := 2
+  else if Di < Threshold3 then
+      Result := 3
+  else
+      Result := 4;
+end;
+
+{ ISO/IEC 14495-1, A.5.1: median edge detector (MED) prediction. }
+function JlsComputePredictedValue(RA, RB, RC: Integer): Integer;
+var
+  MinX, MaxX: Integer;
+begin
+  if RA < RB then
+    begin
+      MinX := RA;
+      MaxX := RB;
+    end
+  else
+    begin
+      MinX := RB;
+      MaxX := RA;
+    end;
+
+  if RC >= MaxX then
+      Result := MinX
+  else if RC <= MinX then
+      Result := MaxX
+  else
+      Result := RA + RB - RC;
+end;
+
+{ ISO/IEC 14495-1, A.3.3: context index Q = (q1*9 + q2)*9 + q3, range -364..364. }
+function JlsComputeContextId(Q1, Q2, Q3: Integer): Integer;
+begin
+  Result := (Q1 * 9 + Q2) * 9 + Q3;
+end;
+
+{
+  ISO/IEC 14495-1, A.5.2 code segment A.11: map a signed prediction error to an
+  unsigned value.  Positive errors map to 2*E, negative ones to -2*E-1.
+}
+function JlsMapErrorValue(ErrorValue: Integer): Integer;
+begin
+  if ErrorValue < 0 then
+      Result := -2 * ErrorValue - 1
+  else
+      Result := 2 * ErrorValue;
+end;
+
+{ Inverse of JlsMapErrorValue. }
+function JlsUnmapErrorValue(MappedError: Integer): Integer;
+begin
+  if (MappedError and 1) <> 0 then
+      Result := -((MappedError + 1) div 2)
+  else
+      Result := MappedError div 2;
+end;
+
+{ Bit-wise sign: 0 for non-negative values, -1 for negative values. }
+function JlsBitWiseSign(I: Integer): Integer;
+begin
+  if I < 0 then
+      Result := -1
+  else
+      Result := 0;
+end;
+
+{ Arithmetic sign: +1 for non-negative values, -1 for negative values. }
+function JlsSign(I: Integer): Integer;
+begin
+  if I < 0 then
+      Result := -1
+  else
+      Result := 1;
+end;
+
+{ (S xor I) - S works for S in (0, -1); equivalent to I when S = 0 and -I when S = -1. }
+function JlsApplySign(I, S: Integer): Integer;
+begin
+  Result := (S xor I) - S;
+end;
+
+{ Returns |I| when S is -1 (or 0), used to index the symmetric context array. }
+function JlsApplySignForIndex(I, S: Integer): Integer;
+begin
+  Result := (S xor I) - S;
+end;
+
+procedure JlsError(const Msg: string);
+begin
+  raise EJlsError.Create(Msg);
 end;
 
 end.

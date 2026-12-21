@@ -94,7 +94,7 @@ end.
 
 The source tree is produced by two reproducible pipelines whose raw inputs are published in [`source-data/`](source-data/README_en.md):
 
-1. **CodeBuilder**: the 16 export rules in `source-data/codebuilder/Z-Raster.code_cfg` export 659 files from the current Z mother code base (render, raster, H.264, H.265, FFmpeg and their minimal dependency closure, plus legacy demo-compatibility units; the final entry `Rule_17` exports `X:\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas`).
+1. **CodeBuilder**: the 16 export rules in `source-data/codebuilder/Z-Raster.code_cfg` export 659 files from the current Z mother code base (render, raster, H.264, H.265, FFmpeg and their minimal dependency closure, plus legacy demo-compatibility units; the final entry `Rule_17` exports `<core-lib>\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas`).
 2. **PascalUnitRewriteTool (PRP)**: `source-data/pascal-unit-rewriter/job.json` and `Z-Raster_Model.OX2` rename exported `Z.*` units to `ZR.*` (`.pas` / `.inc` / `.asm` / `.obj` / `.s`, etc.); the `Z.DrawEngine.LCL.OpenGL.pas` entry in the job brings the new LCL OpenGL backend into the rewrite. After rewriting, `ZR.MemoryRaster.pas` adds two manual compatibility aliases, `TMRaster = TMZR` and `TFontRaster = TFontZR`, for demos and callers that still use the mother-code type names.
 3. **Compilation and run-time checks (measured on this revision, Windows x64)**:
    - Delphi 37.0 Win64 `dcc64`: 432 non-GUI core units + 5 VCL/FMX backend units compiled in smoke projects (core: 763,385 lines / 25.3 s; GUI: 395,312 lines / 15.4 s).

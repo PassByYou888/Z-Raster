@@ -94,7 +94,7 @@ end.
 
 本仓库源码由两条可复现流水线生成，原始输入公开在 [`source-data/`](source-data/README.md)：
 
-1. **CodeBuilder**：按 `source-data/codebuilder/Z-Raster.code_cfg` 的 16 条导出规则从 Z 系母体当前代码导出 659 个文件（渲染、光栅、H.264、H.265、FFmpeg 及其最小依赖闭包，另含旧 demo 兼容单元；最后一条 `Rule_17` 导出 `X:\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas`）。
+1. **CodeBuilder**：按 `source-data/codebuilder/Z-Raster.code_cfg` 的 16 条导出规则从 Z 系母体当前代码导出 659 个文件（渲染、光栅、H.264、H.265、FFmpeg 及其最小依赖闭包，另含旧 demo 兼容单元；最后一条 `Rule_17` 导出 `<core-lib>\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas`）。
 2. **PascalUnitRewriteTool（PRP）**：按 `source-data/pascal-unit-rewriter/job.json` 与 `Z-Raster_Model.OX2`，把导出的 `Z.*` 单元统一改写为 `ZR.*`（`.pas` / `.inc` / `.asm` / `.obj` / `.s` 等）；任务单中的 `Z.DrawEngine.LCL.OpenGL.pas` 条目用于纳入新增的 LCL OpenGL 后端。改写完成后，在 `ZR.MemoryRaster.pas` 中人工补入 `TMRaster = TMZR` 与 `TFontRaster = TFontZR` 两个兼容别名，以兼容仍使用母体旧类型名的演示与调用方。
 3. **编译与运行验证（本仓库当前版本实测，Windows x64）**：
    - Delphi 37.0 Win64 `dcc64`：432 个非界面核心单元 + 5 个 VCL/FMX 后端单元，冒烟工程一次编译通过（核心 763,385 行 / 25.3 秒；界面 395,312 行 / 15.4 秒）。

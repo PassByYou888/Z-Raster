@@ -4,21 +4,21 @@ This directory publishes the raw inputs used to produce the current `source/` tr
 
 ## Files
 
-- `codebuilder/Z-Raster.code_cfg` — CodeBuilder export config with 16 export rules, exporting 659 files from the current Z mother code base into a flat `source\` directory (raster, render, H.264, H.265, FFmpeg, base closure, and legacy demo-compatibility units). The final entry, `Rule_17` (`Index=16`), exports `X:\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas` for the LCL OpenGL canvas backend added in this revision.
+- `codebuilder/Z-Raster.code_cfg` — CodeBuilder export config with 16 export rules, exporting 659 files from the current Z mother code base into a flat `source\` directory (raster, render, H.264, H.265, FFmpeg, base closure, and legacy demo-compatibility units). The final entry, `Rule_17` (`Index=16`), exports `<core-lib>\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas` for the LCL OpenGL canvas backend added in this revision.
 - `pascal-unit-rewriter/job.json` — PascalUnitRewriteTool CLI job (schema `pascal-unit-rewrite/v1`): 626 unit renames `Z.* → ZR.*` (the original 625 entries plus the new `Z.DrawEngine.LCL.OpenGL.pas` entry), reusing 139 pattern symbol rules from the old ZR model.
 - `pascal-unit-rewriter/Z-Raster.OX2` — PRP workspace file (generated from `job.json`).
 - `pascal-unit-rewriter/Z-Raster_Model.OX2` — PRP execution model (generated from the earlier 625-unit `job.json`; passed to `PRP.exe -M:`). The OX2 model has not been regenerated for the new OpenGL entry; `ZR.DrawEngine.LCL.OpenGL.pas` was copied and manually adapted for `Z.`→`ZR.` and its nested types.
 
 ## Original sources and absolute paths (build record only)
 
-- The CodeBuilder config lives in the mother tree at `X:\zAI_Key\SourceCodeBuilderTool\Z-Raster.code_cfg`; the copy here is the version actually executed plus the `Rule_17` entry added in this revision.
-- `job.json` points its `source` field at the staging export directory `C:\Temp\Z-Raster_build\out\source`.
-- Mother directories referenced by the export rules (`X:` on AIBASE hosts = `\\hpc888\CoreLibrary`): `X:\Render` (including DrawInterfaceInFMX, DrawInterfaceInVCL, LCLDrawEngineControl, LCLDrawEngineImage, LCL_Opengl, MiniAudio, SoundInterfaceInBass), `X:\h264`, `X:\h265`, `X:\ffmpeg`, the `X:\` root, `X:\ObjectData`, `X:\Learn`, `X:\Chinese`, `X:\zAI\zTranslate`.
-- Tools: `X:\zAI_Key\SourceCodeBuilderTool\Win64\Release\SourceCodeBuilderTool.exe`, `X:\zAI\Binary\PascalRewriteModelCli.exe`, `X:\zAI\Binary\PRP.exe`.
+- The CodeBuilder config lives in the mother tree at `<core-lib>\zAI_Key\SourceCodeBuilderTool\Z-Raster.code_cfg`; the copy here is the version actually executed plus the `Rule_17` entry added in this revision.
+- `job.json` points its `source` field at the staging export directory `<temp>\Z-Raster_build\out\source`.
+- Mother directories referenced by the export rules (`<core-lib>` on TestHost hosts = `\\fileserver\CoreLibrary`): `<core-lib>\Render` (including DrawInterfaceInFMX, DrawInterfaceInVCL, LCLDrawEngineControl, LCLDrawEngineImage, LCL_Opengl, MiniAudio, SoundInterfaceInBass), `<core-lib>\h264`, `<core-lib>\h265`, `<core-lib>\ffmpeg`, the `<core-lib>` root, `<core-lib>\ObjectData`, `<core-lib>\Learn`, `<core-lib>\Chinese`, `<core-lib>\zAI\zTranslate`.
+- Tools: `<core-lib>\zAI_Key\SourceCodeBuilderTool\Win64\Release\SourceCodeBuilderTool.exe`, `<core-lib>\zAI\Binary\PascalRewriteModelCli.exe`, `<core-lib>\zAI\Binary\PRP.exe`.
 
 ## Manual additions after the PRP rewrite
 
-1. `source/ZR.DrawEngine.LCL.OpenGL.pas`: imported from the mother tree `X:\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas`, with namespace and nested types adapted to `ZR.*`; it serves as the LCL OpenGL canvas backend and is used by the OpenGL windows of the 19 LCL demos.
+1. `source/ZR.DrawEngine.LCL.OpenGL.pas`: imported from the mother tree `<core-lib>\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas`, with namespace and nested types adapted to `ZR.*`; it serves as the LCL OpenGL canvas backend and is used by the OpenGL windows of the 19 LCL demos.
 2. `source/ZR.MemoryRaster.pas`: added `TMRaster = TMZR` next to `TZR = TMZR`, and `TFontRaster = TFontZR` after the `TFontZR` class definition, so demos and callers that still use the mother-code type names keep compiling; the canonical library names remain `TMZR` / `TFontZR`.
 3. `source-data/pascal-unit-rewriter/job.json`: registered the `Z.DrawEngine.LCL.OpenGL.pas` entry so a future PRP model rebuild includes it.
 

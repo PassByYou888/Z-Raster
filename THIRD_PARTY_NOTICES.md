@@ -72,7 +72,7 @@
 - **对应绑定**: `ZR.FFMPEG.*`，ABI 主版本 avutil 61 / avcodec 63 / avformat 63 / avfilter 12 / avdevice 63 / swscale 10 / swresample 7（FFmpeg 9.0.2）。
 - **上游**: FFmpeg 9.0.2（<https://ffmpeg.org/>）。`win64` 取自 gyan.dev 官方 `ffmpeg-9.0.2-full_build-shared-win64.7z`（包 SHA-256 `4d2060a8b34a940aa47d785142055bb92a63053781e55f2ace4546edd519a8f5`，完整构建，含 libx264 / libx265）；其余 9 个平台由 FFmpeg n9.0.2 源码以 `--enable-gpl --enable-libx264` 自构建（libx264 静态链接进 libavcodec，不含 libx265 及其它可选外部编解码器）。
 - **许可**: GPL v3（官方 win64 完整构建及自构建平台均为 GPL v3）；每个包内附 `LICENSE.txt`（GPL v3 全文）、`README.md` 与 `SHA256SUMS.txt`。再分发时须保留这些文件及声明。
-- **来源说明**: 取自 `X:\ffmpeg\prebuilt\`（`Z.FFMPEG` 9.0.2 工程的预编译库目录，含 10 个平台、70 个动态库，SHA-256 校验 72/72 通过）。
+- **来源说明**: 取自 `<core-lib>\ffmpeg\prebuilt\`（`Z.FFMPEG` 9.0.2 工程的预编译库目录，含 10 个平台、70 个动态库，SHA-256 校验 72/72 通过）。
 
 ## 2. 仍需注意的来源/合规边界
 

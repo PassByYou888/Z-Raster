@@ -4,21 +4,21 @@
 
 ## 文件说明
 
-- `codebuilder/Z-Raster.code_cfg`：CodeBuilder 导出配置，共 16 条导出规则，从 Z 系母体当前代码导出 659 个文件到平铺的 `source\`（光栅、渲染、H.264、H.265、FFmpeg、基础闭包，以及旧 demo 兼容单元）。最后一条 `Rule_17`（`Index=16`）单独导出 `X:\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas`，对应本轮补齐的 LCL OpenGL 画布后端。
+- `codebuilder/Z-Raster.code_cfg`：CodeBuilder 导出配置，共 16 条导出规则，从 Z 系母体当前代码导出 659 个文件到平铺的 `source\`（光栅、渲染、H.264、H.265、FFmpeg、基础闭包，以及旧 demo 兼容单元）。最后一条 `Rule_17`（`Index=16`）单独导出 `<core-lib>\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas`，对应本轮补齐的 LCL OpenGL 画布后端。
 - `pascal-unit-rewriter/job.json`：PascalUnitRewriteTool CLI 任务单（schema `pascal-unit-rewrite/v1`），登记 626 个 Unit 改名 `Z.* → ZR.*`（原 625 个条目 + 本轮新增的 `Z.DrawEngine.LCL.OpenGL.pas` 条目），复用旧 ZR 模型的 139 条 Pattern 符号规则。
 - `pascal-unit-rewriter/Z-Raster.OX2`：PRP 工作区文件（由 `job.json` 生成）。
 - `pascal-unit-rewriter/Z-Raster_Model.OX2`：PRP 执行模型（由旧版 625 单元 `job.json` 生成，供 `PRP.exe -M:` 使用）。本轮新增的 OpenGL 条目尚未重新生成 OX2 模型，`ZR.DrawEngine.LCL.OpenGL.pas` 是复制后手工完成 `Z.`→`ZR.` 与嵌套类型适配的。
 
 ## 原始来源与绝对路径（仅构建记录）
 
-- CodeBuilder 配置原始位于母体：`X:\zAI_Key\SourceCodeBuilderTool\Z-Raster.code_cfg`；本目录副本为实际执行的配置加上本轮追加的 `Rule_17`。
-- `job.json` 中 `source` 字段指向 staging 导出目录：`C:\Temp\Z-Raster_build\out\source`。
-- 导出规则涉及的母体目录（AIBASE 环境 `X:` = `\\hpc888\CoreLibrary`）：`X:\Render`（含 DrawInterfaceInFMX / DrawInterfaceInVCL / LCLDrawEngineControl / LCLDrawEngineImage / LCL_Opengl / MiniAudio / SoundInterfaceInBass）、`X:\h264`、`X:\h265`、`X:\ffmpeg`、`X:\` 根、`X:\ObjectData`、`X:\Learn`、`X:\Chinese`、`X:\zAI\zTranslate`。
-- 工具路径：`X:\zAI_Key\SourceCodeBuilderTool\Win64\Release\SourceCodeBuilderTool.exe`、`X:\zAI\Binary\PascalRewriteModelCli.exe`、`X:\zAI\Binary\PRP.exe`。
+- CodeBuilder 配置原始位于母体：`<core-lib>\zAI_Key\SourceCodeBuilderTool\Z-Raster.code_cfg`；本目录副本为实际执行的配置加上本轮追加的 `Rule_17`。
+- `job.json` 中 `source` 字段指向 staging 导出目录：`<temp>\Z-Raster_build\out\source`。
+- 导出规则涉及的母体目录（TestHost 环境 `<core-lib>` = `\\fileserver\CoreLibrary`）：`<core-lib>\Render`（含 DrawInterfaceInFMX / DrawInterfaceInVCL / LCLDrawEngineControl / LCLDrawEngineImage / LCL_Opengl / MiniAudio / SoundInterfaceInBass）、`<core-lib>\h264`、`<core-lib>\h265`、`<core-lib>\ffmpeg`、`<core-lib>` 根、`<core-lib>\ObjectData`、`<core-lib>\Learn`、`<core-lib>\Chinese`、`<core-lib>\zAI\zTranslate`。
+- 工具路径：`<core-lib>\zAI_Key\SourceCodeBuilderTool\Win64\Release\SourceCodeBuilderTool.exe`、`<core-lib>\zAI\Binary\PascalRewriteModelCli.exe`、`<core-lib>\zAI\Binary\PRP.exe`。
 
 ## PRP 改写后的人工增补
 
-1. `source/ZR.DrawEngine.LCL.OpenGL.pas`：从母体 `X:\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas` 引入，命名空间与嵌套类型改为 `ZR.*`，作为 LCL 的 OpenGL 画布后端，已被 19 台 LCL 演示中的 OpenGL 窗口使用。
+1. `source/ZR.DrawEngine.LCL.OpenGL.pas`：从母体 `<core-lib>\Render\LCL_Opengl\Z.DrawEngine.LCL.OpenGL.pas` 引入，命名空间与嵌套类型改为 `ZR.*`，作为 LCL 的 OpenGL 画布后端，已被 19 台 LCL 演示中的 OpenGL 窗口使用。
 2. `source/ZR.MemoryRaster.pas`：在 `TZR = TMZR` 旁补入 `TMRaster = TMZR`，在 `TFontZR` 类定义结束后补入 `TFontRaster = TFontZR`，用于兼容仍使用母体类型名的演示与调用代码；库内规范类型名仍为 `TMZR` / `TFontZR`。
 3. `source-data/pascal-unit-rewriter/job.json`：登记 `Z.DrawEngine.LCL.OpenGL.pas` 条目，供下次重新生成 PRP 模型时纳入。
 

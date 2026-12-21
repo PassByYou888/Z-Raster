@@ -13,7 +13,7 @@
 
 - CodeBuilder 配置原始位于母体：`<core-lib>\zAI_Key\SourceCodeBuilderTool\Z-Raster.code_cfg`；本目录副本为实际执行的配置加上本轮追加的 `Rule_17`。
 - `job.json` 中 `source` 字段指向 staging 导出目录：`<temp>\Z-Raster_build\out\source`。
-- 导出规则涉及的母体目录（TestHost 环境 `<core-lib>` = `\\fileserver\CoreLibrary`）：`<core-lib>\Render`（含 DrawInterfaceInFMX / DrawInterfaceInVCL / LCLDrawEngineControl / LCLDrawEngineImage / LCL_Opengl / MiniAudio / SoundInterfaceInBass）、`<core-lib>\h264`、`<core-lib>\h265`、`<core-lib>\ffmpeg`、`<core-lib>` 根、`<core-lib>\ObjectData`、`<core-lib>\Learn`、`<core-lib>\Chinese`、`<core-lib>\zAI\zTranslate`。
+- 导出规则涉及的母体目录（测试环境 环境 `<core-lib>` = `<core-lib>`）：`<core-lib>\Render`（含 DrawInterfaceInFMX / DrawInterfaceInVCL / LCLDrawEngineControl / LCLDrawEngineImage / LCL_Opengl / MiniAudio / SoundInterfaceInBass）、`<core-lib>\h264`、`<core-lib>\h265`、`<core-lib>\ffmpeg`、`<core-lib>` 根、`<core-lib>\ObjectData`、`<core-lib>\Learn`、`<core-lib>\Chinese`、`<core-lib>\zAI\zTranslate`。
 - 工具路径：`<core-lib>\zAI_Key\SourceCodeBuilderTool\Win64\Release\SourceCodeBuilderTool.exe`、`<core-lib>\zAI\Binary\PascalRewriteModelCli.exe`、`<core-lib>\zAI\Binary\PRP.exe`。
 
 ## PRP 改写后的人工增补

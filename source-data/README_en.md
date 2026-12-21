@@ -13,7 +13,7 @@ This directory publishes the raw inputs used to produce the current `source/` tr
 
 - The CodeBuilder config lives in the mother tree at `<core-lib>\zAI_Key\SourceCodeBuilderTool\Z-Raster.code_cfg`; the copy here is the version actually executed plus the `Rule_17` entry added in this revision.
 - `job.json` points its `source` field at the staging export directory `<temp>\Z-Raster_build\out\source`.
-- Mother directories referenced by the export rules (`<core-lib>` on TestHost hosts = `\\fileserver\CoreLibrary`): `<core-lib>\Render` (including DrawInterfaceInFMX, DrawInterfaceInVCL, LCLDrawEngineControl, LCLDrawEngineImage, LCL_Opengl, MiniAudio, SoundInterfaceInBass), `<core-lib>\h264`, `<core-lib>\h265`, `<core-lib>\ffmpeg`, the `<core-lib>` root, `<core-lib>\ObjectData`, `<core-lib>\Learn`, `<core-lib>\Chinese`, `<core-lib>\zAI\zTranslate`.
+- Mother directories referenced by the export rules (`<core-lib>` on 测试环境 hosts = `<core-lib>`): `<core-lib>\Render` (including DrawInterfaceInFMX, DrawInterfaceInVCL, LCLDrawEngineControl, LCLDrawEngineImage, LCL_Opengl, MiniAudio, SoundInterfaceInBass), `<core-lib>\h264`, `<core-lib>\h265`, `<core-lib>\ffmpeg`, the `<core-lib>` root, `<core-lib>\ObjectData`, `<core-lib>\Learn`, `<core-lib>\Chinese`, `<core-lib>\zAI\zTranslate`.
 - Tools: `<core-lib>\zAI_Key\SourceCodeBuilderTool\Win64\Release\SourceCodeBuilderTool.exe`, `<core-lib>\zAI\Binary\PascalRewriteModelCli.exe`, `<core-lib>\zAI\Binary\PRP.exe`.
 
 ## Manual additions after the PRP rewrite

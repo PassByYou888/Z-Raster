@@ -123,8 +123,11 @@ Z-Raster is the raster and rendering foundation of the Z audio/video family. Eac
 
 ## Third-party components, license and risk notes
 
-- The root `LICENSE` is the **GNU General Public License v3.0 (GPL-3.0)**; redistribution or modification must comply with its terms.
+- The root `LICENSE` is the **GNU General Public License v3.0 or later (GPL-3.0-or-later)**; redistribution or modification must comply with its terms.
 - `ZR.h264.*` and `ZR.h265.*` contain x64 assembly/SIMD implementations and lookup tables, and `ZR.FFMPEG.*` binds FFmpeg dynamically; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for provenance, licensing and compliance notes.
+- **OpenCV provenance (60 CVTool units)**: 57 of the 60 `ZR.MemoryRaster.CVTOOL.*` units cite OpenCV `modules/...` paths or say `Ported from` in their headers; OpenCV 4.x **Apache-2.0** (earlier 3.x: BSD-3-Clause) applies, so retain OpenCV copyright, NOTICE, modification statements and the license text (`LICENSES/Apache-2.0.txt`).
+- **Other third-party components in the bundled closure**: AGG 2.4 / AggPasMod (AGG 2.4 Public License), IJG JPEG (IJG License, Thomas G. Lane), pascal_jls (MIT), CharLS (BSD-3-Clause), libwebp-derived code (BSD-3-Clause, Google), JsonDataObjects (MIT, Andreas Hausladen), mbed TLS Blowfish (Apache-2.0, ARM Limited), MD5 assembly (Peter Sawatzki / Maxim Masiutin, MPL-2.0 or LGPL-3.0-or-later), the Serpent reference implementation (no explicit upstream license text attached; residual risk), the libopus 1.5.2 port (BSD-3-Clause) and upstream miniaudio (Unlicense/MIT-0).
+- **Historical AES / Int128**: `source/ZR.AES.pas` and `source/ZR.Int128.pas` still carry historical attribution notes to EldoS / Alexander Ionov and eStreamSoftware/delphi-int128 respectively and have not been replaced with clean-room rewrites; treat their license status as a residual risk.
 - **H.264 (AVC) and H.265 (HEVC) are patent-encumbered video coding standards**: commercial distribution of encoders/decoders may require patent-pool licenses in some jurisdictions, and HEVC licensing is particularly complex. GPL-3.0 covers copyright only and grants no patent license; evaluate before commercial use.
 - **FFmpeg** is distributed under LGPL/GPL depending on its build configuration; keep its notices when using or distributing FFmpeg shared libraries. The FFmpeg 9.0.2 prebuilt libraries attached to this repository's Release are distributed under GPL v3 and include `LICENSE.txt`.
 - This repository is provided "as is", without warranties of any kind.

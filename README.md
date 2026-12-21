@@ -123,8 +123,11 @@ end.
 
 ## 第三方组件、许可与风险提示
 
-- 仓库根目录 `LICENSE` 为 **GNU General Public License v3.0（GPL-3.0）**；再分发或修改需遵守其条款。
+- 仓库根目录 `LICENSE` 为 **GNU General Public License v3.0 or later（GPL-3.0-or-later）**；再分发或修改需遵守其条款。
 - `ZR.h264.*`、`ZR.h265.*` 包含针对 x64 的汇编 / SIMD 实现与查表数据，`ZR.FFMPEG.*` 是 FFmpeg 的动态绑定；相关第三方来源、许可与合规说明见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- **OpenCV 归属（CVTool 60 单元）**：60 个 `ZR.MemoryRaster.CVTOOL.*` 单元中有 57 个文件头引用 OpenCV `modules/...` 路径或标注 `Ported from`；适用 OpenCV 4.x **Apache-2.0**（早期 3.x 为 BSD-3-Clause），需保留 OpenCV 版权、NOTICE、修改声明与许可全文（`LICENSES/Apache-2.0.txt` 已收录）。
+- **随仓闭包中的其它第三方组件**：AGG 2.4 / AggPasMod（AGG 2.4 Public License）、IJG JPEG（IJG License，Thomas G. Lane）、pascal_jls（MIT）、CharLS（BSD-3-Clause）、libwebp 派生（BSD-3-Clause，Google）、JsonDataObjects（MIT，Andreas Hausladen）、mbed TLS Blowfish（Apache-2.0，ARM Limited）、MD5 汇编（Peter Sawatzki / Maxim Masiutin，MPL-2.0 或 LGPL-3.0-or-later）、Serpent 参考实现（上游未附明确许可文本，列为残余风险）、libopus 1.5.2 移植（BSD-3-Clause）与 miniaudio 上游（Unlicense/MIT-0）。
+- **历史 AES / Int128**：`source/ZR.AES.pas` 与 `source/ZR.Int128.pas` 仍保留 EldoS / Alexander Ionov 与 eStreamSoftware/delphi-int128 的历史来源注释，尚未替换为洁净重写实现，列为残余许可风险。
 - **H.264（AVC）与 H.265（HEVC）是受专利保护的视频编码标准**：商业分发编码器/解码器在部分国家和地区可能需要向专利池取得许可；HEVC 的专利许可情况尤为复杂。本仓库的 GPL-3.0 仅涉及著作权，不包含任何专利许可；商业使用前请自行评估。
 - **FFmpeg** 以 LGPL/GPL 发布（取决于编译配置）：使用或分发 FFmpeg 动态库时须遵守其许可并保留相应声明。本仓库 Releases 附件中的 FFmpeg 9.0.2 预编译库按 GPL v3 分发，包内附 `LICENSE.txt`。
 - 本仓库按“现状”提供，不附带任何明示或暗示担保。

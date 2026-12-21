@@ -62,6 +62,8 @@
 
 - **BASS API 声明**: `source/ZR.Sound.Bass.API.pas` 为 Bass 音频库接口的 Pascal 声明，供 FFmpeg 播放器使用；Bass 本身为 un4seen developments 的产品，不随本仓库分发。
 - **MD5 / 加密等基础单元**: 母体基础库中的 MD5、Cipher 等实现，其第三方来源（FastMD5、mbed TLS Blowfish、Serpent 参考实现提示等）与 Z 系其他仓库一致；正式商业发布前应核对对应文件头的归属与许可提示。
+- **OpenCV 算法口径**: 部分视觉辅助算法参考 OpenCV（4.x Apache-2.0 / 早期 3.x BSD-3-Clause）的公开算法与接口口径重写，不包含完整 OpenCV 工程；保留 OpenCV 归属与 NOTICE。
+- **历史 AES / Int128 残留（重要）**: `source/ZR.AES.pas` 与 `source/ZR.Int128.pas` 的文件头仍保留 EldoS / Alexander Ionov 与 eStreamSoftware/delphi-int128 的历史来源注释（许可未明确留档）；本仓库尚未替换为 Z-H265 的 clean-room 版本，发布前需替换并复测。
 - **FastMM5**: 旧仓库 `source` 中的 `FastMM5.pas` 已在本轮导出中移除，不在当前 `source/` 内。
 
 ### 1.10 FFmpeg 9.0.2 预编译动态库（GitHub Release 附件，不在源码树）

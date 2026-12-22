@@ -226,3 +226,26 @@ GNU General Public License v3.0，详见 [LICENSE](LICENSE)。
 **`_900_FFmpegVsPascalCodec` — FFmpeg 9.0.2 libx264 / libx265 与纯 Pascal 编码器对比**
 
 ![_900_FFmpegVsPascalCodec FFmpeg 与纯 Pascal 编码器对比](demo/screenshots/_900_FFmpegVsPascalCodec.jpg)
+
+---
+
+## 技术体系构成
+
+按项目源码文件归类：
+
+- 渲染与图形体系（S09）
+- 算法体系（S10）
+- H.264 视频编解码体系（S13）
+- H.265 / HEVC 视频编解码体系（S14）
+- FFmpeg 与媒体播放体系（S15）
+- 音频编解码与语音体系（S16）
+- 对象数据与存储体系（S02）
+- 基础库体系（S01）
+
+## 代码量统计
+
+- 代码行（非空、非注释）：550,368 行
+- 物理行：700,144 行
+- 代码文件：825 个
+- 语言构成：Pascal 546,607 行（99.3%）；ASM 3,592 行（0.7%）；Shell/Bat/PS 169 行（0.0%）
+- 统计口径：代码行为非空且非注释行，不统计二进制、窗体与工程描述文件。

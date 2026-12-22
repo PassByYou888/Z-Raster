@@ -8,6 +8,8 @@
 
 > **To download the FFmpeg 9.0.2 prebuilt package, go directly to GitHub Releases: <https://github.com/PassByYou888/Z-Raster/releases/tag/v1.0.0>.** The prebuilt shared libraries are not stored in the source tree.
 
+---
+
 ## What this repository is for
 
 - **Raster foundation**: `ZR.MemoryRaster` provides the unified `TMRaster` in-memory raster, pixel-format conversion, font and text rasterization, and geometry drawing; `ZR.MemoryRaster.PNG` / `ZR.MemoryRaster.WEBP` / `ZR.MemoryRaster.JPEG.*` provide built-in codecs; `ZR.MemoryRaster.CVTOOL.*` provides 60+ image-processing and vision operators (filters, morphology, edges, corners, feature matching, optical flow, segmentation, and more).
@@ -24,6 +26,8 @@
 - Acting as the graphics foundation of the Z audio/video family for Z-MediaKit, Z-H264, Z-H265 and related repositories.
 - What this repository is not: an application framework or a streaming product. Build your own UI on `ZR.DrawEngine`, or use Z-MediaKit for a full media application.
 
+---
+
 ## Demos: nineteen runnable LCL labs
 
 `demo/` ships 19 Lazarus / Free Pascal (LCL) demos. All of them have been actually built and run to completion on this machine (Windows x64, Lazarus + FPC 3.2.2), and their UI screenshots are laid out inline at the end of this file, each with a one-line caption above it.
@@ -37,6 +41,8 @@
 
 Build: run `powershell -ExecutionPolicy Bypass -File demo\Build_Demos.ps1` from the repository root; add `-Run` to build and auto-run every demo. Purpose, click path, automation command and measured results for each demo are in [`demo/README.md`](demo/README.md). Build outputs go to `demo/Binary` and `demo/Temp` (ignored by `.gitignore`); `demo/screenshots` holds the committed JPEG screenshots.
 
+---
+
 ## Download the FFmpeg 9.0.2 prebuilt package
 
 `ZR.FFMPEG.*` binds **FFmpeg 9.0.2** (ABI majors: avutil 61 / avcodec 63 / avformat 63 / avfilter 12 / avdevice 63 / swscale 10 / swresample 7). The matching prebuilt shared libraries are not stored in the source tree. **To download the FFmpeg 9.0.2 prebuilt package, go directly to GitHub Releases: <https://github.com/PassByYou888/Z-Raster/releases/tag/v1.0.0>.**
@@ -45,6 +51,8 @@ Build: run `powershell -ExecutionPolicy Bypass -File demo\Build_Demos.ps1` from 
 - `ffmpeg-9.0.2-prebuilt-<platform>.7z`: per-platform archives (`win64`, `win32`, `winarm64`, `linux64`, `linux-arm64`, `linux-loongarch64`, `freebsd-x64`, `macos-x64`, `macos-arm64`, `android-arm64`).
 
 Usage: extract and call `Load_ffmpeg('<extracted>/<platform>')`, or copy the seven shared libraries of that platform next to your executable. `win64` is the official gyan.dev full build (with libx264 / libx265); the other nine targets are self-built with `--enable-gpl --enable-libx264` (libx264 linked statically, no libx265). These binaries are distributed under GPL v3; see `README.md` and `SHA256SUMS.txt` inside the package for details and checksums. The in-repo `_900_FFmpegVsPascalCodec` demo has been run against this `win64` set.
+
+---
 
 ## Architecture
 
@@ -55,6 +63,8 @@ Usage: extract and call `Load_ffmpeg('<extracted>/<platform>')`, or copy the sev
 - **Video codecs**: `ZR.h264.*`, `ZR.h265.*`, `ZR.DrawEngine.H264/H265/Y4M` — H.264 / H.265 codecs and the frame-rendering bridge.
 - **Containers and playback**: `ZR.FFMPEG.*`, `ZR.MiniAudio.*`, `ZR.Sound.Bass.API` — FFmpeg bindings (read/write/play/push/GPU) and the minimal MiniAudio/Bass dependency for the FFmpeg players.
 - **Legacy demo compatibility units**: `ZR.GBK*`, `ZR.NLP.Tables`, `ZR.MH*`, `ZR.TextTable`, `ZR.ZDB.FileIndexPackage_LIB`, `ZR.ZDB2.Json` — kept only so the old `tools/` and historical sample projects still resolve their unit names; the raster/render core does not depend on them.
+
+---
 
 ## Repository layout and usage
 
@@ -92,6 +102,8 @@ end.
 - FPC command-line example: `fpc -Mdelphi -Fu source -Fi source -FU <unit output dir> -FE <exe output dir> YourProject.lpr`.
 - UI backends: VCL in `ZR.DrawEngine.VCL`; FMX in `ZR.DrawEngine.FMX`, `ZR.DrawEngine.SlowFMX`, `ZR.DrawEngine.ControlBoxForFMX`; LCL in `ZR.DrawEngine.LCL.Control`, `ZR.DrawEngine.LCL.Image`, `ZR.DrawEngine.LCL.OpenGL`.
 
+---
+
 ## Build and verification
 
 The source tree is produced by two reproducible pipelines whose raw inputs are published in [`source-data/`](source-data/README_en.md):
@@ -104,6 +116,8 @@ The source tree is produced by two reproducible pipelines whose raw inputs are p
    - **All 19 LCL demos were built and ran their automation to completion**: the 8 rendering demos produced UI screenshots via `--ui-shot` (Gallery via `--shot`); the 3 chart demos passed with `--auto=30`; `_601_CvTool_Overview --selftest` passed; the three H.264 self-tests passed 51, 91 and 48 checks; the three H.265 self-tests passed 55, 153 and 25 checks; `_900_FFmpegVsPascalCodec --auto` loaded the FFmpeg 9.0.2 win64 DLLs and completed libx264 / libx265 versus pure-Pascal comparisons. Screenshots are at the end of this file and in [`demo/screenshots/`](demo/screenshots); measured logs are summarized in [`demo/README.md`](demo/README.md).
    - Delphi remains **compile-only, no GUI was launched**; run-time verification was done under Lazarus / FPC 3.2.2 LCL.
 
+---
+
 ## Project status and boundaries
 
 - `source/` currently holds 659 files: 442 `.pas` units, about 405k lines of Pascal; 626 files carry the `ZR.*` namespace with no leftover `Z.*` unit names.
@@ -112,16 +126,7 @@ The source tree is produced by two reproducible pipelines whose raw inputs are p
 - The legacy `Samples/` and `FFMPEGBuildeDone/` trees were removed from the repository in this revision, and the FFmpeg 9.0.2 prebuilt shared libraries now live in GitHub Release assets (see above). The legacy `tools/` tree is kept as-is and was **not rebuilt in this pass**.
 - The FFmpeg bindings require matching FFmpeg 9.0.2 shared libraries on the target system (download the prebuilt libraries from the Release assets); H.264 / H.265 codecs are pure Pascal, with some SIMD paths supplied as in-repo `.asm` / `.s` / `.obj`.
 
-## Related projects: the Z audio/video technology family
-
-Z-Raster is the raster and rendering foundation of the Z audio/video family. Each repository can be used on its own; this repository does not force a dependency on the others:
-
-- Application framework: [Z-MediaKit](https://github.com/PassByYou888/Z-MediaKit)
-- Base video support libraries: [Z-H264](https://github.com/PassByYou888/Z-H264), [Z-H265](https://github.com/PassByYou888/Z-H265)
-- Base audio support libraries: [MiniAudioPortPascal](https://github.com/PassByYou888/MiniAudioPortPascal), [Z-MP3](https://github.com/PassByYou888/Z-MP3), [Z-AAC](https://github.com/PassByYou888/Z-AAC), [Z-Flac](https://github.com/PassByYou888/Z-Flac), [Z-Opus](https://github.com/PassByYou888/Z-Opus)
-- Build tool: [Z-PasMake](https://github.com/PassByYou888/Z-PasMake)
-
-**Where this repository fits**: it supplies the raster container, vector rasterizer, rendering engine, built-in H.264/H.265 codecs and FFmpeg bindings that higher-level media frameworks and video libraries build on.
+---
 
 ## Third-party components, license and risk notes
 
@@ -135,19 +140,65 @@ Z-Raster is the raster and rendering foundation of the Z audio/video family. Eac
 - This repository is provided "as is", without warranties of any kind.
 - This section is not legal advice.
 
+---
+
 ## License
 
 GNU General Public License v3.0 — see [LICENSE](LICENSE).
 
-## About the author
+---
 
-Author: qq600585 (Lao Zhang) · Since 2024 · Maintained. Issues and PRs are welcome; please compile and verify before adopting.
+## Related projects: the Z audio/video technology family
+
+Z-Raster is the raster and rendering foundation of the Z audio/video family. Each repository can be used on its own; this repository does not force a dependency on the others:
+
+- Application framework: [Z-MediaKit](https://github.com/PassByYou888/Z-MediaKit)
+- Base video support libraries: [Z-H264](https://github.com/PassByYou888/Z-H264), [Z-H265](https://github.com/PassByYou888/Z-H265)
+- Base audio support libraries: [MiniAudioPortPascal](https://github.com/PassByYou888/MiniAudioPortPascal), [Z-MP3](https://github.com/PassByYou888/Z-MP3), [Z-AAC](https://github.com/PassByYou888/Z-AAC), [Z-Flac](https://github.com/PassByYou888/Z-Flac), [Z-Opus](https://github.com/PassByYou888/Z-Opus)
+- Build tool: [Z-PasMake](https://github.com/PassByYou888/Z-PasMake)
+
+**Where this repository fits**: it supplies the raster container, vector rasterizer, rendering engine, built-in H.264/H.265 codecs and FFmpeg bindings that higher-level media frameworks and video libraries build on.
 
 ---
 
-### History
+## Technology Systems
 
-This repository was formerly named `zRasterization2`. In December 2026 it was renamed to `Z-Raster` and re-exported from the current mother code with the unified `ZR.*` rename. The 2024-07-08 release notes from the old README are kept here as history.
+Classified by source files:
+
+- Rendering & Graphics (S09)
+- Algorithms (S10)
+- H.264 Video Codec (S13)
+- H.265 / HEVC Video Codec (S14)
+- FFmpeg & Media Playback (S15)
+- Audio Codec & Speech (S16)
+- Object Data & Storage (S02)
+- Core Library (S01)
+
+---
+
+## Code Statistics
+
+- Code lines (non-empty, non-comment): 550,368
+- Physical lines: 700,144
+- Code files: 825
+- Language breakdown: Pascal 546,607 (99.3%); ASM 3,592 (0.7%); Shell/Bat/PS 169 (0.0%)
+- Counting rules: code lines are non-empty, non-comment lines; binaries and form/project descriptor files are excluded.
+
+---
+
+## Hypothetical AI Regeneration Cost Estimate
+
+> Note: This repository was not necessarily written entirely by AI; much of the code may be human-written. The figures below are only a hypothetical budget for regenerating the entire codebase with AI from scratch, not actual expenses. Based on December 2026 API list prices (1 USD ≈ 7.1 CNY), assuming daytime work (no DeepSeek off-peak discount) and, based on statistical estimates, an average of 3 or more failed attempts per project; here we conservatively assume 3 failures (1 success + 3 failed retries = 4 attempts in total), with 5x source tokens for input and 2x for output per attempt, excluding caching and Batch discounts.
+>
+> No project is conjured out of thin air: every project is built through repeated failures, setbacks, and retries, which is the normal way an AI agent develops software. Before agents and the AI era became mainstream, the author also frequently overturned his own designs and architectures; each overturn was a step forward, and each overturn meant starting over from scratch. Traces of this evolution can be seen in projects such as ZServer4D and in the path from ZNet to ZNetV2.
+
+- Source size: about 6,618,229 tokens (estimated at 3.34 characters/token)
+- Estimated token consumption: about 132,364,580 input tokens, about 52,945,832 output tokens
+- DeepSeek (deepseek-v4-pro daytime): about ¥2,621 ($369)
+- Claude (Claude Sonnet 5.5/5.6): about ¥5,639 ($794)
+- GPT (GPT-6.2 Sol): about ¥5,639 ($794)
+
+---
 
 ## Demo screenshots
 
@@ -231,37 +282,12 @@ All 19 screenshots below were generated by actually running the labs under `demo
 
 ---
 
-## Technology Systems
+## About the author
 
-Classified by source files:
-
-- Rendering & Graphics (S09)
-- Algorithms (S10)
-- H.264 Video Codec (S13)
-- H.265 / HEVC Video Codec (S14)
-- FFmpeg & Media Playback (S15)
-- Audio Codec & Speech (S16)
-- Object Data & Storage (S02)
-- Core Library (S01)
-
-## Code Statistics
-
-- Code lines (non-empty, non-comment): 550,368
-- Physical lines: 700,144
-- Code files: 825
-- Language breakdown: Pascal 546,607 (99.3%); ASM 3,592 (0.7%); Shell/Bat/PS 169 (0.0%)
-- Counting rules: code lines are non-empty, non-comment lines; binaries and form/project descriptor files are excluded.
+Author: qq600585 (Lao Zhang) · Since 2024 · Maintained. Issues and PRs are welcome; please compile and verify before adopting.
 
 ---
 
-## Hypothetical AI Regeneration Cost Estimate
+### History
 
-> Note: This repository was not necessarily written entirely by AI; much of the code may be human-written. The figures below are only a hypothetical budget for regenerating the entire codebase with AI from scratch, not actual expenses. Based on December 2026 API list prices (1 USD ≈ 7.1 CNY), assuming daytime work (no DeepSeek off-peak discount) and, based on statistical estimates, an average of 3 or more failed attempts per project; here we conservatively assume 3 failures (1 success + 3 failed retries = 4 attempts in total), with 5x source tokens for input and 2x for output per attempt, excluding caching and Batch discounts.
->
-> No project is conjured out of thin air: every project is built through repeated failures, setbacks, and retries, which is the normal way an AI agent develops software. Before agents and the AI era became mainstream, the author also frequently overturned his own designs and architectures; each overturn was a step forward, and each overturn meant starting over from scratch. Traces of this evolution can be seen in projects such as ZServer4D and in the path from ZNet to ZNetV2.
-
-- Source size: about 6,618,229 tokens (estimated at 3.34 characters/token)
-- Estimated token consumption: about 132,364,580 input tokens, about 52,945,832 output tokens
-- DeepSeek (deepseek-v4-pro daytime): about ¥2,621 ($369)
-- Claude (Claude Sonnet 5.5/5.6): about ¥5,639 ($794)
-- GPT (GPT-6.2 Sol): about ¥5,639 ($794)
+This repository was formerly named `zRasterization2`. In December 2026 it was renamed to `Z-Raster` and re-exported from the current mother code with the unified `ZR.*` rename. The 2024-07-08 release notes from the old README are kept here as history.

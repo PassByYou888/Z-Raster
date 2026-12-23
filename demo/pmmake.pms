@@ -31,5 +31,3 @@ discover '.' begin
   output   = 'Binary';
   intdir   = '..\Temp\dcu\${project}';
 end
-
-[End of file.]

@@ -1,0 +1,29 @@
+# ===========================================================================
+# Z-Raster Delphi tools build script (Pascal Make / pmmake)
+#
+#   pmmake tools\pmmake.pms
+#   pmmake tools\pmmake.pms --dry-run
+#
+# Discovers the historical Delphi tool projects under this folder (.dpr ->
+# .dproj).  Existing .dproj files are kept byte-for-byte so their hand-tuned
+# IDE settings are not lost; pmmake is the single entry point for discovery,
+# inventory and future regeneration.  Every path is relative to this script.
+# ===========================================================================
+
+defaults begin
+  kind        = auto;
+  optimize    = 2;
+  debuginfo   = off;
+  modes       = Debug, Release;
+  defaultmode = Release;
+  emitpaths   = off;
+  scan        = off;
+end
+
+discover '.' begin
+  depth    = 2;
+  kinds    = dproj;
+  missing  = skip;
+  existing = keep;
+  kind     = auto;
+end

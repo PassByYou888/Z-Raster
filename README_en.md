@@ -1,8 +1,10 @@
 # Z-Raster
 
-> **Development philosophy: human-centered, AI-assisted.** All of Lao Zhang's projects follow this principle: without AI, people can still competently take over and continue the existing development. For example, you can take a repository's code and carry on development completely independently of AI, relying on the source code, documentation and standard engineering workflows; AI is a force that accelerates development, not a barrier to taking over a project.
+> **Z-series open-source navigation**: this project is part of the Z-series open-source ecosystem. Project entry [zpascal.net/](https://zpascal.net/) · Capability and download overview [zpascal.net](https://zpascal.net/) · Desktop workbench [Z-Studio](https://zpascal.net/zstudio.html) · GitHub [@PassByYou888](https://github.com/PassByYou888) · Feedback [Issues](https://github.com/PassByYou888/Z-Raster/issues)
 
 > Chinese version: [README.md](README.md) | English version: [README_en.md](README_en.md)
+
+> **Development philosophy: human-centered, AI-assisted.** All of Lao Zhang's projects follow this principle: without AI, people can still competently take over and continue the existing development. For example, you can take a repository's code and carry on development completely independently of AI, relying on the source code, documentation and standard engineering workflows; AI is a force that accelerates development, not a barrier to taking over a project.
 
 **The standalone raster and rendering-engine library of the Z family: a pure Pascal (Object Pascal) stack built around the `TMRaster` raster container, an Agg-style anti-aliased rasterizer, in-memory image codecs, 2D/3D/chart/UI rendering engines, built-in H.264 / H.265 codecs and FFmpeg bindings — unified under the `ZR.*` namespace, compatible with Delphi and FPC, GPL-3.0 licensed.**
 
